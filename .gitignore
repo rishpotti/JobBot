@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.env
+.venv/
+*service*account*.json
+jobbot-*.json
+.pytest_cache/
+.ruff_cache/
+candidate/
+resumes/
+applications/
+work/
+logs/
+*.pkl

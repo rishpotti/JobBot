@@ -1,0 +1,210 @@
+{
+ "jobs": [
+  {
+   "id": "f763c6b3-5167-4a67-b691-4c3fa2c44156",
+   "title": "Software Engineer, Data Infrastructure",
+   "department": "Scaling",
+   "team": "Scaling",
+   "employmentType": "FullTime",
+   "location": "San Francisco",
+   "shouldDisplayCompensationOnJobPostings": true,
+   "secondaryLocations": [
+    {
+     "location": "New York City",
+     "address": {
+      "postalAddress": {
+       "addressRegion": "New York",
+       "addressCountry": "United States",
+       "addressLocality": "New York"
+      }
+     }
+    },
+    {
+     "location": "Seattle",
+     "address": {
+      "postalAddress": {
+       "addressRegion": "Washington",
+       "addressCountry": "United States",
+       "addressLocality": "Seattle"
+      }
+     }
+    },
+    {
+     "location": "Mountain View",
+     "address": {
+      "postalAddress": {
+       "addressRegion": "California",
+       "addressCountry": "United States",
+       "addressLocality": "Mountain View"
+      }
+     }
+    }
+   ],
+   "publishedAt": "2024-06-27T22:14:24.195+00:00",
+   "isListed": true,
+   "isRemote": null,
+   "workplaceType": null,
+   "address": {
+    "postalAddress": {
+     "addressRegion": "California",
+     "addressCountry": "United States",
+     "addressLocality": "San Francisco"
+    }
+   },
+   "jobUrl": "https://jobs.ashbyhq.com/openai/f763c6b3-5167-4a67-b691-4c3fa2c44156",
+   "applyUrl": "https://jobs.ashbyhq.com/openai/f763c6b3-5167-4a67-b691-4c3fa2c44156/application",
+   "descriptionPlain": "About the Team\n\nData Platform at OpenAI owns the foundational data stack powering critical product, research, and analytics workflows. We operate some of the largest Spark compute fleets in production; design, and build data lakes and metadata systems on Iceberg and Delta with a vision toward exabyte-scale architecture; run high throughput streaming platforms on Kafka and Flink; provide orchestration with Airflow; and support ML feature engineering tooling such as Chronon. Our mission is to deli",
+   "compensation": {
+    "compensationTierSummary": "$266K – $445K • Offers Equity",
+    "scrapeableCompensationSalarySummary": "$266K - $445K",
+    "compensationTiers": [
+     {
+      "id": "7c1ee842-1513-47b6-b913-1bfad8c95fe9",
+      "tierSummary": "$266K – $445K • Offers Equity",
+      "title": null,
+      "additionalInformation": null,
+      "components": [
+       {
+        "id": "6b73abba-5284-40c5-aae4-88e3f7212811",
+        "summary": "Offers Equity",
+        "compensationType": "EquityCashValue",
+        "interval": "1 YEAR",
+        "currencyCode": "USD",
+        "minValue": null,
+        "maxValue": null
+       },
+       {
+        "id": "ca00b419-4b01-43ca-b5ac-3841ef75e085",
+        "summary": "$266K – $445K",
+        "compensationType": "Salary",
+        "interval": "1 YEAR",
+        "currencyCode": "USD",
+        "minValue": 266000,
+        "maxValue": 445000
+       }
+      ]
+     }
+    ],
+    "summaryComponents": [
+     {
+      "compensationType": "EquityCashValue",
+      "interval": "1 YEAR",
+      "currencyCode": "USD",
+      "minValue": null,
+      "maxValue": null
+     },
+     {
+      "compensationType": "Salary",
+      "interval": "1 YEAR",
+      "currencyCode": "USD",
+      "minValue": 266000,
+      "maxValue": 445000
+     }
+    ]
+   }
+  },
+  {
+   "id": "988016e1-de50-42be-925a-438b97291c5d",
+   "title": "Senior Support Engineer - Dublin",
+   "department": "User Operations",
+   "team": "Support Delivery",
+   "employmentType": "FullTime",
+   "location": "Dublin, Ireland",
+   "shouldDisplayCompensationOnJobPostings": false,
+   "secondaryLocations": [],
+   "publishedAt": "2025-01-22T02:54:09.842+00:00",
+   "isListed": true,
+   "isRemote": null,
+   "workplaceType": null,
+   "address": {
+    "postalAddress": {
+     "addressRegion": "Leinster",
+     "addressCountry": "Ireland",
+     "addressLocality": "Dublin"
+    }
+   },
+   "jobUrl": "https://jobs.ashbyhq.com/openai/988016e1-de50-42be-925a-438b97291c5d",
+   "applyUrl": "https://jobs.ashbyhq.com/openai/988016e1-de50-42be-925a-438b97291c5d/application",
+   "descriptionPlain": "About the Team\n\nThe Technical Support team is responsible for ensuring that developers and enterprises can reliably build mission critical solutions using OpenAI models. We provide technical guidance, resolve complex issues and support customers in maximizing value and adoption from deploying our highly-capable models. We work closely with Technical Success, Product, Engineering and others to deliver the best possible experience to our customers at scale. We think from an automation-first mindse",
+   "compensation": {
+    "compensationTierSummary": null,
+    "scrapeableCompensationSalarySummary": null,
+    "compensationTiers": [],
+    "summaryComponents": []
+   }
+  },
+  {
+   "id": "8fb1615c-34bf-47c4-a1d1-b7b2f836bbd3",
+   "title": "Hidden role",
+   "department": "Technical Program Management",
+   "team": "Technical Program Management",
+   "employmentType": "FullTime",
+   "location": "San Francisco",
+   "shouldDisplayCompensationOnJobPostings": true,
+   "secondaryLocations": [],
+   "publishedAt": "2026-11-05T02:20:02.702+00:00",
+   "isListed": false,
+   "isRemote": true,
+   "workplaceType": "Hybrid",
+   "address": {
+    "postalAddress": {
+     "addressRegion": "California",
+     "addressCountry": "United States",
+     "addressLocality": "San Francisco"
+    }
+   },
+   "jobUrl": "https://jobs.ashbyhq.com/openai/8fb1615c-34bf-47c4-a1d1-b7b2f836bbd3",
+   "applyUrl": "https://jobs.ashbyhq.com/openai/8fb1615c-34bf-47c4-a1d1-b7b2f836bbd3/application",
+   "descriptionPlain": "ABOUT THE TEAM\n\nThe Compute Infrastructure team runs the GPU fleet and large-scale compute clusters that serve the models backing ChatGPT and the API, while also supporting training workloads for our next generation of models. We provide a unified platform for OpenAI teams to run production Applied AI and Research training workloads.\n\nOur work spans cloud providers, bare metal infrastructure, data centers, and the foundational services that make compute usable. We partner across Engineering, Res",
+   "compensation": {
+    "compensationTierSummary": "$207K – $285K • Offers Equity",
+    "scrapeableCompensationSalarySummary": "$207K - $285K",
+    "compensationTiers": [
+     {
+      "id": "0d6cf591-134b-4e0a-9f75-94d669550b3f",
+      "tierSummary": "$207K – $285K • Offers Equity",
+      "title": null,
+      "additionalInformation": null,
+      "components": [
+       {
+        "id": "2955e5fd-01ac-4311-8555-f1adc8f5446d",
+        "summary": "$207K – $285K",
+        "compensationType": "Salary",
+        "interval": "1 YEAR",
+        "currencyCode": "USD",
+        "minValue": 207000,
+        "maxValue": 285000
+       },
+       {
+        "id": "9c400a38-e972-4714-8b75-8fb9fe57262c",
+        "summary": "Offers Equity",
+        "compensationType": "EquityCashValue",
+        "interval": "1 YEAR",
+        "currencyCode": "USD",
+        "minValue": null,
+        "maxValue": null
+       }
+      ]
+     }
+    ],
+    "summaryComponents": [
+     {
+      "compensationType": "Salary",
+      "interval": "1 YEAR",
+      "currencyCode": "USD",
+      "minValue": 207000,
+      "maxValue": 285000
+     },
+     {
+      "compensationType": "EquityCashValue",
+      "interval": "1 YEAR",
+      "currencyCode": "USD",
+      "minValue": null,
+      "maxValue": null
+     }
+    ]
+   }
+  }
+ ],
+ "apiVersion": "1"
+}

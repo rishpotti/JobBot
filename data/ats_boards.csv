@@ -1,0 +1,23 @@
+company,ats,slug_or_tenant,site,verified_date,source,active,fail_count
+Anthropic,greenhouse,anthropic,,2026-12-07,seed,1,0
+Airbnb,greenhouse,airbnb,,2026-12-07,seed,1,0
+Stripe,greenhouse,stripe,,2026-12-07,seed,1,0
+Databricks,greenhouse,databricks,,2026-12-07,seed,1,0
+Pinterest,greenhouse,pinterest,,2026-12-07,seed,1,0
+Lyft,greenhouse,lyft,,2026-12-07,seed,1,0
+Coinbase,greenhouse,coinbase,,2026-12-07,seed,1,0
+Robinhood,greenhouse,robinhood,,2026-12-07,seed,1,0
+Duolingo,greenhouse,duolingo,,2026-12-07,seed,1,0
+Discord,greenhouse,discord,,2026-12-07,seed,1,0
+Figma,greenhouse,figma,,2026-12-07,seed,1,0
+Brex,greenhouse,brex,,2026-12-07,seed,1,0
+Scale AI,greenhouse,scaleai,,2026-12-07,seed,1,0
+Verkada,greenhouse,verkada,,2026-12-07,seed,1,0
+Waymo,greenhouse,Waymo,,2026-12-07,seed,1,0
+Anduril,greenhouse,andurilindustries,,2026-12-07,seed,1,0
+Zoox,lever,zoox,,2026-12-07,seed,1,0
+OpenAI,ashby,openai,,2026-12-07,seed,1,0
+Cohere,ashby,cohere,,2026-12-07,seed,1,0
+Replit,ashby,replit,,2026-12-07,seed,1,0
+Notion,ashby,notion,,2026-12-07,seed,1,0
+Perplexity,ashby,Perplexity,,2026-12-07,seed,1,0

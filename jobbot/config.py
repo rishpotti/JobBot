@@ -1,0 +1,110 @@
+"""Settings shared by every stage. Secrets come only from the environment."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "data"
+COMPANIES_FILE = DATA_DIR / "companies.csv"
+ATS_BOARDS_FILE = DATA_DIR / "ats_boards.csv"
+
+
+def load_env() -> None:
+    """Loads ROOT/.env for local runs (git-ignored). No-op on GitHub Actions."""
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    load_dotenv(ROOT / ".env")
+
+
+def env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+# ── jobspy (LinkedIn / Indeed / Google) ──────────────────────────────────────
+# How far back jobspy searches. Wider than the schedule so a failed or late
+# run doesn't lose postings; history dedup removes the overlap.
+HOURS_OLD = 72
+RESULTS_WANTED = 100               # Indeed (and Google if enabled), per query
+# KEYWORDS is split into this many slots; each boards run covers one slot,
+# and the three daily runs cover them all.
+KEYWORD_SLOTS = 3
+SLEEP_BETWEEN_QUERIES = (8, 20)    # seconds between Indeed/Google queries
+# Google Jobs via jobspy returned nothing for every query on Dec 7; off until fixed.
+JOBSPY_GOOGLE = False
+
+# LinkedIn throttles hard (HTTP 429 on 21 of 22 queries from a home IP on Dec 7),
+# so it is a small, capped extra: a few queries per run alternating US/Europe,
+# rotated by day so every keyword gets both regions over time.
+LINKEDIN_MAX_QUERIES = 8
+LINKEDIN_RESULTS_WANTED = 25
+LINKEDIN_SLEEP_BETWEEN_QUERIES = (30, 60)
+LINKEDIN_STOP_AFTER_ERRORS = 2     # consecutive failed queries → skip the rest this run
+# LinkedIn region for the Europe half of the queries ("" = US only).
+JOBSPY_EUROPE_LOCATION = "Europe"
+LINKEDIN_DETAIL_MAX = 20           # description fetches per run; stops at the first 429
+LINKEDIN_DETAIL_SLEEP = (4, 8)     # seconds between LinkedIn description fetches
+
+KEYWORDS = [
+    # --- Core AI / ML engineering ---
+    "Machine Learning Engineer",
+    "ML Engineer",
+    "AI Engineer",
+    "Artificial Intelligence Engineer",
+    "Applied Scientist",
+    "Applied Machine Learning Engineer",
+    "Research Scientist",
+    "Research Engineer",
+    "Algorithm Engineer",
+    # --- Data science / quant ---
+    "Data Scientist",
+    "Data Science Analyst",
+    "Quantitative Researcher",
+    "Quantitative Analyst",
+    "Decision Scientist",
+    "Risk Modeling Analyst",
+    "Financial Engineer",
+    # --- Generative AI / LLMs ---
+    "Generative AI Engineer",
+    "LLM Engineer",
+    "NLP Engineer",
+    "Natural Language Processing Engineer",
+    "Computer Vision Engineer",
+    "Deep Learning Engineer",
+    # --- Software engineering ---
+    "Software Engineer Machine Learning",
+    "Software Engineer AI",
+    "Software Engineer Data",
+    "Data Engineer",
+    "MLOps Engineer",
+    "AI Infrastructure Engineer",
+    # --- Bio / health ---
+    "Biomedical Data Scientist",
+    "Computational Biologist",
+    "AI Scientist",
+]
+
+# ── Company matching ─────────────────────────────────────────────────────────
+# Unlisted companies are kept as match_type="unlisted". Indeed size labels
+# at or above these upgrade them to match_type="size".
+MIN_EMPLOYEES = 1000
+MIN_REVENUE_USD = 1_000_000_000
+LOG_TOP_UNLISTED_COMPANIES = 20
+
+# ── History dedup ────────────────────────────────────────────────────────────
+# A posting with a new ID but the same (company, title, first location) as one
+# seen within this many days is treated as the same job from another source.
+MERGE_WINDOW_DAYS = 30
+
+# ── Sheet ────────────────────────────────────────────────────────────────────
+DESCRIPTION_MAX_CHARS = 45_000     # Sheets caps a cell at 50,000
+SHEET_CHUNK_ROWS = 200
+SHEET_CHUNK_BYTES = 4_000_000
+
+# ── HTTP ─────────────────────────────────────────────────────────────────────
+HTTP_TIMEOUT = 20
+HTTP_MIN_INTERVAL = 1.0            # seconds between requests to the same host
+USER_AGENT = "JobBot/2.0 (personal job search; +https://github.com/rishpotti/JobBot)"

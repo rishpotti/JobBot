@@ -1,0 +1,118 @@
+[
+ {
+  "additionalPlain": "About Zoox\nZoox is developing the first ground-up, fully autonomous vehicle fleet and the supporting ecosystem required to bring this technology to market. Sitting at the intersection of robotics, machine learning, and design, Zoox aims to provide the next generation of mobility-as-a-service in urba",
+  "categories": {
+   "commitment": "Full-time",
+   "department": "Software",
+   "location": "Foster City, CA",
+   "team": "Software Systems",
+   "allLocations": [
+    "Foster City, CA"
+   ]
+  },
+  "createdAt": 1794607795192,
+  "descriptionPlain": "Zoox is building advanced self-driving hardware and software solutions. To attain the utmost efficiency that the system demands, we need you - an expert who understands both compute hardware architecture as well as the algorithms and middleware that run on it. Your contributions will be instrumental in finding & detecting performance-related trends and anomalies across the robot fleet.\nThe Software Performance team’s mission is to analyze, optimize and provide guidance to the software and hardwa",
+  "id": "1825c7df-ea96-4a2d-b57b-609a61300382",
+  "lists": [
+   {
+    "text": "In this role, you will:",
+    "content": "<div>\n\n<li>\n<p>Automate common workflows &amp; processes for performance data storage and analysis (CPU, GPU, latency, memory, etc)</p>\n</li>\n<li>\n<p>Build agentic harness to support efficient triage &amp; investigations of performance issues, iterative loops for self-optimizations.</p>\n</li>\n<li>\n<p>Make dense performance metrics accessible to the software organization for use in release monitori"
+   },
+   {
+    "text": "Qualifications:",
+    "content": "<div>\n\n<li>\n<p>3+ years of professional experience in software development or related fields and BS in computer science or related field</p>\n</li>\n<li>\n<p>Strong knowledge of Python, proficiency in C++, and experience in large code bases</p>\n</li>\n<li>\n<p>Expertise in continuous integration systems (Buildkite, GitHub Actions, Jenkins, or similar)</p>\n</li>\n<li>\n<p>Experience using LLMs and agentic"
+   }
+  ],
+  "salaryRange": {
+   "currency": "USD",
+   "interval": "per-year-salary",
+   "min": 196000,
+   "max": 242000
+  },
+  "salaryDescription": "<div><strong style=\"font-size: 16px;\">Base Salary Range</strong></div>\n<div>&nbsp;</div>\n<div><span style=\"font-size: 16px;\">There are three major components to compensation for this position: salary, Amazon Restricted Stock Units (RSUs), and Zoox Stock Appreciation Rights. A sign-on bonus may be offered as part of the compensation package. The listed range applies only to the base salary. Compensation will vary based on geographic location and level. Leveling, as well as positioning within a level, is determined by a range of factors, including, but not limited to, a candidate's relevant years of experience, domain knowledge, and interview performance. The salary range listed in this posting is representative of the range of levels Zoox is considering for this position.</span></div>\n<div>&nbsp;</div>\n<div><span style=\"font-size: 16px;\">Zoox also offers a comprehensive package of benefits, including paid time off (e.g. sick leave, vacation, bereavement), unpaid time off, Zoox Stock Appreciation Rights, Amazon RSUs, health insurance, long-term care insurance, long-term and short-term disability insurance, and life insurance.</span></div>",
+  "salaryDescriptionPlain": "Base Salary Range\n \nThere are three major components to compensation for this position: salary, Amazon Restricted Stock Units (RSUs), and Zoox Stock Appreciation Rights. A sign-on bonus may be offered as part of the compensation package. The listed range applies only to the base salary. Compensation will vary based on geographic location and level. Leveling, as well as positioning within a level, is determined by a range of factors, including, but not limited to, a candidate's relevant years of experience, domain knowledge, and interview performance. The salary range listed in this posting is representative of the range of levels Zoox is considering for this position.\n \nZoox also offers a comprehensive package of benefits, including paid time off (e.g. sick leave, vacation, bereavement), unpaid time off, Zoox Stock Appreciation Rights, Amazon RSUs, health insurance, long-term care insurance, long-term and short-term disability insurance, and life insurance.\n",
+  "text": "Automation Engineer - Compute Software Performance",
+  "country": "US",
+  "workplaceType": "hybrid",
+  "opening": "",
+  "openingPlain": "",
+  "descriptionBodyPlain": "Zoox is building advanced self-driving hardware and software solutions. To attain the utmost efficiency that the system demands, we need you - an expert who understands both compute hardware architecture as well as the algorithms and middleware that run on it. Your contributions will be instrumental in finding & detecting performance-related trends and anomalies across the robot fleet.\nThe Software Performance team’s mission is to analyze, optimize and provide guidance to the software and hardware teams in order to meet expected system performance & stability targets.\n\nAs an automation engineer within the Software Performance team, you will build automated instrumentation, benchmarking and analysis for compute performance (CPU, GPU, latency and memory) into the software development and release process. Your work will catch performance regressions before software reaches the fleet, identify trends and anomalies across releases and hardware platforms, and put detailed performance data at the fingertips of performance experts for quick and efficient investigations.\n",
+  "hostedUrl": "https://jobs.lever.co/zoox/1825c7df-ea96-4a2d-b57b-609a61300382",
+  "applyUrl": "https://jobs.lever.co/zoox/1825c7df-ea96-4a2d-b57b-609a61300382/apply"
+ },
+ {
+  "additionalPlain": "About Zoox\nZoox is developing the first ground-up, fully autonomous vehicle fleet and the supporting ecosystem required to bring this technology to market. Sitting at the intersection of robotics, machine learning, and design, Zoox aims to provide the next generation of mobility-as-a-service in urba",
+  "categories": {
+   "commitment": "Full-time",
+   "department": "Vehicle Development",
+   "level": "All Levels",
+   "location": "Foster City, CA",
+   "team": "Body, Closures and Chassis",
+   "allLocations": [
+    "Foster City, CA"
+   ]
+  },
+  "createdAt": 1789072867958,
+  "descriptionPlain": "At Zoox, you’ll collaborate with a team of world-class engineers with diverse backgrounds in areas such as AI, robotics, mechatronics, planning, machine learning, control, localization, computer vision, rendering, simulation, distributed computing, design, and automated testing. You will be challenged to rethink what it means for hardware design to arrive at elegant and efficient systems now that a robot is in control. Working at a startup gives you the chance to manifest your creativity and mak",
+  "id": "7980e9a3-99f3-4988-ae6d-355c9199d8fb",
+  "lists": [
+   {
+    "text": "In this role, you will: ",
+    "content": "\n<li>Conceptualize, design (2D and 3D), and lead development/release of vehicle body components/assemblies to meet cost, weight, performance requirements&nbsp;</li>\n<li>Develop short and long term schedule/plans for component development, release, delivery, and validation</li>\n<li>Define/negotiate requirements and specifications for body systems to achieve best in class performance in structural, "
+   },
+   {
+    "text": "Qualifications",
+    "content": "\n<li>B.S. in mechanical engineering equivalent or higher</li>\n<li>4+ years experience in automotive body system design/engineering (OEM/supplier, university SAE team, or equivalent)</li>\n<li>Knowledge/experience in vehicle engineering, automotive body systems design and engineering fundamentals, body materials and manufacturing processes, and component delivery</li>\n<li>Experience with the develop"
+   }
+  ],
+  "salaryRange": {
+   "currency": "USD",
+   "interval": "per-year-salary",
+   "min": 170000,
+   "max": 204000
+  },
+  "salaryDescription": "<div><strong>Base Salary Range</strong><br>&nbsp;<br>There are three major components to compensation for this position: salary, Amazon Restricted Stock Units (RSUs), and Zoox Stock Appreciation Rights. A sign-on bonus may be offered as part of the compensation package. The listed range applies only to the base salary. Compensation will vary based on geographic location and level. Leveling, as well as positioning within a level, is determined by a range of factors, including, but not limited to, a candidate's relevant years of experience, domain knowledge, and interview performance. The salary range listed in this posting is representative of the range of levels Zoox is considering for this position.</div>",
+  "salaryDescriptionPlain": "Base Salary Range\n \nThere are three major components to compensation for this position: salary, Amazon Restricted Stock Units (RSUs), and Zoox Stock Appreciation Rights. A sign-on bonus may be offered as part of the compensation package. The listed range applies only to the base salary. Compensation will vary based on geographic location and level. Leveling, as well as positioning within a level, is determined by a range of factors, including, but not limited to, a candidate's relevant years of experience, domain knowledge, and interview performance. The salary range listed in this posting is representative of the range of levels Zoox is considering for this position.\n",
+  "text": "Body Structures Engineer",
+  "country": "US",
+  "workplaceType": "onsite",
+  "opening": "",
+  "openingPlain": "",
+  "descriptionBodyPlain": "At Zoox, you’ll collaborate with a team of world-class engineers with diverse backgrounds in areas such as AI, robotics, mechatronics, planning, machine learning, control, localization, computer vision, rendering, simulation, distributed computing, design, and automated testing. You will be challenged to rethink what it means for hardware design to arrive at elegant and efficient systems now that a robot is in control. Working at a startup gives you the chance to manifest your creativity and make a big difference in the final product.\n \nAs an individual, or as the lead, you will work to ensure successful delivery of systems and assemblies, from conception through to start of production. Crucial to this success will be driving and managing key relationships with Zoox’s supplier network while Zoox maintains a lean and agile cross functional team in-house. You will use your knowledge to direct the technical effort, your expertise to ground the team and your excellent communication and interpersonal skills to motivate and lead as we take a new path to redefine a traditional and well established industry.\nAs a member of the Body Systems team, you will have the opportunity to come on board at the start of the development of the next generation of mobility vehicles. As the Body Structures Engineer, you will work across all aspects of the body including the body-in-white structures, crash structures, underbody, surface technologies and the integration of these systems into a brand new vehicle architecture.\n",
+  "hostedUrl": "https://jobs.lever.co/zoox/7980e9a3-99f3-4988-ae6d-355c9199d8fb",
+  "applyUrl": "https://jobs.lever.co/zoox/7980e9a3-99f3-4988-ae6d-355c9199d8fb/apply"
+ },
+ {
+  "additionalPlain": "Compensation\nThe monthly salary range for this position is $5,500 to $9,500. Compensation will vary based on geographic location and level of education. Additional benefits may include medical insurance and a housing stipend (relocation assistance offered based on eligibility).Interview Process & Du",
+  "categories": {
+   "commitment": "Internship/Co-op",
+   "department": "Zoox Internships",
+   "location": "Foster City, CA",
+   "team": "Safety Policy and Strategy",
+   "allLocations": [
+    "Foster City, CA"
+   ]
+  },
+  "createdAt": 1794011275431,
+  "descriptionPlain": "About Our Internship Program\nZoox's internship program offers hands-on experience with cutting-edge technology, mentorship from some of the industry's brightest minds, and the opportunity to make meaningful contributions to real projects. We seek interns who demonstrate strong academic performance, engagement beyond the classroom, intellectual curiosity, and a genuine interest in Zoox's mission.\nJob Description\nThe Safety Learnings team within Operational Safety helps keep Zoox's autonomous vehi",
+  "id": "0168ad29-2fd8-4c91-865c-b9fff8aa30c1",
+  "lists": [
+   {
+    "text": "In this Role, You Will…",
+    "content": "<div>\n\n<li>Develop AI workflows across Operational Safety that automate manual analysis and speed up how safety events are reviewed.</li>\n<li>Contribute to auto-triage methodologies for safety-related pipelines, helping classify, prioritize, and route events accurately.</li>\n<li>Build a pipeline that detects out-of-distribution scenarios and unhuman-like driving behaviors in vehicle data, so they "
+   },
+   {
+    "text": "Internship Requirements",
+    "content": "\n<li>Currently working towards a B.S., M.S., Ph.D., or advanced degree in a relevant engineering program</li>\n<li>Good academic standing</li>\n<li>Expected to graduate between Fall 2027 and Summer 2028, and enrolled at an accredited college or university throughout the internship</li>\n<li>Able to commit to a full-time, 12-week internship beginning in May/June 2027</li>\n<li>Ability to relocate to th"
+   }
+  ],
+  "text": "AI Engineering Intern, Operational Safety [Summer 2027]",
+  "country": "US",
+  "workplaceType": "hybrid",
+  "opening": "",
+  "openingPlain": "",
+  "descriptionBodyPlain": "About Our Internship Program\nZoox's internship program offers hands-on experience with cutting-edge technology, mentorship from some of the industry's brightest minds, and the opportunity to make meaningful contributions to real projects. We seek interns who demonstrate strong academic performance, engagement beyond the classroom, intellectual curiosity, and a genuine interest in Zoox's mission.\nJob Description\nThe Safety Learnings team within Operational Safety helps keep Zoox's autonomous vehicles safe on the road by turning safety-related events into fast, accurate decisions. We apply AI to the pipelines that detect, triage, and resolve these events, working at the intersection of Autonomy and Fleet Operations.\nAs an AI intern, you will own a scoped project from the first prototype to something the team uses. You will be paired with a mentor, work alongside experienced engineers, and present your results to the broader organization at the end of the summer.\n",
+  "hostedUrl": "https://jobs.lever.co/zoox/0168ad29-2fd8-4c91-865c-b9fff8aa30c1",
+  "applyUrl": "https://jobs.lever.co/zoox/0168ad29-2fd8-4c91-865c-b9fff8aa30c1/apply"
+ }
+]

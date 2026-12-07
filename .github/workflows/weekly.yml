@@ -1,0 +1,25 @@
+name: Weekly
+
+# Discover / harvest / archive steps arrive in M2/M3. For now this only keeps
+# the repo active so GitHub does not disable scheduled workflows after 60 days.
+on:
+  schedule:
+    - cron: '0 8 * * 0'
+  workflow_dispatch:
+
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write heartbeat
+        run: |
+          date -u +%Y-%m-%d > .github/heartbeat
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/heartbeat
+          git commit -m "Heartbeat $(cat .github/heartbeat)" || exit 0
+          git push

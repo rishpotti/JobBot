@@ -1,4 +1,7 @@
-pandas
-python-jobspy
-requests
+python-jobspy==1.4.1
+requests==2.32.5
+gspread==6.2.1
+beautifulsoup4==4.15.0
+python-dotenv==1.1.1
 supabase==2.7.0
+pandas
