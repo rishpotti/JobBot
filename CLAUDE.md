@@ -23,8 +23,11 @@ create or edit `.claude/settings*.json`. On any validation error from a script: 
 ## Project map
 - `job_bot.py`, `jobbot/`: scraper (sources, filters, dedup, salary, sinks, `jobqueue.py`). Runs in GitHub Actions.
 - `scripts/`: `sheet.py` (Sheet ops), `rating_tools.py` (batching/merge/decide glue), `coverage.py`,
-  `render_resume.py`, `posting_guard.py`, `discover_ats.py`, `harvest_boards.py`.
+  `render_resume.py`, `posting_guard.py`, `discover_ats.py`, `harvest_boards.py`, `apply_tools.py` (apply packets,
+  URL allow-list, result records).
 - `.claude/skills/rate-jobs`, `.claude/skills/tailor-resume`, `.claude/agents/job-scorer.md`: the rating loop.
+- `.claude/skills/apply-batch`, `.claude/agents/applier.md`: the supervised apply session (interactive, `claude --chrome`;
+  the applier stops before Submit and Rish says go). See `scripts/README_apply.md`.
 - `candidate.example/` (committed placeholders); `candidate/`, `resumes/`, `applications/`, `work/`, `logs/` are git-ignored.
 - Scheduling: `scripts/run_rating.ps1` (Windows Task Scheduler, `claude -p "/rate-jobs"`).
 

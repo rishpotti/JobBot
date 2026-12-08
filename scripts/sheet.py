@@ -3,7 +3,8 @@ Deterministic Sheet operations between pipeline stages. Every subcommand takes -
 
     python -m scripts.sheet export-new --max 60
     python -m scripts.sheet import-ratings work/ratings.jsonl
-    python -m scripts.sheet claim [--ats workday]
+    python -m scripts.sheet claim [--ats workday] [--job-key KEY] [--out PATH]
+    python -m scripts.sheet release JOB_KEY [--note "..."]
     python -m scripts.sheet finish JOB_KEY --status applied --confirmation "..."
     python -m scripts.sheet add-question JOB_KEY --question "..." --type text
     python -m scripts.sheet bank-sync | expire | reclaim | reserve-manual | archive
@@ -42,6 +43,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("file", type=Path)
     sp = add("claim")
     sp.add_argument("--ats")
+    sp.add_argument("--job-key", default=None, help="claim this row (dry run: any non-applied status)")
+    sp.add_argument("--out", type=Path, default=None, help="also write the claimed row JSON here")
+    sp = add("release")
+    sp.add_argument("job_key")
+    sp.add_argument("--note", default="")
     sp = add("finish")
     sp.add_argument("job_key")
     sp.add_argument("--status", required=True, choices=["applied", "needs_human"])
@@ -103,11 +109,16 @@ def run(args, sh) -> int:
         for ln, why in res["rejected"]:
             print(f"  line {ln}: {why}", file=sys.stderr)
     elif cmd == "claim":
-        row = q.claim(sh, args.ats, dry)
+        row = q.claim(sh, args.ats, dry, job_key=args.job_key)
         if row is None:
             print("null")
             return 3
+        if args.out:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(json.dumps(row, ensure_ascii=False, indent=2), encoding="utf-8")
         _emit(row)
+    elif cmd == "release":
+        _emit(q.release(sh, args.job_key, args.note, dry))
     elif cmd == "finish":
         _emit(q.finish(sh, args.job_key, args.status, args.reason, args.confirmation, args.record_file,
                        args.notes, dry))

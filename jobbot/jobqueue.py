@@ -462,32 +462,60 @@ def pick_claim(rows: list[dict], ats: str | None, counts: dict[str, int], cap: i
     return (pref or top or [None])[0]
 
 
-def claim(sh, ats: str | None, dry_run: bool, targets: dict | None = None) -> dict | None:
+CLAIM_FIELDS = ("job_key", "url", "ats", "apply_channel", "resume_file", "cover_letter_file", "fit_notes",
+                "company", "title", "region")
+
+
+def claim(sh, ats: str | None, dry_run: bool, targets: dict | None = None, job_key: str | None = None) -> dict | None:
+    """Claims the best ready row (or the row `job_key`). A dry run with job_key returns any non-applied row."""
     targets = targets or get_targets()
     at = now()
     jobs = need_tab(sh, "Jobs")  # fresh read just before choosing
     today = at.date().isoformat()
+    forced = bool(job_key) and dry_run  # rehearsal: bypass status and caps, write nothing
     in_flight = sum(
         1 for r in jobs.rows
         if str(r.get("status", "")).lower() == "applying"
         or (str(r.get("status", "")).lower() == "applied" and str(r.get("applied_at", ""))[:10] == today)
     )
-    if in_flight >= targets["apply_max_per_day"]:
+    if in_flight >= targets["apply_max_per_day"] and not forced:
         return None
-    row = pick_claim(jobs.rows, ats, applied_counts(sh, at), targets["per_company_per_30d"])
+    if job_key:
+        row = next((r for r in jobs.rows if r["job_key"] == job_key), None)
+        status = str(row.get("status", "")).strip().lower() if row else ""
+        if row is None or status == "applied" or (not dry_run and status != "ready"):
+            return None
+        counts = applied_counts(sh, at)
+        if not dry_run and counts.get(str(row.get("company", "")).strip().lower(), 0) >= targets["per_company_per_30d"]:
+            return None
+    else:
+        row = pick_claim(jobs.rows, ats, applied_counts(sh, at), targets["per_company_per_30d"])
     if row is None:
         return None
     stamp = f"claimed:{iso(at)}"
-    jobs.set(row, "status", "applying")
-    jobs.set(row, "apply_notes", stamp)
     if not dry_run:
+        jobs.set(row, "status", "applying")
+        jobs.set(row, "apply_notes", stamp)
         jobs.flush()
         check = next((r for r in need_tab(sh, "Jobs").rows if r["job_key"] == row["job_key"]), None)
         if not check or check.get("status") != "applying" or check.get("apply_notes") != stamp:
             return None  # someone else changed it; caller can retry
-    return {k: row.get(k, "") for k in
-            ("job_key", "url", "ats", "apply_channel", "resume_file", "cover_letter_file", "fit_notes",
-             "company", "title")}
+    return {k: row.get(k, "") for k in CLAIM_FIELDS}
+
+
+def release(sh, job_key: str, note: str, dry_run: bool) -> dict:
+    """Puts an `applying` row back to `ready` (Rish skipped it or the session was cut short)."""
+    jobs = need_tab(sh, "Jobs")
+    row = next((r for r in jobs.rows if r["job_key"] == job_key), None)
+    if row is None:
+        raise LookupError(f"job_key {job_key} not found")
+    if str(row.get("status", "")).strip().lower() != "applying":
+        raise ValueError(f"row is {row.get('status')!r}; only an applying row can be released")
+    stamp = f"released:{iso(now())}" + (f" {note.strip()}" if note.strip() else "")
+    old = str(row.get("apply_notes", "")).strip()
+    jobs.set(row, "status", "ready")
+    jobs.set(row, "apply_notes", f"{old} | {stamp}" if old else stamp)
+    return {"job_key": job_key, "status": "ready", "cell_writes": jobs.flush(dry_run)}
 
 
 def finish(sh, job_key: str, status: str, reason: str, confirmation: str, record_file: str,

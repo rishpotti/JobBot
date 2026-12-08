@@ -463,8 +463,66 @@ def test_import_ratings_accepts_gap_notes_and_contact_plan(tmp_path):
 
 def test_cli_parser_has_dry_run_everywhere():
     p = cli.build_parser()
-    for argv in (["export-new"], ["import-ratings", "f"], ["claim"], ["finish", "k", "--status", "applied"],
+    for argv in (["export-new"], ["import-ratings", "f"], ["claim"], ["release", "k"],
+                 ["finish", "k", "--status", "applied"],
                  ["add-question", "k", "--question", "q"], ["bank-sync"], ["expire"], ["reclaim"],
                  ["reserve-manual"], ["archive"], ["outreach-export"], ["outreach-import", "f"], ["followups"],
                  ["log-run", "--status", "ok"]):
         assert p.parse_args([*argv, "--dry-run"]).dry_run is True
+
+
+def test_claim_job_key_live_needs_ready_and_returns_region():
+    sh = FakeSheet()
+    ready(sh, "a", 0.5, region="europe")
+    ready(sh, "b", 0.9)
+    sh.add("Jobs", **job("n", status="new"))
+    assert q.claim(sh, None, False, targets=TARGETS, job_key="n") is None
+    got = q.claim(sh, None, False, targets=TARGETS, job_key="a")
+    assert got["job_key"] == "a" and got["region"] == "europe"
+    assert sh.jobs()["a"]["status"] == "applying" and sh.jobs()["b"]["status"] == "ready"
+    assert q.claim(sh, None, False, targets=TARGETS, job_key="a") is None  # already applying
+    assert q.claim(sh, None, False, targets=TARGETS, job_key="missing") is None
+
+
+def test_claim_job_key_dry_run_any_status_but_applied():
+    sh = FakeSheet()
+    sh.add("Jobs", **job("n", status="new"))
+    sh.add("Jobs", **job("d", status="applied"))
+    assert q.claim(sh, None, True, targets=TARGETS, job_key="n")["job_key"] == "n"
+    assert sh.jobs()["n"]["status"] == "new"
+    assert q.claim(sh, None, True, targets=TARGETS, job_key="d") is None
+
+
+def test_cli_claim_out_writes_json_and_exit_3_when_none(tmp_path, capsys):
+    sh = FakeSheet()
+    ready(sh, "a", 0.5)
+    out = tmp_path / "deep" / "claim.json"
+    assert cli.main(["claim", "--job-key", "a", "--out", str(out)], sh=sh) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["job_key"] == "a"
+    capsys.readouterr()
+    assert cli.main(["claim", "--job-key", "nope", "--out", str(tmp_path / "x.json")], sh=sh) == 3
+    assert not (tmp_path / "x.json").exists()
+
+
+def test_release_applying_back_to_ready():
+    sh = FakeSheet()
+    sh.add("Jobs", **job("a", status="applying", apply_notes="claimed:x"))
+    sh.add("Jobs", **job("r", status="ready"))
+    res = q.release(sh, "a", "skipped by Rish", False)
+    a = sh.jobs()["a"]
+    assert res["status"] == "ready" and a["status"] == "ready"
+    assert a["apply_notes"] == "claimed:x | released:2026-06-10T12:00:00Z skipped by Rish"
+    with pytest.raises(ValueError):
+        q.release(sh, "r", "", False)
+    with pytest.raises(LookupError):
+        q.release(sh, "zz", "", False)
+    sh.add("Jobs", **job("b", status="applying"))
+    q.release(sh, "b", "", True)
+    assert sh.jobs()["b"]["status"] == "applying"
+
+
+def test_finish_applied_from_manual():
+    sh = FakeSheet()
+    sh.add("Jobs", **job("m", status="manual"))
+    q.finish(sh, "m", "applied", "", "mine", "", "", False)
+    assert sh.jobs()["m"]["status"] == "applied"

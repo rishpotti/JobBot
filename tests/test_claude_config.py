@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-SKILLS = ["rate-jobs", "tailor-resume"]
+SKILLS = ["rate-jobs", "tailor-resume", "apply-batch"]
 CMD_RE = re.compile(r"python -m scripts\.(\w+)((?: [a-z][a-z-]*)?)")
 
 
@@ -51,11 +51,34 @@ def test_claude_md_has_rules():
     assert len(re.findall(r"^\d\. ", text, re.M)) >= 8
 
 
+def test_applier_tools_are_restricted():
+    fm = frontmatter(ROOT / ".claude" / "agents" / "applier.md")
+    assert fm["name"] == "applier"
+    assert fm["description"]
+    assert fm["model"] == "haiku"
+    tools = {t.strip() for t in str(fm["tools"]).split(",")}
+    assert {"Read", "Write", "Bash", "PowerShell"} <= tools
+    assert "mcp__claude-in-chrome__navigate" in tools
+    for t in tools:
+        low = t.lower()
+        assert "javascript" not in low and "gmail" not in low and "webfetch" not in low
+        assert "gif" not in low and t not in {"Edit", "WebFetch", "WebSearch"}
 
 
-@pytest.mark.parametrize("name", SKILLS)
-def test_skill_commands_exist(name):
-    text = skill_path(name).read_text(encoding="utf-8")
+def test_apply_batch_frontmatter_extras():
+    fm = frontmatter(skill_path("apply-batch"))
+    assert fm["model"] == "haiku"
+    assert fm["argument-hint"]
+    allowed = str(fm["allowed-tools"])
+    needed_tools = ("Bash(python -m scripts.apply_tools *)", "PowerShell(python -m scripts.sheet *)",
+                    "Agent", "SendMessage")
+    for needed in needed_tools:
+        assert needed in allowed
+
+
+@pytest.mark.parametrize("path", [skill_path(n) for n in SKILLS] + [ROOT / ".claude" / "agents" / "applier.md"])
+def test_skill_commands_exist(path):
+    text = path.read_text(encoding="utf-8")
     found = CMD_RE.findall(text)
     cache: dict[str, str] = {}
     for module, sub in found:

@@ -1,0 +1,727 @@
+"""
+Deterministic glue for the supervised /apply-batch session. No LLM calls; the applier only drives the browser.
+
+    python -m scripts.apply_tools prepare CLAIM_JSON [--allow-example] [--resume PATH] [--dry-run]
+    python -m scripts.apply_tools check-url PACKET_DIR_OR_KEY URL
+    python -m scripts.apply_tools record RESULT_JSON [--dry-run] [--force]
+    python -m scripts.apply_tools presubmit RESULT_JSON
+    python -m scripts.apply_tools check RESULT_JSON [--packet PATH]
+    python -m scripts.apply_tools review JOB_KEY --verdict go|fix|skip [--fixed "a;b"] [--critical "a;b"]
+                                  [--note TEXT] [--dry-run-session]
+    python -m scripts.apply_tools scorecard [--min-n 10] [--min-accuracy 0.95] [--json]
+
+Files: work/apply/<safe_key>/{claim.json, packet.md, result.json, presubmit.md}; records go to
+applications/<safe_key>.md (work/applications_dry/ with --dry-run).
+--dry-run: prepare marks the packet "dry" (no final Submit, no auto-submit) and may use a dry-run resume;
+record writes under work/applications_dry. --allow-example only works together with --dry-run.
+Exit codes: 0 ok, 1 unexpected error, 2 validation error, 4 check-url deny, 5 check failed.
+work/apply/reviews.jsonl holds Rish's grading (one JSON line per review); scorecard reads it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlparse
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from jobbot import jobqueue as q  # noqa: E402
+from scripts.rating_tools import EXAMPLE_NAME, ToolError, posix_rel, safe_key  # noqa: E402
+
+ROOT = q.ROOT
+KNOWN_ATS_DOMAINS = (
+    "greenhouse.io", "lever.co", "ashbyhq.com", "myworkdayjobs.com", "myworkdaysite.com", "workday.com",
+    "smartrecruiters.com", "workable.com", "icims.com", "taleo.net", "successfactors.com", "successfactors.eu",
+    "jobvite.com", "bamboohr.com", "recruitee.com", "teamtailor.com", "personio.de", "personio.com", "breezy.hr",
+    "jazzhr.com", "applytojob.com", "rippling.com", "dover.com", "wellfound.com", "ycombinator.com",
+    "workatastartup.com",
+)
+GMAIL_HOST = "mail.google.com"
+SECOND_LEVEL = {"co", "com", "org", "gov", "ac", "net", "edu"}
+STATUSES = ("applied", "needs_human", "dry_done", "awaiting_go")
+SOURCES = ("profile", "answer_bank", "rish", "resume", "generated")
+RESULT_KEYS = {"job_key", "status", "company", "title", "url", "ats", "resume", "cover_letter", "fields",
+               "free_text", "questions_added", "confirmation", "reason", "actions", "submitted_at"}
+PRESUBMIT_MAX_LINES = 40
+MAX_ACTIONS = 40
+LONG_ANSWER = 1500
+CRITICAL_RE = re.compile(
+    r"authoriz|sponsor|visa|citizen|work permit|right to work|salary|compensation|pay expect|gender|race|ethnic|"
+    r"hispanic|veteran|disab|pronoun|relocat|start date|clearance", re.I)
+DECLINE_RE = re.compile(r"decline|prefer not|don.?t wish|do not wish|choose not", re.I)
+ANSWER_CHARS = 300
+
+
+# ── URL allow-list ───────────────────────────────────────────────────────────
+
+def _host(url: str) -> str:
+    try:
+        return (urlparse(url).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return ""
+
+
+def registrable(host: str) -> str:
+    """Last two labels of a host; three for co.uk / com.au style suffixes."""
+    labels = [x for x in host.split(".") if x]
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in SECOND_LEVEL:
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:])
+
+
+def _under(host: str, domain: str) -> bool:
+    return host == domain or host.endswith("." + domain)
+
+
+def url_allowed(url: str, job_url: str, ats: str) -> tuple[bool, str]:
+    try:
+        scheme = urlparse(url).scheme.lower()
+    except ValueError:
+        return False, "unparseable URL"
+    host = _host(url)
+    if scheme not in ("http", "https") or not host:
+        return False, f"scheme {scheme or 'none'!r} not allowed"
+    if _under(host, "linkedin.com"):
+        return False, "linkedin.com is never allowed"
+    if host == GMAIL_HOST:
+        if str(ats).strip().lower() == "workday":
+            return True, "gmail allowed for workday verification codes"
+        return False, "mail.google.com is only allowed for workday"
+    job_host = _host(job_url)
+    if job_host and registrable(host) == registrable(job_host):
+        return True, "same domain as the job posting"
+    for dom in KNOWN_ATS_DOMAINS:
+        if _under(host, dom):
+            return True, f"known ATS domain {dom}"
+    return False, f"{host} is not the job's domain or a known ATS domain"
+
+
+def allowed_domains(job_url: str, ats: str) -> list[str]:
+    out = [registrable(_host(job_url))] if _host(job_url) else []
+    out += [d for d in KNOWN_ATS_DOMAINS if d not in out]
+    if str(ats).strip().lower() == "workday":
+        out.append(GMAIL_HOST + " (search from:myworkday for a verification code only)")
+    return out
+
+
+# ── paths and small helpers ──────────────────────────────────────────────────
+
+def apply_dir(work: Path, key: str) -> Path:
+    return work / "apply" / safe_key(key)
+
+
+def one_line(value, limit: int = 0) -> str:
+    s = re.sub(r"\s+", " ", str(value if value is not None else "")).strip()
+    return s[:limit] if limit else s
+
+
+def _read_json(path: Path, what: str):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ToolError(f"{what} {path} not readable: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise ToolError(f"{what} {path} is not valid JSON ({exc})") from exc
+
+
+def _resolve_file(raw: str, root: Path) -> Path:
+    p = Path(raw).expanduser()
+    return (p if p.is_absolute() else root / p).resolve()
+
+
+def resolve_resume(explicit: Path | None, row_value: str, dry: bool, work: Path, root: Path) -> Path:
+    tried: list[str] = []
+    cands: list[Path] = []
+    if explicit:
+        cands.append(_resolve_file(str(explicit), Path.cwd()))
+    elif str(row_value or "").strip():
+        cands.append(_resolve_file(str(row_value).strip(), root))
+    for p in cands:
+        tried.append(str(p))
+        if p.is_file() and p.suffix.lower() == ".pdf":
+            return p
+    if dry and not explicit:
+        pdfs = [f for d in ("resumes_dry", "base_dry") for f in (work / d).rglob("*.pdf")]
+        if pdfs:
+            return max(pdfs, key=lambda f: f.stat().st_mtime).resolve()
+        tried.append(f"newest PDF under {work / 'resumes_dry'} or {work / 'base_dry'}")
+    raise ToolError(f"resume not found or not a .pdf (tried: {'; '.join(tried) or 'no resume_file on the row'})")
+
+
+def resolve_cover(row_value: str, root: Path) -> Path | None:
+    raw = str(row_value or "").strip()
+    if not raw:
+        return None
+    p = _resolve_file(raw, root)
+    if not p.is_file():
+        raise ToolError(f"cover letter not found: {p}")
+    return p
+
+
+# ── prepare ──────────────────────────────────────────────────────────────────
+
+def _regions(claim: dict) -> list[str]:
+    regs = [r.strip().lower() for r in str(claim.get("region") or "").split(",") if r.strip()]
+    regs = [r for r in regs if r in ("us", "europe")]
+    return regs or ["us", "europe"]
+
+
+def _kv(d: dict) -> str:
+    return ", ".join(f"{k}: {v}" for k, v in d.items() if v not in (None, ""))
+
+
+def form_facts(profile: dict, regions: list[str]) -> list[str]:
+    parts = str(profile.get("name", "")).split()
+    first, last = (parts[0] if parts else ""), (parts[-1] if len(parts) > 1 else "")
+    facts = [f"First name: {first}", f"Last name: {last}", f"Full name: {profile.get('name', '')}",
+             f"Email: {profile.get('email', '')}", f"Phone: {profile.get('phone', '')}",
+             f"Location: {profile.get('location', '')}"]
+    facts += [f"{k.capitalize()}: {v}" for k, v in (profile.get("links") or {}).items() if v]
+    for e in profile.get("education", []):
+        facts.append("Education: " + _kv({"school": e.get("school"), "degree": e.get("degree"),
+                                          "field": e.get("field"), "start": e.get("start"), "end": e.get("end"),
+                                          "gpa": e.get("gpa")}))
+    facts.append(f"Start date: {profile.get('start_date', '')}")
+    reloc = profile.get("relocation") or {}
+    facts.append(f"Relocation: {'willing' if reloc.get('willing') else 'not stated'}. {reloc.get('note', '')}".strip())
+    facts.append(f"Remote preference: {profile.get('remote_preference', '')}")
+    wa = profile.get("work_authorization") or {}
+    for reg in regions:
+        facts.append(f"Work authorization ({reg}): " + _kv(wa.get(reg) or {}))
+    eeo = profile.get("eeo") or {}
+    for key in ("gender", "race", "veteran", "disability"):
+        val = str(eeo.get(key, "decline")).strip()
+        facts.append(f"EEO {key}: " + ("Decline to self-identify" if val.lower() in ("", "decline") else val))
+    facts.append(f"Salary answer: {(profile.get('salary_answer') or {}).get('text', '')}")
+    return [one_line(f) for f in facts]
+
+
+def build_packet(claim: dict, profile: dict, bank: str, resume: Path, cover: Path | None, dry: bool,
+                 auto_submit: bool) -> str:
+    regions = _regions(claim)
+    L = ["# Apply packet", "", "## Job",
+         f"- Company: {one_line(claim.get('company'))}", f"- Title: {one_line(claim.get('title'))}",
+         f"- URL: {one_line(claim.get('url'))}", f"- ATS: {one_line(claim.get('ats'))}",
+         f"- Apply channel: {one_line(claim.get('apply_channel'))}",
+         f"- Region: {one_line(claim.get('region')) or 'unknown'}",
+         f"- Fit notes: {one_line(claim.get('fit_notes'), 400)}", "",
+         "## Files",
+         f"- Resume (absolute, upload this): {resume}",
+         f"- Cover letter: {cover if cover else 'none'}", "",
+         "## Mode", f"- Mode: {'dry (never click Submit)' if dry else 'live'}",
+         f"- auto_submit: {'true' if auto_submit else 'false'}", "",
+         "## Allowed domains (check-url enforces this)"]
+    L += [f"- {d}" for d in allowed_domains(str(claim.get("url", "")), str(claim.get("ats", "")))]
+    L += ["", "## Form facts"] + [f"- {f}" for f in form_facts(profile, regions)]
+    L += ["", "## Approved answers (answer_bank.md)", "", bank.strip(), ""]
+    return "\n".join(L)
+
+
+def cmd_prepare(claim_path: Path, work: Path, root: Path, dry: bool, allow_example: bool,
+                resume: Path | None = None, loaders=None) -> dict:
+    from jobbot import candidate
+
+    if allow_example and not dry:
+        raise ToolError("--allow-example is only valid together with --dry-run")
+    claim = _read_json(claim_path, "claim file")
+    if not isinstance(claim, dict) or not str(claim.get("job_key", "")).strip():
+        raise ToolError(f"{claim_path}: claim must be an object with a job_key")
+    load_profile, load_bank, load_targets = loaders or (
+        candidate.load_profile, lambda: candidate.load_text("answer_bank.md"), candidate.load_targets)
+    profile, bank, targets = load_profile(), load_bank(), load_targets()
+    if str(profile.get("name", "")).strip() == EXAMPLE_NAME and not allow_example:
+        raise ToolError("candidate files are the committed example (Alex Example). Create candidate/ with your "
+                        "own files, or pass --allow-example with --dry-run.")
+    resume_path = resolve_resume(resume, claim.get("resume_file", ""), dry, work, root)
+    cover = resolve_cover(claim.get("cover_letter_file", ""), root)
+    ats = str(claim.get("ats", "")).strip().lower()
+    auto = (not dry) and ats in {str(a).strip().lower() for a in targets.get("auto_submit_ats", [])}
+    out = apply_dir(work, claim["job_key"])
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "claim.json").write_text(json.dumps(claim, ensure_ascii=False, indent=2), encoding="utf-8")
+    packet = out / "packet.md"
+    packet.write_text(build_packet(claim, profile, bank, resume_path, cover, dry, auto), encoding="utf-8")
+    return {"job_key": claim["job_key"], "packet": posix_rel(packet, root), "resume": str(resume_path),
+            "auto_submit": auto, "dir": posix_rel(out, root)}
+
+
+# ── check-url ────────────────────────────────────────────────────────────────
+
+def cmd_check_url(target: str, url: str, work: Path) -> tuple[bool, str]:
+    d = Path(target)
+    if not d.is_dir():
+        d = apply_dir(work, target)
+    claim_file = d / "claim.json"
+    if not claim_file.is_file():
+        raise ToolError(f"{claim_file} not found; run prepare first")
+    claim = _read_json(claim_file, "claim file")
+    return url_allowed(url, str(claim.get("url", "")), str(claim.get("ats", "")))
+
+
+# ── result validation / record / presubmit ───────────────────────────────────
+
+def validate_result(data) -> dict:
+    """Returns the normalized result; raises ToolError naming the first problem."""
+    if not isinstance(data, dict):
+        raise ToolError("result must be a JSON object")
+    extra = sorted(set(data) - RESULT_KEYS)
+    if extra:
+        raise ToolError(f"unknown keys: {', '.join(extra)}")
+    out: dict = {}
+    for k in ("job_key", "status", "company", "title", "url", "ats", "resume", "cover_letter", "confirmation",
+              "reason", "submitted_at"):
+        v = data.get(k, "")
+        if not isinstance(v, str):
+            raise ToolError(f"{k} must be a string")
+        out[k] = v.strip()
+    if not out["job_key"]:
+        raise ToolError("job_key is required")
+    if out["status"] not in STATUSES:
+        raise ToolError(f"status must be one of {', '.join(STATUSES)}")
+    if out["status"] == "applied" and not out["confirmation"]:
+        raise ToolError("status applied requires a non-empty confirmation")
+    if out["status"] == "needs_human" and not out["reason"]:
+        raise ToolError("status needs_human requires a reason")
+    if out["submitted_at"] and q.parse_ts(out["submitted_at"]) is None:
+        raise ToolError("submitted_at must be an ISO timestamp or empty")
+    actions = data.get("actions", 0)
+    if isinstance(actions, bool) or not isinstance(actions, int) or actions < 0:
+        raise ToolError("actions must be a non-negative integer")
+    out["actions"] = actions
+    out["fields"] = _list_of(data.get("fields"), "fields", ("label", "value", "source"))
+    for f in out["fields"]:
+        if f["source"] not in SOURCES:
+            raise ToolError(f"fields source must be one of {', '.join(SOURCES)} (got {f['source']!r})")
+    out["free_text"] = _list_of(data.get("free_text"), "free_text", ("question", "answer"))
+    qa = data.get("questions_added", [])
+    if not isinstance(qa, list) or not all(isinstance(x, str) for x in qa):
+        raise ToolError("questions_added must be a list of strings")
+    out["questions_added"] = [x.strip() for x in qa if x.strip()]
+    return out
+
+
+def _list_of(value, name: str, keys: tuple[str, ...]) -> list[dict]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ToolError(f"{name} must be a list")
+    rows = []
+    for i, item in enumerate(value):
+        if not isinstance(item, dict) or set(item) != set(keys):
+            raise ToolError(f"{name}[{i}] must have exactly the keys {', '.join(keys)}")
+        if not all(isinstance(item[k], str) for k in keys):
+            raise ToolError(f"{name}[{i}] values must be strings")
+        rows.append({k: item[k].strip() for k in keys})
+    return rows
+
+
+def render_record(res: dict, at: datetime | None = None) -> str:
+    stamp = q.iso(at or q.now())
+    L = [f"# {res['company'] or res['job_key']} - {res['title']}", "",
+         f"- Recorded: {stamp}", f"- Status: {res['status']}", f"- Job key: {res['job_key']}",
+         f"- URL: {res['url']}", f"- ATS: {res['ats']}", f"- Resume: {res['resume']}",
+         f"- Cover letter: {res['cover_letter'] or 'none'}", f"- Submitted at: {res['submitted_at'] or 'n/a'}",
+         f"- Browser actions: {res['actions']}", f"- Confirmation: {one_line(res['confirmation'])}",
+         f"- Reason: {one_line(res['reason'])}", "", "## Fields"]
+    L += [f"- {one_line(f['label'])}: {one_line(f['value'])} ({f['source']})" for f in res["fields"]] or ["- none"]
+    L += ["", "## Free-text answers"]
+    for t in res["free_text"]:
+        L += [f"### {one_line(t['question'])}", t["answer"], ""]
+    if not res["free_text"]:
+        L.append("- none")
+    L += ["", "## Questions added to the Questions tab"]
+    L += [f"- {one_line(x)}" for x in res["questions_added"]] or ["- none"]
+    return "\n".join(L) + "\n"
+
+
+def cmd_record(result_path: Path, work: Path, apps_dir: Path, dry: bool, force: bool, root: Path = ROOT) -> Path:
+    res = validate_result(_read_json(result_path, "result file"))
+    dest_dir = work / "applications_dry" if dry else apps_dir
+    dest = dest_dir / f"{safe_key(res['job_key'])}.md"
+    if dest.is_file() and not force and re.search(r"^- Status: applied$", dest.read_text(encoding="utf-8"), re.M):
+        raise ToolError(f"{dest} already records an applied job; use --force to overwrite")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest.write_text(render_record(res), encoding="utf-8")
+    return dest
+
+
+def render_presubmit(res: dict, checks: dict | None = None) -> str:
+    L: list[str] = []
+    if checks is not None:
+        L.append("CHECKS: " + ("pass" if checks["pass"] else "fail"))
+        L += [f"  problem: {x}" for x in checks["problems"]]
+        L += [f"  warning: {x}" for x in checks["warnings"]]
+    L += [f"Role: {res['title']} at {res['company']}", f"ATS: {res['ats']}  Status: {res['status']}",
+          f"Resume: {res['resume']}", f"Cover letter: {res['cover_letter'] or 'none'}"]
+    gen = [f for f in res["fields"] if f["source"] == "generated"]
+    if gen:
+        L.append("FLAGGED (source generated, check these):")
+        L += [f"  ! {one_line(f['label'], 80)}: {one_line(f['value'], ANSWER_CHARS)}" for f in gen]
+    if res["questions_added"]:
+        L.append(f"Questions added for Rish: {len(res['questions_added'])}")
+    if res["free_text"]:
+        L.append("Free-text answers:")
+        for t in res["free_text"]:
+            L.append(f"  Q: {one_line(t['question'], 120)}")
+            L.append(f"  A: {one_line(t['answer'], ANSWER_CHARS)}")
+    if len(L) > PRESUBMIT_MAX_LINES:
+        extra = len(L) - (PRESUBMIT_MAX_LINES - 1)
+        L = L[: PRESUBMIT_MAX_LINES - 1] + [f"... {extra} more lines in the result file"]
+    return "\n".join(L) + "\n"
+
+
+def cmd_presubmit(result_path: Path, work: Path, packet: Path | None = None) -> tuple[Path, str]:
+    res = validate_result(_read_json(result_path, "result file"))
+    checks = run_checks(res, packet or Path(result_path).parent / "packet.md")
+    out = apply_dir(work, res["job_key"])
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "checks.json").write_text(json.dumps(checks, ensure_ascii=False, indent=2), encoding="utf-8")
+    text = render_presubmit(res, checks)
+    (out / "presubmit.md").write_text(text, encoding="utf-8")
+    return out / "presubmit.md", text
+
+
+# ── check ────────────────────────────────────────────────────────────────────
+
+def _norm_path(p: str) -> str:
+    return str(p).strip().replace("\\", "/").lower()
+
+
+def _norm_value(v: str) -> str:
+    s = re.sub(r"\s+", " ", str(v).strip().lower())
+    return re.sub(r"\b(true)\b", "yes", re.sub(r"\b(false)\b", "no", s)).replace("yes.", "yes").replace("no.", "no")
+
+
+def _section(text: str, title: str) -> list[str]:
+    lines, on = [], False
+    for ln in text.splitlines():
+        if ln.startswith("## "):
+            on = ln[3:].strip().lower().startswith(title)
+            continue
+        if on:
+            lines.append(ln)
+    return lines
+
+
+def parse_packet(text: str) -> dict:
+    """Pulls the resume/cover paths and every comparable value out of packet.md."""
+    resume = re.search(r"^- Resume[^:]*:\s*(.+)$", text, re.M)
+    cover = re.search(r"^- Cover letter:\s*(.+)$", text, re.M)
+    values: list[str] = []
+    for ln in _section(text, "form facts"):
+        if ln.startswith("- ") and ": " in ln:
+            values.append(_norm_value(ln[2:].split(": ", 1)[1]))
+    for ln in _section(text, "approved answers"):
+        ln = ln.strip()
+        if ln and not ln.startswith("#"):
+            values.append(_norm_value(re.sub(r"^(answer|type|options):\s*", "", ln, flags=re.I)))
+    auth: dict[str, dict[str, str]] = {}
+    for m in re.finditer(r"^- Work authorization \((\w+)\):\s*(.*)$", text, re.M):
+        auth[m.group(1).lower()] = {k.strip().lower(): _norm_value(v) for k, v in
+                                    (kv.split(":", 1) for kv in m.group(2).split(",") if ":" in kv)}
+    reloc = re.search(r"^- Relocation:\s*(\w+)", text, re.M)
+    cov = cover.group(1).strip() if cover else ""
+    return {"resume": resume.group(1).strip() if resume else "", "cover": "" if cov.lower() == "none" else cov,
+            "values": [v for v in values if v], "auth": auth,
+            "relocate": (reloc.group(1).lower() == "willing") if reloc else None}
+
+
+SPONSOR_RE = re.compile(r"sponsor|visa", re.I)
+AUTH_RE = re.compile(r"authoriz|right to work|eligib|legally|work permit", re.I)
+RELOC_RE = re.compile(r"relocat", re.I)
+
+
+def _yes_no(value: str) -> str | None:
+    m = re.match(r"^(yes|no)\b", _norm_value(value))
+    return m.group(1) if m else None
+
+
+def expected_yes_no(label: str, pk: dict) -> set[str] | None:
+    """Allowed yes/no answers for a sponsorship, authorization or relocation question; None when not one of those."""
+    auth = pk.get("auth") or {}
+    if SPONSOR_RE.search(label):
+        return {"yes" if any(v == "yes" for k, v in a.items() if k.startswith("needs_sponsorship")) else "no"
+                for a in auth.values()} or None
+    if AUTH_RE.search(label):
+        return {"yes" if a.get("authorized") == "yes" else "no" for a in auth.values()} or None
+    if RELOC_RE.search(label) and pk.get("relocate") is not None:
+        return {"yes" if pk["relocate"] else "no"}
+    return None
+
+
+def _consistent(value: str, packet_values: list[str]) -> bool:
+    v = _norm_value(value)
+    if not v:
+        return False
+    if DECLINE_RE.search(v):
+        return any(DECLINE_RE.search(x) for x in packet_values)
+    for x in packet_values:
+        if v == x or re.search(rf"(?<!\w){re.escape(v)}(?!\w)", x) or re.search(rf"(?<!\w){re.escape(x)}(?!\w)", v):
+            return True
+    return False
+
+
+def run_checks(res: dict, packet_path: Path) -> dict:
+    problems: list[str] = []
+    warnings: list[str] = []
+    packet_path = Path(packet_path)
+    if not packet_path.is_file():
+        return {"pass": False, "problems": [f"packet not found: {packet_path}"], "warnings": []}
+    pk = parse_packet(packet_path.read_text(encoding="utf-8"))
+    if _norm_path(res["resume"]) != _norm_path(pk["resume"]):
+        problems.append(f"resume mismatch: result {res['resume']!r} vs packet {pk['resume']!r}")
+    if res["cover_letter"] and _norm_path(res["cover_letter"]) != _norm_path(pk["cover"]):
+        problems.append(f"cover letter mismatch: result {res['cover_letter']!r} vs packet {pk['cover'] or 'none'!r}")
+    for f in res["fields"]:
+        if CRITICAL_RE.search(f["label"]):
+            if f["source"] not in ("profile", "answer_bank", "rish"):
+                problems.append(f"critical source: {f['label']} ({f['source']})")
+            elif f["source"] != "rish":
+                yn = _yes_no(f["value"])
+                allowed = expected_yes_no(f["label"], pk)
+                if yn and allowed is not None:
+                    if yn not in allowed:
+                        problems.append(f"critical mismatch: {f['label']} (answered {yn}, files say "
+                                        f"{'/'.join(sorted(allowed))})")
+                elif yn:
+                    warnings.append(f"unverified yes/no: {f['label']}")
+                elif not _consistent(f["value"], pk["values"]):
+                    problems.append(f"critical mismatch: {f['label']}")
+        if f["source"] == "generated":
+            warnings.append(f"generated field: {f['label']}")
+    for t in res["free_text"]:
+        if len(t["answer"]) > LONG_ANSWER:
+            warnings.append(f"long free-text answer ({len(t['answer'])} chars): {one_line(t['question'], 60)}")
+    if res["status"] == "applied" and not res["confirmation"]:
+        problems.append("applied without confirmation")
+    if res["actions"] > MAX_ACTIONS:
+        problems.append(f"actions {res['actions']} over the cap of {MAX_ACTIONS}")
+    if res["questions_added"] and res["status"] != "needs_human":
+        problems.append("questions_added requires status needs_human")
+    return {"pass": not problems, "problems": problems, "warnings": warnings}
+
+
+def cmd_check(result_path: Path, work: Path, packet: Path | None = None) -> dict:
+    res = validate_result(_read_json(result_path, "result file"))
+    checks = run_checks(res, packet or Path(result_path).parent / "packet.md")
+    out = apply_dir(work, res["job_key"])
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "checks.json").write_text(json.dumps(checks, ensure_ascii=False, indent=2), encoding="utf-8")
+    return checks
+
+
+# ── review / scorecard ───────────────────────────────────────────────────────
+
+def _split(value: str) -> list[str]:
+    return [x.strip() for x in str(value or "").split(";") if x.strip()]
+
+
+def _read_opt(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def cmd_review(work: Path, job_key: str, verdict: str, fixed: str, critical: str, note: str,
+               dry_session: bool) -> dict:
+    d = apply_dir(work, job_key)
+    result, claim = _read_opt(d / "result.json"), _read_opt(d / "claim.json")
+    if not d.is_dir() or not (result or claim):
+        raise ToolError(f"no apply directory with a result or claim for {job_key} under {d.parent}")
+    checks = _read_opt(d / "checks.json")
+    fields = result.get("fields") if isinstance(result.get("fields"), list) else []
+    rec = {"ts": q.iso(q.now()), "job_key": job_key, "ats": result.get("ats") or claim.get("ats", ""),
+           "mode": "dry" if dry_session else "live", "verdict": verdict, "fields_total": len(fields),
+           "fields_fixed": _split(fixed), "critical_errors": _split(critical),
+           "checks_pass": checks.get("pass"),
+           "generated_count": sum(1 for f in fields if isinstance(f, dict) and f.get("source") == "generated"),
+           "actions": result.get("actions", 0), "note": note.strip()}
+    log = work / "apply" / "reviews.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    return rec
+
+
+def _packet_mode(d: Path) -> str:
+    try:
+        return "dry" if "Mode: dry" in (d / "packet.md").read_text(encoding="utf-8") else "live"
+    except OSError:
+        return "live"
+
+
+def load_reviews(work: Path) -> list[dict]:
+    log = work / "apply" / "reviews.jsonl"
+    latest: dict[str, dict] = {}
+    if log.is_file():
+        for ln in log.read_text(encoding="utf-8").splitlines():
+            try:
+                rec = json.loads(ln)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(rec, dict) and rec.get("job_key"):
+                latest[rec["job_key"]] = rec  # last one wins
+    return list(latest.values())
+
+
+def load_results(work: Path) -> list[dict]:
+    out = []
+    for f in sorted((work / "apply").glob("*/result.json")):
+        r = _read_opt(f)
+        if r:
+            out.append({**r, "mode": _packet_mode(f.parent)})
+    return out
+
+
+def _stats(reviews: list[dict], results: list[dict]) -> dict:
+    live = [r for r in reviews if r.get("mode") == "live"]
+    total = sum(int(r.get("fields_total") or 0) for r in reviews)
+    fixed = sum(len(r.get("fields_fixed") or []) for r in reviews)
+    verdicts: dict[str, int] = {}
+    for r in reviews:
+        verdicts[r.get("verdict", "")] = verdicts.get(r.get("verdict", ""), 0) + 1
+    reasons: dict[str, int] = {}
+    nh = [r for r in results if r.get("status") == "needs_human"]
+    for r in nh:
+        why = one_line(r.get("reason", ""), 80) or "(none)"
+        reasons[why] = reasons.get(why, 0) + 1
+    acts = [r["actions"] for r in results if isinstance(r.get("actions"), int)]
+    return {
+        "n_live": len(live), "n_dry": len(reviews) - len(live), "accuracy": (1 - fixed / total) if total else None,
+        "critical_errors": sum(len(r.get("critical_errors") or []) for r in reviews),
+        "check_fails": sum(1 for r in reviews if r.get("checks_pass") is False),
+        "verdicts": verdicts, "needs_human": len(nh),
+        "top_reasons": sorted(reasons.items(), key=lambda x: -x[1])[:3],
+        "mean_actions": round(sum(acts) / len(acts), 1) if acts else None,
+    }
+
+
+def scorecard(work: Path, min_n: int, min_accuracy: float) -> dict:
+    reviews, results = load_reviews(work), load_results(work)
+    out = {"overall": _stats(reviews, results), "ats": {}, "min_n": min_n, "min_accuracy": min_accuracy}
+    for ats in sorted({r.get("ats", "") for r in reviews} | {r.get("ats", "") for r in results}):
+        rv = [r for r in reviews if r.get("ats", "") == ats]
+        st = _stats(rv, [r for r in results if r.get("ats", "") == ats])
+        liv = [r for r in rv if r.get("mode") == "live"]
+        lst = _stats(liv, [])
+        st["eligible"] = bool(
+            len(liv) >= min_n and lst["accuracy"] is not None and lst["accuracy"] >= min_accuracy
+            and lst["critical_errors"] == 0 and all(r.get("checks_pass") is True for r in liv))
+        out["ats"][ats or "(unknown)"] = st
+    return out
+
+
+def render_scorecard(card: dict) -> str:
+    def acc(v):
+        return "n/a" if v is None else f"{v * 100:.1f}%"
+
+    head = (f"{'ATS':14} {'live':>4} {'dry':>4} {'accuracy':>8} {'crit':>4} {'chkfail':>7} {'needs_h':>7} "
+            f"{'actions':>7}  auto-submit")
+    rows = []
+    for name, st in [("ALL", card["overall"]), *card["ats"].items()]:
+        elig = "" if name == "ALL" else ("yes" if st["eligible"] else "no")
+        rows.append(f"{name[:14]:14} {st['n_live']:>4} {st['n_dry']:>4} {acc(st['accuracy']):>8} "
+                    f"{st['critical_errors']:>4} {st['check_fails']:>7} {st['needs_human']:>7} "
+                    f"{'n/a' if st['mean_actions'] is None else st['mean_actions']!s:>7}  {elig}")
+    ov = card["overall"]
+    rows.append("")
+    rows.append("Verdicts: " + (", ".join(f"{k}={v}" for k, v in sorted(ov["verdicts"].items())) or "none"))
+    rows.append("Top needs_human reasons: " + ("; ".join(f"{k} ({v})" for k, v in ov["top_reasons"]) or "none"))
+    rows.append(f"Eligibility: live n >= {card['min_n']}, accuracy >= {card['min_accuracy']}, no critical "
+                "errors, no check fails")
+    return "\n".join([head, *rows]) + "\n"
+
+
+# ── CLI ──────────────────────────────────────────────────────────────────────
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="apply_tools", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--work-dir", type=Path, default=ROOT / "work")
+    p.add_argument("--apps-dir", type=Path, default=ROOT / "applications")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sp = sub.add_parser("prepare")
+    sp.add_argument("claim", type=Path)
+    sp.add_argument("--allow-example", action="store_true", help="allow the example candidate (dry runs only)")
+    sp.add_argument("--resume", type=Path, help="resume PDF to use instead of the row's resume_file")
+    sp.add_argument("--dry-run", action="store_true", help="dry mode: never submit; dry resume fallback")
+    sp = sub.add_parser("check-url")
+    sp.add_argument("target", help="packet dir or job_key")
+    sp.add_argument("url")
+    sp = sub.add_parser("record")
+    sp.add_argument("result", type=Path)
+    sp.add_argument("--dry-run", action="store_true", help="write under work/applications_dry")
+    sp.add_argument("--force", action="store_true", help="overwrite an existing applied record")
+    sp = sub.add_parser("presubmit")
+    sp.add_argument("result", type=Path)
+    sp.add_argument("--packet", type=Path, help="default: packet.md next to the result file")
+    sp = sub.add_parser("check")
+    sp.add_argument("result", type=Path)
+    sp.add_argument("--packet", type=Path, help="default: packet.md next to the result file")
+    sp = sub.add_parser("review")
+    sp.add_argument("job_key")
+    sp.add_argument("--verdict", required=True, choices=["go", "fix", "skip"])
+    sp.add_argument("--fixed", default="", help='field labels Rish corrected, "a;b"')
+    sp.add_argument("--critical", default="", help='critical labels that were wrong, "a;b"')
+    sp.add_argument("--note", default="")
+    sp.add_argument("--dry-run-session", action="store_true", help="the review belongs to a dry rehearsal")
+    sp = sub.add_parser("scorecard")
+    sp.add_argument("--min-n", type=int, default=10)
+    sp.add_argument("--min-accuracy", type=float, default=0.95)
+    sp.add_argument("--json", action="store_true")
+    return p
+
+
+def run(args) -> int:
+    work, cmd = args.work_dir, args.cmd
+    if cmd == "prepare":
+        rep = cmd_prepare(args.claim, work, work.parent, args.dry_run, args.allow_example, args.resume)
+        print(json.dumps(rep, ensure_ascii=False))
+    elif cmd == "check-url":
+        ok, why = cmd_check_url(args.target, args.url, work)
+        print("allow" if ok else f"deny: {why}")
+        return 0 if ok else 4
+    elif cmd == "record":
+        print(posix_rel(cmd_record(args.result, work, args.apps_dir, args.dry_run, args.force), work.parent))
+    elif cmd == "check":
+        checks = cmd_check(args.result, work, args.packet)
+        print("CHECKS: " + ("pass" if checks["pass"] else "fail"))
+        for x in checks["problems"]:
+            print(f"  problem: {x}")
+        for x in checks["warnings"]:
+            print(f"  warning: {x}")
+        return 0 if checks["pass"] else 5
+    elif cmd == "review":
+        print(json.dumps(cmd_review(work, args.job_key, args.verdict, args.fixed, args.critical, args.note,
+                                    args.dry_run_session), ensure_ascii=False))
+    elif cmd == "scorecard":
+        card = scorecard(work, args.min_n, args.min_accuracy)
+        print(json.dumps(card, ensure_ascii=False, indent=2) if args.json else render_scorecard(card), end="")
+    else:
+        _, text = cmd_presubmit(args.result, work, args.packet)
+        print(text, end="")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return run(args)
+    except ToolError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:  # noqa: BLE001 - candidate and IO errors become one line for the skill
+        print(f"ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
