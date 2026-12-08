@@ -9,6 +9,7 @@ Deterministic Sheet operations between pipeline stages. Every subcommand takes -
     python -m scripts.sheet add-question JOB_KEY --question "..." --type text
     python -m scripts.sheet bank-sync | expire | reclaim | reserve-manual | archive
     python -m scripts.sheet outreach-export | outreach-import FILE | followups
+    python -m scripts.sheet outreach-mark JOB_KEY NAME [--gmail-draft-id ID] [--status S] [--sent-on DATE]
     python -m scripts.sheet log-run --mode rating --status ok|error --note "..."
 """
 
@@ -72,6 +73,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("outreach-import")
     sp.add_argument("file", type=Path)
     add("followups")
+    sp = add("outreach-mark")
+    sp.add_argument("job_key")
+    sp.add_argument("name")
+    sp.add_argument("--gmail-draft-id", default=None)
+    sp.add_argument("--status", choices=list(q.OUTREACH_STATUSES), default=None)
+    sp.add_argument("--sent-on", default=None, help="YYYY-MM-DD; status sent without it uses today")
     sp = add("log-run")
     sp.add_argument("--mode", default="rating")
     sp.add_argument("--status", required=True, choices=["ok", "error"])
@@ -154,6 +161,13 @@ def run(args, sh) -> int:
         print(f"{tag}added {res['added']}; rejected {len(res['rejected'])}")
     elif cmd == "followups":
         _emit(q.followups(sh))
+    elif cmd == "outreach-mark":
+        try:
+            res = q.outreach_mark(sh, args.job_key, args.name, args.gmail_draft_id, args.status, args.sent_on, dry)
+        except (LookupError, ValueError, RuntimeError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+        print(f"{tag}marked {res['job_key']} / {res['name']}: {json.dumps(res['changes'])}")
     elif cmd == "log-run":
         row = q.log_run(sh, args.mode, args.status, args.note, args.rows, args.duration, dry)
         print(f"{tag}logged run: mode={row['mode']} status={args.status}")

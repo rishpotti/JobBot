@@ -37,14 +37,16 @@ TARGET_DEFAULTS: dict[str, Any] = {
     "company_tiers": {},
     "weights": {"fit": 0.45, "pay": 0.25, "recency": 0.20, "tier": 0.10},
     "hunter": {"min_confidence": 80, "max_lookups_per_day": 25},
+    "action_cap": {"default": 40, "workday": 70},
+    "audit_rate": 0.1,
 }
 _NUMERIC = (
     "rate_max_per_day", "tailor_top_n", "apply_max_per_day", "per_company_per_30d", "max_age_days",
     "coverage_nice_threshold", "reword_min_priority", "outreach_min_priority", "pay_floor_usd",
-    "pay_stretch_usd", "manual_top_n",
+    "pay_stretch_usd", "manual_top_n", "audit_rate",
 )
 _LISTS = ("regions", "auto_submit_ats", "blocklist")
-_DICTS = ("pay_floor_by_currency", "company_tiers", "weights", "hunter")
+_DICTS = ("pay_floor_by_currency", "company_tiers", "weights", "hunter", "action_cap")
 
 
 class CandidateError(Exception):

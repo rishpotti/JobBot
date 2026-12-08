@@ -23,7 +23,8 @@ SCRAPER_COLUMNS = JOBS_COLUMNS[: JOBS_COLUMNS.index("description") + 1]
 OUTREACH_COLUMNS = [
     "job_key", "company", "name", "role", "profile_url", "tie", "channel", "email",
     "email_confidence", "email_source", "draft_note", "draft_followup", "status",
-    "sent_on", "follow_up_on",
+    "sent_on", "follow_up_on", "priority", "email_subject", "linkedin_message", "connection_note",
+    "gmail_draft_id", "drafted_on",
 ]
 QUESTIONS_COLUMNS = [
     "asked_at", "job_key", "company", "question", "field_type", "options", "answer",

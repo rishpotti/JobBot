@@ -17,4 +17,6 @@ auto_submit_ats: []            # e.g. [greenhouse, lever]
 blocklist: []                  # company names to never apply to
 company_tiers: {}              # per-company tier overrides, e.g. {"Example Corp": 1.0}
 weights: {fit: 0.45, pay: 0.25, recency: 0.20, tier: 0.10}
+audit_rate: 0.1                # share of auto-submitted applications sampled by `apply_tools audit`
+action_cap: {default: 40, workday: 70}   # browser actions per application, by ATS
 hunter: {min_confidence: 80, max_lookups_per_day: 25}

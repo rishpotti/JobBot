@@ -48,5 +48,11 @@ stop the whole batch and go to step 3.
         `work/applications_dry/`), then `python -m scripts.sheet finish KEY --status needs_human --reason "dry run" --dry-run`
         (nothing is written to the Sheet).
       - Missing or malformed `APPLY_RESULT`: finish as `needs_human`, reason "no result".
-3. Run `python -m scripts.apply_tools scorecard` and show its output. Print a summary table: job, ATS, result, reason. If any row has questions added, remind Rish to fill the Questions
+3. If `targets.yaml` lists any `auto_submit_ats` (the `prepare` output shows `auto_submit: true` for such rows), run
+   `python -m scripts.apply_tools audit` and show its list (written to `work/apply/audit.md`). Tell Rish to open each
+   listed record and grade it with
+   `python -m scripts.apply_tools review KEY --verdict <go|fix> --fixed "<labels>" --critical "<labels>" --post-submit`.
+   Workday (`--ats workday`) sessions are always supervised: workday must never be in `auto_submit_ats`, and `prepare`
+   forces `auto_submit` false for it.
+4. Run `python -m scripts.apply_tools scorecard` and show its output. Print a summary table: job, ATS, result, reason. If any row has questions added, remind Rish to fill the Questions
    tab and run `python -m scripts.sheet bank-sync`. In dry runs, say nothing was submitted or written to the Sheet.

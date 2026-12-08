@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-SKILLS = ["rate-jobs", "tailor-resume", "apply-batch"]
+SKILLS = ["rate-jobs", "tailor-resume", "apply-batch", "find-contacts", "outreach-drafts"]
 CMD_RE = re.compile(r"python -m scripts\.(\w+)((?: [a-z][a-z-]*)?)")
 
 
@@ -91,3 +91,33 @@ def test_skill_commands_exist(path):
             ).stdout
         if sub:
             assert sub in cache[module], f"scripts.{module} has no subcommand {sub!r}"
+
+
+def test_find_contacts_is_safe():
+    fm = frontmatter(skill_path("find-contacts"))
+    assert fm["model"] == "sonnet"
+    allowed = str(fm["allowed-tools"])
+    for needed in ("WebSearch", "mcp__claude_ai_Gmail__create_draft", "Bash(python -m scripts.find_emails *)",
+                   "PowerShell(python -m scripts.outreach_tools *)"):
+        assert needed in allowed
+    low = allowed.lower()
+    assert "webfetch" not in low and "send" not in low and "reply" not in low and "forward" not in low
+    body = skill_path("find-contacts").read_text(encoding="utf-8")
+    assert "RUN_STATUS: ok" in body
+
+
+def test_outreach_drafts_only_creates_drafts():
+    fm = frontmatter(skill_path("outreach-drafts"))
+    assert fm["model"] == "haiku"
+    allowed = str(fm["allowed-tools"])
+    assert "mcp__claude_ai_Gmail__create_draft" in allowed
+    low = allowed.lower()
+    assert "webfetch" not in low and "websearch" not in low and "send" not in low and "forward" not in low
+
+
+def test_contacts_script_matches_skill_tools():
+    text = (ROOT / "scripts" / "run_contacts.ps1").read_text(encoding="utf-8")
+    assert "/find-contacts" in text and "RUN_STATUS: ok" in text and "'contacts'" in text
+    assert "WebSearch" in text and "mcp__claude_ai_Gmail__create_draft" in text
+    assert "WebFetch" not in text and "send_message" not in text
+    assert "JobBot Contacts" in (ROOT / "scripts" / "install_tasks.ps1").read_text(encoding="utf-8")

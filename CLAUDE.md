@@ -28,8 +28,11 @@ create or edit `.claude/settings*.json`. On any validation error from a script: 
 - `.claude/skills/rate-jobs`, `.claude/skills/tailor-resume`, `.claude/agents/job-scorer.md`: the rating loop.
 - `.claude/skills/apply-batch`, `.claude/agents/applier.md`: the supervised apply session (interactive, `claude --chrome`;
   the applier stops before Submit and Rish says go). See `scripts/README_apply.md`.
+- `.claude/skills/find-contacts`, `.claude/skills/outreach-drafts`: alumni outreach (`scripts/outreach_tools.py`,
+  `scripts/find_emails.py` via Hunter; WebSearch only, Gmail drafts only). See `scripts/README_outreach.md`.
 - `candidate.example/` (committed placeholders); `candidate/`, `resumes/`, `applications/`, `work/`, `logs/` are git-ignored.
-- Scheduling: `scripts/run_rating.ps1` (Windows Task Scheduler, `claude -p "/rate-jobs"`).
+- Scheduling: `scripts/run_rating.ps1` and `scripts/run_contacts.ps1` (Windows Task Scheduler, `claude -p "/rate-jobs"`,
+  `claude -p "/find-contacts"`).
 
 ## Tests
 `python -m pytest -q` (offline; fake gspread) and `ruff check .`. Both must be clean before finishing. Windows paths via

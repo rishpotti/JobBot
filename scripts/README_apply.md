@@ -60,3 +60,30 @@ the scorecard marks that ATS eligible; you add it yourself. It never applies in 
 When the applier meets a question not covered by `profile.yaml` or `answer_bank.md`, it adds it to the Questions tab and
 marks the row `needs_human`. Answer them in the Sheet, then run `python -m scripts.sheet bank-sync` to refresh the answer
 bank, and re-run the row with `--job <key>`.
+
+## M6: auto-submit and Workday
+
+**Switching on auto-submit per ATS.** Wait until `scorecard` marks the ATS "auto-submit eligible", then add its name to
+`auto_submit_ats` in `targets.yaml`. The applier then submits without `go` when presubmit passes and nothing was
+`generated`; such results carry `auto_submitted: true`. Never add `workday` there: Workday is always supervised, and
+`prepare` forces `auto_submit` false for it.
+
+**Audits.** After each session `/apply-batch` runs `python -m scripts.apply_tools audit` (sample rate `audit_rate` in
+`targets.yaml`, default 0.1, at least one when any exist). It lists auto-submitted, not-yet-audited applications in
+`work/apply/audit.md` with every critical field and free-text answer. Check each against the real application, then grade:
+
+    python -m scripts.apply_tools review KEY --verdict go --post-submit
+    python -m scripts.apply_tools review KEY --verdict fix --fixed "Salary" --critical "Salary" --post-submit
+
+`scorecard` shows per ATS the auto-submitted count, audited count and audit wrong answers, and prints
+`AUTO-SUBMIT AT RISK` for an ATS in `auto_submit_ats` with a critical error in a post-submit review: remove it from
+`auto_submit_ats` until fixed.
+
+**Workday.** `prepare` puts `Workday tenant: X (account: exists|none)` and an `Action cap` line (default 40, Workday 70,
+set under `action_cap` in `targets.yaml`) in the packet. For a new tenant the applier creates an account with the profile
+email; Chrome's password manager generates and saves the password (the bot never types, sees or stores one) and the
+tenant is recorded in `work/apply/workday_accounts.jsonl` (tenant and date only) via
+`python -m scripts.apply_tools workday-account TENANT --created`. Email verification opens one Gmail search tab
+(`from:myworkday newer_than:1h`), reads the newest message's code or link and closes it. If Chrome does not offer to save
+the password, or sign-in needs a password it cannot autofill, the row stops `needs_human` ("workday sign-in"); sign in
+yourself once and re-run it.

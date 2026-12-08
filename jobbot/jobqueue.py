@@ -25,7 +25,8 @@ DEFAULTS = {
     "rate_max_per_day": 60, "apply_max_per_day": 25, "per_company_per_30d": 2, "max_age_days": 21,
     "outreach_min_priority": 0.7, "pay_floor_usd": 110000, "pay_stretch_usd": 200000,
     "pay_floor_by_currency": {}, "pay_stretch_by_currency": {}, "regions": ["us", "europe"],
-    "manual_top_n": 5, "blocklist": [], "company_tiers": {},
+    "manual_top_n": 5, "blocklist": [], "company_tiers": {}, "action_cap": {"default": 40, "workday": 70},
+    "audit_rate": 0.1,
     "weights": {"fit": 0.45, "pay": 0.25, "recency": 0.20, "tier": 0.10},
 }
 TIER_NAMES = {"priority": 1.0, "yc": 0.8, "listed": 0.6, "list": 0.6, "size": 0.5, "unlisted": 0.4}
@@ -715,18 +716,24 @@ def archive(sh, dry_run: bool) -> int:
 # ── outreach ─────────────────────────────────────────────────────────────────
 
 def outreach_export(sh, out: Path, dry_run: bool, targets: dict | None = None) -> list[dict]:
+    """Jobs that need contacts. The file is local scratch, so a dry run writes it too (like export_new)."""
     targets = targets or get_targets()
     jobs = need_tab(sh, "Jobs")
-    have = {r["job_key"] for r in (open_tab(sh, "Outreach").rows if open_tab(sh, "Outreach") else [])}
+    tab = open_tab(sh, "Outreach")
+    have = {r["job_key"] for r in (tab.rows if tab else [])}
+    per_company: dict[str, int] = {}
+    for r in tab.rows if tab else []:
+        co = str(r.get("company", "")).strip().lower()
+        per_company[co] = per_company.get(co, 0) + 1
     todo = [
-        {k: r.get(k, "") for k in ("job_key", "company", "title", "url", "priority", "is_priority", "yc_batch")}
+        {**{k: r.get(k, "") for k in ("job_key", "company", "title", "url", "priority", "is_priority", "yc_batch")},
+         "outreach_count": per_company.get(str(r.get("company", "")).strip().lower(), 0)}
         for r in sorted(jobs.rows, key=_prio, reverse=True)
         if str(r.get("status", "")).lower() in ("ready", "manual", "applying", "applied")
         and _prio(r) >= targets["outreach_min_priority"] and r["job_key"] not in have
     ]
-    if not dry_run:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in todo), encoding="utf-8")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in todo), encoding="utf-8")
     return todo
 
 
@@ -772,3 +779,50 @@ def followups(sh, today: date | None = None) -> list[dict]:
                         ("job_key", "company", "name", "channel", "email", "sent_on", "follow_up_on",
                          "draft_followup")})
     return out
+
+
+OUTREACH_STATUSES = ("drafted", "sent", "replied", "no_reply", "closed", "followup_drafted")
+FOLLOW_UP_DAYS = 7
+
+
+def follow_up_date(sent: date) -> date:
+    """Seven days after `sent`; a weekend date moves to the next Monday."""
+    d = sent + timedelta(days=FOLLOW_UP_DAYS)
+    return d + timedelta(days=(7 - d.weekday()) % 7) if d.weekday() >= 5 else d
+
+
+def outreach_mark(sh, job_key: str, name: str, gmail_draft_id: str | None = None, status: str | None = None,
+                  sent_on: str | None = None, dry_run: bool = False, today: date | None = None) -> dict:
+    """Updates one Outreach row (found by job_key + name). `sent` sets sent_on and follow_up_on."""
+    if status is not None and status not in OUTREACH_STATUSES:
+        raise ValueError(f"status must be one of {', '.join(OUTREACH_STATUSES)}")
+    tab = need_tab(sh, "Outreach")
+    row = next((r for r in tab.rows if r.get("job_key") == job_key
+                and str(r.get("name", "")).strip().lower() == name.strip().lower()), None)
+    if row is None:
+        raise LookupError(f"no Outreach row for {job_key} / {name}")
+    changes: dict[str, str] = {}
+    if gmail_draft_id is not None:
+        changes["gmail_draft_id"] = gmail_draft_id
+    sent_dt = None
+    if sent_on:
+        ts = parse_ts(sent_on)
+        if ts is None:
+            raise ValueError(f"bad --sent-on date {sent_on!r}")
+        sent_dt = ts.date()
+    if status == "sent" and sent_dt is None:
+        sent_dt = today or now().date()
+    if sent_dt is not None:
+        changes["sent_on"] = sent_dt.isoformat()
+    if status:
+        changes["status"] = status
+    if status == "sent":
+        changes["follow_up_on"] = follow_up_date(sent_dt).isoformat()
+    elif status in ("replied", "closed"):
+        changes["follow_up_on"] = ""
+    missing = [c for c in changes if c not in tab.index]
+    if missing:
+        raise RuntimeError(f"Outreach tab lacks column(s) {', '.join(missing)}; run the scraper once (ensure_tabs)")
+    for col, val in changes.items():
+        tab.set(row, col, val)
+    return {"job_key": job_key, "name": row.get("name", ""), "changes": changes, "cell_writes": tab.flush(dry_run)}

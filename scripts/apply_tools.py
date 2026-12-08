@@ -7,14 +7,17 @@ Deterministic glue for the supervised /apply-batch session. No LLM calls; the ap
     python -m scripts.apply_tools presubmit RESULT_JSON
     python -m scripts.apply_tools check RESULT_JSON [--packet PATH]
     python -m scripts.apply_tools review JOB_KEY --verdict go|fix|skip [--fixed "a;b"] [--critical "a;b"]
-                                  [--note TEXT] [--dry-run-session]
+                                  [--note TEXT] [--dry-run-session] [--post-submit]
     python -m scripts.apply_tools scorecard [--min-n 10] [--min-accuracy 0.95] [--json]
+    python -m scripts.apply_tools audit [--rate R] [--seed S]
+    python -m scripts.apply_tools workday-account TENANT [--created] [--dry-run]
 
 Files: work/apply/<safe_key>/{claim.json, packet.md, result.json, presubmit.md}; records go to
 applications/<safe_key>.md (work/applications_dry/ with --dry-run).
 --dry-run: prepare marks the packet "dry" (no final Submit, no auto-submit) and may use a dry-run resume;
 record writes under work/applications_dry. --allow-example only works together with --dry-run.
-Exit codes: 0 ok, 1 unexpected error, 2 validation error, 4 check-url deny, 5 check failed.
+Exit codes: 0 ok, 1 unexpected error, 2 validation error, 4 check-url deny, 5 check failed,
+6 workday-account: no account recorded for that tenant.
 work/apply/reviews.jsonl holds Rish's grading (one JSON line per review); scorecard reads it.
 """
 
@@ -22,6 +25,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import random
 import re
 import sys
 from datetime import datetime
@@ -47,9 +52,12 @@ SECOND_LEVEL = {"co", "com", "org", "gov", "ac", "net", "edu"}
 STATUSES = ("applied", "needs_human", "dry_done", "awaiting_go")
 SOURCES = ("profile", "answer_bank", "rish", "resume", "generated")
 RESULT_KEYS = {"job_key", "status", "company", "title", "url", "ats", "resume", "cover_letter", "fields",
-               "free_text", "questions_added", "confirmation", "reason", "actions", "submitted_at"}
+               "free_text", "questions_added", "confirmation", "reason", "actions", "submitted_at",
+               "auto_submitted"}
 PRESUBMIT_MAX_LINES = 40
 MAX_ACTIONS = 40
+ACTION_CAPS = {"default": MAX_ACTIONS, "workday": 70}
+ACCOUNTS_LEDGER = "workday_accounts.jsonl"
 LONG_ANSWER = 1500
 CRITICAL_RE = re.compile(
     r"authoriz|sponsor|visa|citizen|work permit|right to work|salary|compensation|pay expect|gender|race|ethnic|"
@@ -164,6 +172,65 @@ def resolve_cover(row_value: str, root: Path) -> Path | None:
     return p
 
 
+# ── workday tenant and account ledger ────────────────────────────────────────
+
+def workday_tenant(url: str) -> str:
+    """Tenant of a Workday job URL: the *.myworkdayjobs.com subdomain, or the myworkdaysite.com path tenant."""
+    host = _host(url)
+    if _under(host, "myworkdayjobs.com"):
+        labels = host.split(".")
+        return labels[0] if len(labels) > 2 else ""
+    if _under(host, "myworkdaysite.com"):
+        parts = [x for x in urlparse(url).path.split("/") if x]
+        lowered = [x.lower() for x in parts]
+        if "recruiting" in lowered and lowered.index("recruiting") + 1 < len(parts):
+            return parts[lowered.index("recruiting") + 1].lower()
+    return ""
+
+
+def _ledger(work: Path) -> Path:
+    return work / "apply" / ACCOUNTS_LEDGER
+
+
+def workday_account_exists(work: Path, tenant: str) -> bool:
+    path = _ledger(work)
+    if not tenant or not path.is_file():
+        return False
+    for ln in path.read_text(encoding="utf-8").splitlines():
+        try:
+            rec = json.loads(ln)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(rec, dict) and str(rec.get("tenant", "")).lower() == tenant.lower():
+            return True
+    return False
+
+
+def cmd_workday_account(work: Path, tenant: str, created: bool, dry: bool) -> tuple[bool, str]:
+    """Without --created: (exists, text). With it: records the tenant (never an email or password)."""
+    tenant = tenant.strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", tenant):
+        raise ToolError(f"bad tenant {tenant!r}")
+    if not created:
+        ok = workday_account_exists(work, tenant)
+        return ok, "exists" if ok else "none"
+    if workday_account_exists(work, tenant):
+        return True, "exists (already recorded)"
+    if dry:
+        return True, f"[dry-run] would record tenant {tenant}"
+    path = _ledger(work)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"tenant": tenant, "created_at": q.iso(q.now())}) + "\n")
+    return True, f"recorded tenant {tenant}"
+
+
+def action_cap(targets: dict, ats: str) -> int:
+    caps = {**ACTION_CAPS, **{str(k).lower(): v for k, v in (targets.get("action_cap") or {}).items()}}
+    cap = caps.get(str(ats).strip().lower(), caps["default"])
+    return int(cap) if isinstance(cap, (int, float)) and not isinstance(cap, bool) and cap > 0 else MAX_ACTIONS
+
+
 # ── prepare ──────────────────────────────────────────────────────────────────
 
 def _regions(claim: dict) -> list[str]:
@@ -203,19 +270,22 @@ def form_facts(profile: dict, regions: list[str]) -> list[str]:
 
 
 def build_packet(claim: dict, profile: dict, bank: str, resume: Path, cover: Path | None, dry: bool,
-                 auto_submit: bool) -> str:
+                 auto_submit: bool, cap: int = MAX_ACTIONS, tenant_line: str = "") -> str:
     regions = _regions(claim)
     L = ["# Apply packet", "", "## Job",
          f"- Company: {one_line(claim.get('company'))}", f"- Title: {one_line(claim.get('title'))}",
          f"- URL: {one_line(claim.get('url'))}", f"- ATS: {one_line(claim.get('ats'))}",
          f"- Apply channel: {one_line(claim.get('apply_channel'))}",
          f"- Region: {one_line(claim.get('region')) or 'unknown'}",
-         f"- Fit notes: {one_line(claim.get('fit_notes'), 400)}", "",
+         f"- Fit notes: {one_line(claim.get('fit_notes'), 400)}"]
+    if tenant_line:
+        L.append(tenant_line)
+    L += ["",
          "## Files",
          f"- Resume (absolute, upload this): {resume}",
          f"- Cover letter: {cover if cover else 'none'}", "",
          "## Mode", f"- Mode: {'dry (never click Submit)' if dry else 'live'}",
-         f"- auto_submit: {'true' if auto_submit else 'false'}", "",
+         f"- auto_submit: {'true' if auto_submit else 'false'}", f"- Action cap: {cap}", "",
          "## Allowed domains (check-url enforces this)"]
     L += [f"- {d}" for d in allowed_domains(str(claim.get("url", "")), str(claim.get("ats", "")))]
     L += ["", "## Form facts"] + [f"- {f}" for f in form_facts(profile, regions)]
@@ -241,14 +311,22 @@ def cmd_prepare(claim_path: Path, work: Path, root: Path, dry: bool, allow_examp
     resume_path = resolve_resume(resume, claim.get("resume_file", ""), dry, work, root)
     cover = resolve_cover(claim.get("cover_letter_file", ""), root)
     ats = str(claim.get("ats", "")).strip().lower()
-    auto = (not dry) and ats in {str(a).strip().lower() for a in targets.get("auto_submit_ats", [])}
+    auto_ats = {str(a).strip().lower() for a in targets.get("auto_submit_ats", [])}
+    auto = (not dry) and ats != "workday" and ats in auto_ats  # workday is always supervised
+    cap = action_cap(targets, ats)
+    tenant_line = ""
+    if ats == "workday":
+        tenant = workday_tenant(str(claim.get("url", "")))
+        have = "exists" if workday_account_exists(work, tenant) else "none"
+        tenant_line = f"- Workday tenant: {tenant or 'unknown'} (account: {have})"
     out = apply_dir(work, claim["job_key"])
     out.mkdir(parents=True, exist_ok=True)
     (out / "claim.json").write_text(json.dumps(claim, ensure_ascii=False, indent=2), encoding="utf-8")
     packet = out / "packet.md"
-    packet.write_text(build_packet(claim, profile, bank, resume_path, cover, dry, auto), encoding="utf-8")
+    packet.write_text(build_packet(claim, profile, bank, resume_path, cover, dry, auto, cap, tenant_line),
+                      encoding="utf-8")
     return {"job_key": claim["job_key"], "packet": posix_rel(packet, root), "resume": str(resume_path),
-            "auto_submit": auto, "dir": posix_rel(out, root)}
+            "auto_submit": auto, "action_cap": cap, "dir": posix_rel(out, root)}
 
 
 # ── check-url ────────────────────────────────────────────────────────────────
@@ -294,6 +372,10 @@ def validate_result(data) -> dict:
     if isinstance(actions, bool) or not isinstance(actions, int) or actions < 0:
         raise ToolError("actions must be a non-negative integer")
     out["actions"] = actions
+    auto = data.get("auto_submitted", False)
+    if not isinstance(auto, bool):
+        raise ToolError("auto_submitted must be true or false")
+    out["auto_submitted"] = auto
     out["fields"] = _list_of(data.get("fields"), "fields", ("label", "value", "source"))
     for f in out["fields"]:
         if f["source"] not in SOURCES:
@@ -327,6 +409,7 @@ def render_record(res: dict, at: datetime | None = None) -> str:
          f"- Recorded: {stamp}", f"- Status: {res['status']}", f"- Job key: {res['job_key']}",
          f"- URL: {res['url']}", f"- ATS: {res['ats']}", f"- Resume: {res['resume']}",
          f"- Cover letter: {res['cover_letter'] or 'none'}", f"- Submitted at: {res['submitted_at'] or 'n/a'}",
+         f"- Auto-submitted: {'true' if res.get('auto_submitted') else 'false'}",
          f"- Browser actions: {res['actions']}", f"- Confirmation: {one_line(res['confirmation'])}",
          f"- Reason: {one_line(res['reason'])}", "", "## Fields"]
     L += [f"- {one_line(f['label'])}: {one_line(f['value'])} ({f['source']})" for f in res["fields"]] or ["- none"]
@@ -427,7 +510,9 @@ def parse_packet(text: str) -> dict:
                                     (kv.split(":", 1) for kv in m.group(2).split(",") if ":" in kv)}
     reloc = re.search(r"^- Relocation:\s*(\w+)", text, re.M)
     cov = cover.group(1).strip() if cover else ""
-    return {"resume": resume.group(1).strip() if resume else "", "cover": "" if cov.lower() == "none" else cov,
+    cap = re.search(r"^- Action cap:\s*(\d+)", text, re.M)
+    return {"action_cap": int(cap.group(1)) if cap else MAX_ACTIONS,
+            "resume": resume.group(1).strip() if resume else "", "cover": "" if cov.lower() == "none" else cov,
             "values": [v for v in values if v], "auth": auth,
             "relocate": (reloc.group(1).lower() == "willing") if reloc else None}
 
@@ -500,8 +585,8 @@ def run_checks(res: dict, packet_path: Path) -> dict:
             warnings.append(f"long free-text answer ({len(t['answer'])} chars): {one_line(t['question'], 60)}")
     if res["status"] == "applied" and not res["confirmation"]:
         problems.append("applied without confirmation")
-    if res["actions"] > MAX_ACTIONS:
-        problems.append(f"actions {res['actions']} over the cap of {MAX_ACTIONS}")
+    if res["actions"] > pk["action_cap"]:
+        problems.append(f"actions {res['actions']} over the cap of {pk['action_cap']}")
     if res["questions_added"] and res["status"] != "needs_human":
         problems.append("questions_added requires status needs_human")
     return {"pass": not problems, "problems": problems, "warnings": warnings}
@@ -531,7 +616,7 @@ def _read_opt(path: Path) -> dict:
 
 
 def cmd_review(work: Path, job_key: str, verdict: str, fixed: str, critical: str, note: str,
-               dry_session: bool) -> dict:
+               dry_session: bool, post_submit: bool = False) -> dict:
     d = apply_dir(work, job_key)
     result, claim = _read_opt(d / "result.json"), _read_opt(d / "claim.json")
     if not d.is_dir() or not (result or claim):
@@ -544,6 +629,9 @@ def cmd_review(work: Path, job_key: str, verdict: str, fixed: str, critical: str
            "checks_pass": checks.get("pass"),
            "generated_count": sum(1 for f in fields if isinstance(f, dict) and f.get("source") == "generated"),
            "actions": result.get("actions", 0), "note": note.strip()}
+    if post_submit:
+        rec["post_submit"] = True
+        rec["auto_submitted"] = bool(result.get("auto_submitted"))
     log = work / "apply" / "reviews.jsonl"
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("a", encoding="utf-8") as fh:
@@ -594,7 +682,13 @@ def _stats(reviews: list[dict], results: list[dict]) -> dict:
         why = one_line(r.get("reason", ""), 80) or "(none)"
         reasons[why] = reasons.get(why, 0) + 1
     acts = [r["actions"] for r in results if isinstance(r.get("actions"), int)]
+    post = [r for r in reviews if r.get("post_submit")]
     return {
+        "auto_submitted": sum(1 for r in results if r.get("auto_submitted") is True and r.get("status") == "applied"
+                              and r.get("mode") != "dry"),
+        "audited": len(post),
+        "audit_wrong": sum(len(r.get("fields_fixed") or []) + len(r.get("critical_errors") or []) for r in post),
+        "audit_critical": sum(len(r.get("critical_errors") or []) for r in post),
         "n_live": len(live), "n_dry": len(reviews) - len(live), "accuracy": (1 - fixed / total) if total else None,
         "critical_errors": sum(len(r.get("critical_errors") or []) for r in reviews),
         "check_fails": sum(1 for r in reviews if r.get("checks_pass") is False),
@@ -604,8 +698,9 @@ def _stats(reviews: list[dict], results: list[dict]) -> dict:
     }
 
 
-def scorecard(work: Path, min_n: int, min_accuracy: float) -> dict:
+def scorecard(work: Path, min_n: int, min_accuracy: float, auto_ats: list | None = None) -> dict:
     reviews, results = load_reviews(work), load_results(work)
+    auto = {str(a).strip().lower() for a in (auto_ats or [])}
     out = {"overall": _stats(reviews, results), "ats": {}, "min_n": min_n, "min_accuracy": min_accuracy}
     for ats in sorted({r.get("ats", "") for r in reviews} | {r.get("ats", "") for r in results}):
         rv = [r for r in reviews if r.get("ats", "") == ats]
@@ -615,6 +710,7 @@ def scorecard(work: Path, min_n: int, min_accuracy: float) -> dict:
         st["eligible"] = bool(
             len(liv) >= min_n and lst["accuracy"] is not None and lst["accuracy"] >= min_accuracy
             and lst["critical_errors"] == 0 and all(r.get("checks_pass") is True for r in liv))
+        st["at_risk"] = ats.lower() in auto and st["audit_critical"] > 0
         out["ats"][ats or "(unknown)"] = st
     return out
 
@@ -624,20 +720,58 @@ def render_scorecard(card: dict) -> str:
         return "n/a" if v is None else f"{v * 100:.1f}%"
 
     head = (f"{'ATS':14} {'live':>4} {'dry':>4} {'accuracy':>8} {'crit':>4} {'chkfail':>7} {'needs_h':>7} "
-            f"{'actions':>7}  auto-submit")
+            f"{'actions':>7} {'auto':>4} {'audit':>5} {'wrong':>5}  auto-submit")
     rows = []
     for name, st in [("ALL", card["overall"]), *card["ats"].items()]:
         elig = "" if name == "ALL" else ("yes" if st["eligible"] else "no")
         rows.append(f"{name[:14]:14} {st['n_live']:>4} {st['n_dry']:>4} {acc(st['accuracy']):>8} "
                     f"{st['critical_errors']:>4} {st['check_fails']:>7} {st['needs_human']:>7} "
-                    f"{'n/a' if st['mean_actions'] is None else st['mean_actions']!s:>7}  {elig}")
+                    f"{'n/a' if st['mean_actions'] is None else st['mean_actions']!s:>7} {st['auto_submitted']:>4} "
+                    f"{st['audited']:>5} {st['audit_wrong']:>5}  {elig}")
     ov = card["overall"]
     rows.append("")
+    for name, st in card["ats"].items():
+        if st.get("at_risk"):
+            rows.append(f"AUTO-SUBMIT AT RISK: {name} has a critical error in a post-submit audit")
     rows.append("Verdicts: " + (", ".join(f"{k}={v}" for k, v in sorted(ov["verdicts"].items())) or "none"))
     rows.append("Top needs_human reasons: " + ("; ".join(f"{k} ({v})" for k, v in ov["top_reasons"]) or "none"))
     rows.append(f"Eligibility: live n >= {card['min_n']}, accuracy >= {card['min_accuracy']}, no critical "
                 "errors, no check fails")
     return "\n".join([head, *rows]) + "\n"
+
+
+# ── audit of auto-submitted applications ─────────────────────────────────────
+
+def cmd_audit(work: Path, apps_dir: Path, rate: float, seed: int | None, root: Path = ROOT) -> tuple[Path, str, int]:
+    if not 0 <= rate <= 1:
+        raise ToolError("--rate must be between 0 and 1")
+    done = {r["job_key"] for r in load_reviews(work) if r.get("post_submit")}
+    pool = sorted((r for r in load_results(work) if r.get("status") == "applied" and r.get("auto_submitted") is True
+                   and r.get("mode") != "dry" and r.get("job_key") not in done), key=lambda r: str(r["job_key"]))
+    n = min(len(pool), max(1, math.ceil(rate * len(pool)))) if pool else 0
+    picked = random.Random(seed).sample(pool, n) if n else []
+    L = ["# Post-submit audit", "", f"Sampled {n} of {len(pool)} auto-submitted applications awaiting audit.",
+         "Grade each: `python -m scripts.apply_tools review KEY --verdict go|fix [--fixed \"a;b\"] "
+         "[--critical \"a;b\"] --post-submit`", ""]
+    for r in picked:
+        rec = apps_dir / f"{safe_key(r['job_key'])}.md"
+        L += [f"## {one_line(r.get('company'))} - {one_line(r.get('title'))}", f"- Job key: {r['job_key']}",
+              f"- ATS: {r.get('ats', '')}", f"- Record: {posix_rel(rec, root)}", "- Critical fields:"]
+        crit = [f for f in r.get("fields") or [] if isinstance(f, dict) and CRITICAL_RE.search(str(f.get("label")))]
+        L += [f"  - {one_line(f.get('label'))}: {one_line(f.get('value'))} ({f.get('source')})" for f in crit] \
+            or ["  - none"]
+        L.append("- Free-text answers:")
+        free = [t for t in r.get("free_text") or [] if isinstance(t, dict)]
+        for t in free:
+            L += [f"  - Q: {one_line(t.get('question'))}", f"    A: {one_line(t.get('answer'))}"]
+        if not free:
+            L.append("  - none")
+        L.append("")
+    text = "\n".join(L) + "\n"
+    out = work / "apply" / "audit.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
+    return out, text, n
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
@@ -673,11 +807,28 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--critical", default="", help='critical labels that were wrong, "a;b"')
     sp.add_argument("--note", default="")
     sp.add_argument("--dry-run-session", action="store_true", help="the review belongs to a dry rehearsal")
+    sp.add_argument("--post-submit", action="store_true", help="audit of an auto-submitted application")
     sp = sub.add_parser("scorecard")
     sp.add_argument("--min-n", type=int, default=10)
     sp.add_argument("--min-accuracy", type=float, default=0.95)
     sp.add_argument("--json", action="store_true")
+    sp = sub.add_parser("audit")
+    sp.add_argument("--rate", type=float, default=None, help="default: targets audit_rate")
+    sp.add_argument("--seed", type=int, default=None)
+    sp = sub.add_parser("workday-account")
+    sp.add_argument("tenant")
+    sp.add_argument("--created", action="store_true", help="record that an account was created for the tenant")
+    sp.add_argument("--dry-run", action="store_true")
     return p
+
+
+def _targets() -> dict:
+    from jobbot import candidate
+
+    try:
+        return candidate.load_targets()
+    except candidate.CandidateError:
+        return {}
 
 
 def run(args) -> int:
@@ -701,10 +852,19 @@ def run(args) -> int:
         return 0 if checks["pass"] else 5
     elif cmd == "review":
         print(json.dumps(cmd_review(work, args.job_key, args.verdict, args.fixed, args.critical, args.note,
-                                    args.dry_run_session), ensure_ascii=False))
+                                    args.dry_run_session, args.post_submit), ensure_ascii=False))
     elif cmd == "scorecard":
-        card = scorecard(work, args.min_n, args.min_accuracy)
+        card = scorecard(work, args.min_n, args.min_accuracy, _targets().get("auto_submit_ats", []))
         print(json.dumps(card, ensure_ascii=False, indent=2) if args.json else render_scorecard(card), end="")
+    elif cmd == "audit":
+        rate = args.rate if args.rate is not None else float(_targets().get("audit_rate", 0.1))
+        out, text, n = cmd_audit(work, args.apps_dir, rate, args.seed, work.parent)
+        print(text if n else "Nothing to audit: no auto-submitted applications without a post-submit review.", end="")
+        print(f"(written to {posix_rel(out, work.parent)})")
+    elif cmd == "workday-account":
+        ok, text = cmd_workday_account(work, args.tenant, args.created, args.dry_run)
+        print(text)
+        return 0 if ok else 6
     else:
         _, text = cmd_presubmit(args.result, work, args.packet)
         print(text, end="")
