@@ -12,7 +12,7 @@ plan.json: {"job_key": "...", "company": "Acme", "variant": "ml|as|swe|ds",
 Steps: build from variants + master + supplement, truth-check rewords (revert on any new number or tool), render
 Jinja -> LaTeX -> PDF, enforce one page (drop the least relevant bullet and rebuild), check the text layer
 (name/email/phone, keyword coverage vs the base variant), write work/diffs/<job_key>.txt and
-resumes/<Name>_Resume_<Company>.pdf. If no LaTeX engine is installed, only the .tex is written.
+resumes/<job>/<Name>_Resume_<Company>.pdf. If no LaTeX engine is installed, only the .tex is written.
 Prints a JSON report. No LLM calls.
 """
 
@@ -385,6 +385,11 @@ def safe_part(s: str, keep: str = "") -> str:
     return re.sub(rf"[^A-Za-z0-9{re.escape(keep)}]", "", s)
 
 
+def job_subdir(job_key: str) -> str:
+    """Per-job folder under resumes/, so two jobs at one company never overwrite each other."""
+    return safe_part(str(job_key or ""), "-") or "job"
+
+
 def pdf_filename(profile: dict, company: str) -> str:
     name = re.sub(r"\s+", "_", str(_as_dict(profile).get("name", "")).strip())
     name = re.sub(r"[^A-Za-z0-9_-]", "", name) or "Resume"
@@ -460,8 +465,8 @@ def render(plan: dict, profile: dict, master_data: dict, variants: dict, *, out_
         report["error"] = "text-layer check failed: " + "; ".join(problems)
         return report
 
-    out_dir.mkdir(parents=True, exist_ok=True)
-    dest = out_dir / pdf_filename(profile, str(plan.get("company") or ""))
+    dest = out_dir / job_subdir(job_key) / pdf_filename(profile, str(plan.get("company") or ""))
+    dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(pdf, dest)
     _write_diff(work_dir, job_key, master, base, res)
     report.update(pdf=str(dest), shipped=shipped, pages=1)

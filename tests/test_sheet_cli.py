@@ -43,6 +43,12 @@ class FakeWS:
     def append_rows(self, rows, **kw):
         self.rows.extend([list(r) for r in rows])
 
+    def row_values(self, n):
+        return list(self.rows[n - 1])
+
+    def append_row(self, row, **kw):
+        self.rows.append(list(row))
+
     def delete_rows(self, start, end=None):
         end = end or start
         del self.rows[start - 1 : end]
@@ -165,20 +171,41 @@ def test_export_new_filters_and_trims(tmp_path):
     assert seven["description"].endswith("Python") and "Pizza" not in seven["description"]
 
 
-def test_export_new_top_n_marks_rest_skip_and_dry_run(tmp_path):
+def test_export_new_top_n_leaves_rest_new_and_dry_run_writes_scratch_only(tmp_path):
     sh = FakeSheet()
     sh.add("Jobs", **job("a", is_priority="TRUE"))
     sh.add("Jobs", **job("b", posted_at="2026-06-03"))
     sh.add("Jobs", **job("c", posted_at="2026-06-05"))
     before = [list(r) for r in sh.ws("Jobs").rows]
     out = tmp_path / "o.jsonl"
-    q.export_new(sh, 1, out, True, targets=TARGETS, guard=fake_guard)
-    assert sh.ws("Jobs").rows == before and not out.exists()
+    res = q.export_new(sh, 1, out, True, targets=TARGETS, guard=fake_guard)
+    assert sh.ws("Jobs").rows == before and not sh.ws("Jobs").batches  # no Sheet writes
+    assert [json.loads(x)["job_key"] for x in out.read_text().splitlines()] == ["a"]  # scratch file still written
+    assert res["deferred"] == 2
     res = q.export_new(sh, 1, out, False, targets=TARGETS, guard=fake_guard)
     assert [r["job_key"] for r in res["exported"]] == ["a"]
     jobs = sh.jobs()
-    assert jobs["b"]["status"] == "skip" and jobs["c"]["status"] == "skip"
-    assert "not in top 1" in jobs["b"]["fit_notes"]
+    assert jobs["b"]["status"] == "new" and jobs["c"]["status"] == "new"
+    assert jobs["b"]["fit_notes"] == ""
+
+
+def test_export_new_in_batch_company_cap_leaves_extra_rows_new(tmp_path):
+    sh = FakeSheet()
+    for k in "abc":
+        sh.add("Jobs", **job(k, company="Same"))
+    res = q.export_new(sh, 10, tmp_path / "o.jsonl", False, targets=TARGETS, guard=fake_guard)
+    assert len(res["exported"]) == 2  # per_company_per_30d = 2
+    assert [s for s in sh.jobs().values() if s["status"] == "skip"] == []
+    assert sum(1 for s in sh.jobs().values() if s["status"] == "new") == 3
+
+
+def test_export_new_30d_company_cap_still_skips(tmp_path):
+    sh = FakeSheet()
+    for i in (1, 2):
+        sh.add("Jobs", **job(f"x{i}", status="applied", company="Capped", applied_at="2026-06-05T00:00:00Z"))
+    sh.add("Jobs", **job("n", company="Capped"))
+    q.export_new(sh, 10, tmp_path / "o.jsonl", False, targets=TARGETS, guard=fake_guard)
+    assert sh.jobs()["n"]["status"] == "skip" and "cap" in sh.jobs()["n"]["fit_notes"]
 
 
 def test_writes_touch_only_named_cells(tmp_path):
@@ -406,9 +433,38 @@ def test_cli_dry_run_claim_and_followups(capsys):
     assert cli.main(["followups"], sh=sh) == 0
 
 
+def test_log_run_appends_runs_row_and_dry_run_does_not():
+    sh = FakeSheet()
+    assert cli.main(["log-run", "--status", "ok", "--note", "rated 40", "--rows", "40", "--dry-run"], sh=sh) == 0
+    assert len(sh.ws("Runs").rows) == 1
+    assert cli.main(["log-run", "--mode", "rating", "--status", "ok", "--note", "rated 40", "--rows", "40",
+                     "--duration", "900"], sh=sh) == 0
+    assert cli.main(["log-run", "--status", "error", "--note", "usage limit"], sh=sh) == 0
+    header, ok, err = sh.ws("Runs").rows
+    rec = dict(zip(header, ok, strict=False))
+    assert rec["mode"] == "rating" and rec["sources"] == "status=ok" and rec["filters"] == "rated 40"
+    assert rec["rows_written"] == 40 and rec["duration_s"] == 900 and rec["errors"] == ""
+    assert dict(zip(header, err, strict=False))["errors"] == "usage limit"
+    with pytest.raises(ValueError):
+        q.log_run(sh, "rating", "weird", "")
+
+
+def test_import_ratings_accepts_gap_notes_and_contact_plan(tmp_path):
+    sh = FakeSheet()
+    sh.add("Jobs", **job("a", status="rated", fit_score="7"))
+    f = tmp_path / "r.jsonl"
+    f.write_text(json.dumps({"job_key": "a", "status": "ready", "tailor_decision": "gap", "apply_notes": "hi",
+                             "contact_plan": "UNC alumni on ML team"}) + "\n")
+    res = q.import_ratings(sh, f, False, targets=TARGETS)
+    assert res["rated"] == 1 and not res["rejected"]
+    row = sh.jobs()["a"]
+    assert row["tailor_decision"] == "gap" and row["apply_notes"] == "hi" and row["status"] == "ready"
+
+
 def test_cli_parser_has_dry_run_everywhere():
     p = cli.build_parser()
     for argv in (["export-new"], ["import-ratings", "f"], ["claim"], ["finish", "k", "--status", "applied"],
                  ["add-question", "k", "--question", "q"], ["bank-sync"], ["expire"], ["reclaim"],
-                 ["reserve-manual"], ["archive"], ["outreach-export"], ["outreach-import", "f"], ["followups"]):
+                 ["reserve-manual"], ["archive"], ["outreach-export"], ["outreach-import", "f"], ["followups"],
+                 ["log-run", "--status", "ok"]):
         assert p.parse_args([*argv, "--dry-run"]).dry_run is True

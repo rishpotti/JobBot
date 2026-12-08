@@ -300,7 +300,7 @@ def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = 
     jobs = need_tab(sh, "Jobs")
     cap = targets["per_company_per_30d"]
     done = applied_counts(sh, at)
-    cands, skipped, held = [], {}, 0
+    cands, skipped, held, deferred = [], {}, 0, 0
     for r in jobs.rows:
         if str(r.get("status", "")).strip().lower() not in ("", "new"):
             continue
@@ -333,11 +333,8 @@ def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = 
         if len(chosen) < max_n and per_co.get(co, 0) < room:
             per_co[co] = per_co.get(co, 0) + 1
             chosen.append(r)
-        else:
-            why = "over per-company cap" if len(chosen) < max_n else f"not in top {max_n}"
-            skipped[r["job_key"]] = why
-            jobs.set(r, "status", "skip")
-            jobs.set(r, "fit_notes", f"skip: {why}")
+        else:  # not a real reason to skip: the row stays new and competes again next run
+            deferred += 1
     records = []
     for r in chosen:
         g = r["_guard"]
@@ -346,21 +343,24 @@ def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = 
         records.append({
             "job_key": r["job_key"], "company": r["company"], "title": r["title"], "location": r["location"],
             "url": r["url"], "ats": r["ats"], "posted_at": r["posted_at"], "match_type": r["match_type"],
-            "is_priority": truthy(r["is_priority"]), "salary_min": num(r["salary_min"]),
+            "is_priority": truthy(r["is_priority"]), "apply_channel": r.get("apply_channel", ""),
+            "salary_min": num(r["salary_min"]),
             "salary_max": num(r["salary_max"]), "salary_currency": r["salary_currency"], "flags": r["flags"],
             "guard": g.get("verdict_line", ""), "description": trim_jd(g.get("clean_text", ""), JD_CAP),
         })
-    if not dry_run:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in records), encoding="utf-8")
+    # The file is local scratch, so a dry run writes it too; only Sheet writes are suppressed.
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in records), encoding="utf-8")
     writes = jobs.flush(dry_run)
-    return {"exported": records, "skipped": skipped, "held_guard_failed": held, "cell_writes": writes}
+    return {"exported": records, "skipped": skipped, "held_guard_failed": held, "deferred": deferred,
+            "cell_writes": writes}
 
 
 # ── import-ratings ───────────────────────────────────────────────────────────
 
 LIST_FIELDS = ("must_haves", "nice_to_haves", "missing_reqs")
-TEXT_FIELDS = ("fit_notes", "tailor_decision", "coverage", "resume_file", "cover_letter_file")
+TEXT_FIELDS = ("fit_notes", "tailor_decision", "coverage", "resume_file", "cover_letter_file", "apply_notes",
+               "contact_plan")
 
 
 def validate_rating(rec) -> str | None:
@@ -378,7 +378,7 @@ def validate_rating(rec) -> str | None:
     for f in LIST_FIELDS:
         if f in rec and not isinstance(rec[f], (list, str)):
             return f"{f} must be a list"
-    if rec.get("tailor_decision") not in (None, "", "as_is", "swap", "reword"):
+    if rec.get("tailor_decision") not in (None, "", "as_is", "swap", "reword", "gap"):
         return "bad tailor_decision"
     return None
 
@@ -426,6 +426,21 @@ def import_ratings(sh, path: Path, dry_run: bool, targets: dict | None = None) -
         ok += 1
     writes = jobs.flush(dry_run)
     return {"rated": ok, "rejected": rejected, "cell_writes": writes}
+
+
+# ── log-run ──────────────────────────────────────────────────────────────────
+
+def log_run(sh, mode: str, status: str, note: str, rows: int = 0, duration_s: int = 0,
+            dry_run: bool = False) -> dict:
+    """Appends one Runs row for a non-scraper run (e.g. the rating loop)."""
+    if status not in ("ok", "error"):
+        raise ValueError("status must be ok or error")
+    row = {"run_at": iso(now()), "mode": mode, "slot": "", "sources": f"status={status}",
+           "filters": note if status == "ok" else "", "rows_written": rows,
+           "errors": note if status == "error" else "", "duration_s": duration_s}
+    if not dry_run:
+        sink.append_run(sh, row)
+    return row
 
 
 # ── claim / finish / reclaim ─────────────────────────────────────────────────
@@ -524,13 +539,14 @@ def reserve_manual(sh, dry_run: bool, targets: dict | None = None) -> dict:
     n = int(targets["manual_top_n"])
     tag = f"manual:{at.date().isoformat()}"
     jobs = need_tab(sh, "Jobs")
-    mine = [r for r in jobs.rows if str(r.get("apply_notes", "")).startswith(tag)]
+    mine = [r for r in jobs.rows if tag in str(r.get("apply_notes", ""))]
     room = max(0, n - len(mine))
     ready = sorted((r for r in jobs.rows if str(r.get("status", "")).lower() == "ready"), key=_prio, reverse=True)
     picked = ready[:room]
     for r in picked:
         jobs.set(r, "status", "manual")
-        jobs.set(r, "apply_notes", tag)
+        old = str(r.get("apply_notes", "")).strip()  # keep e.g. a drafted founder note
+        jobs.set(r, "apply_notes", f"{tag} | {old}" if old else tag)
     jobs.flush(dry_run)
     return {"reserved": [{k: r.get(k, "") for k in ("job_key", "company", "title", "url", "priority")}
                          for r in picked], "already_today": len(mine)}

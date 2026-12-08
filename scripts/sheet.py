@@ -8,6 +8,7 @@ Deterministic Sheet operations between pipeline stages. Every subcommand takes -
     python -m scripts.sheet add-question JOB_KEY --question "..." --type text
     python -m scripts.sheet bank-sync | expire | reclaim | reserve-manual | archive
     python -m scripts.sheet outreach-export | outreach-import FILE | followups
+    python -m scripts.sheet log-run --mode rating --status ok|error --note "..."
 """
 
 from __future__ import annotations
@@ -65,6 +66,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("outreach-import")
     sp.add_argument("file", type=Path)
     add("followups")
+    sp = add("log-run")
+    sp.add_argument("--mode", default="rating")
+    sp.add_argument("--status", required=True, choices=["ok", "error"])
+    sp.add_argument("--note", default="")
+    sp.add_argument("--rows", type=int, default=0)
+    sp.add_argument("--duration", type=int, default=0, help="seconds")
     return p
 
 
@@ -79,7 +86,8 @@ def run(args, sh) -> int:
     if cmd == "export-new":
         res = q.export_new(sh, args.max, args.out, dry)
         print(f"{tag}exported {len(res['exported'])} rows to {args.out}; skipped {len(res['skipped'])}; "
-              f"held (guard did not run) {res['held_guard_failed']}; cell writes {res['cell_writes']}")
+              f"held (guard did not run) {res['held_guard_failed']}; left new {res['deferred']}; "
+              f"cell writes {res['cell_writes']}")
         reasons: dict[str, int] = {}
         for why in res["skipped"].values():
             key = why.split(" ", 1)[0] if why.startswith(("pay", "older")) else why
@@ -135,6 +143,9 @@ def run(args, sh) -> int:
         print(f"{tag}added {res['added']}; rejected {len(res['rejected'])}")
     elif cmd == "followups":
         _emit(q.followups(sh))
+    elif cmd == "log-run":
+        row = q.log_run(sh, args.mode, args.status, args.note, args.rows, args.duration, dry)
+        print(f"{tag}logged run: mode={row['mode']} status={args.status}")
     return 0
 
 

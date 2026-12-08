@@ -12,3 +12,4 @@ applications/
 work/
 logs/
 *.pkl
+.claude/settings.local.json

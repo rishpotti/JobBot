@@ -10,6 +10,7 @@ publishes it) for new rows only.
 from __future__ import annotations
 
 from .. import dedup, salary
+from ..countries import country_name
 from ..text import html_to_text
 from .common import RateLimited, http_get, make_job
 
@@ -20,7 +21,7 @@ MAX_PAGES = 10      # 1000 postings per company; bigger boards are truncated
 
 def _location(loc: dict) -> str:
     loc = loc or {}
-    parts = [loc.get("city"), loc.get("region"), (loc.get("country") or "").upper()]
+    parts = [loc.get("city"), loc.get("region"), country_name(loc.get("country") or "")]
     text = ", ".join(p for p in parts if p)
     if loc.get("remote"):
         text = f"Remote, {text}" if text else "Remote"

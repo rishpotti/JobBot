@@ -1,0 +1,112 @@
+<#
+.SYNOPSIS
+  Runs the unattended rating loop: `claude -p "/rate-jobs"`, then records the run in the Sheet's Runs tab.
+.PARAMETER Dry
+  Rehearsal: runs "/rate-jobs dry" (no Sheet writes except reads) and skips log-run's Sheet write.
+.PARAMETER CandidateDir
+  Folder with the candidate files; exported as JOBBOT_CANDIDATE_DIR (default: <repo>\candidate).
+.PARAMETER ClaudePath
+  Full path to claude.exe (the installer passes it; otherwise resolved from PATH).
+#>
+param(
+    [switch]$Dry,
+    [string]$CandidateDir = "",
+    [string]$ClaudePath = ""
+)
+
+# ---- Tools pre-approved for the unattended run (keep in sync with the allowed-tools in .claude/skills) ----
+$AllowedTools = @(
+    'Read',
+    'Glob',
+    'Grep',
+    'Edit(/work/**)',
+    'Edit(/resumes/**)',
+    # On Windows Claude Code runs shell commands with its PowerShell tool, so each
+    # command is pre-approved for both tools (the Dec 8 rehearsal was denied with Bash-only rules).
+    'Bash(python -m scripts.sheet *)',
+    'Bash(python -m scripts.rating_tools *)',
+    'Bash(python -m scripts.coverage *)',
+    'Bash(python -m scripts.render_resume *)',
+    'PowerShell(python -m scripts.sheet *)',
+    'PowerShell(python -m scripts.rating_tools *)',
+    'PowerShell(python -m scripts.coverage *)',
+    'PowerShell(python -m scripts.render_resume *)',
+    'Agent',
+    'Skill'
+) -join ','
+# -------------------------------------------------------------------------------------------------------
+
+$ErrorActionPreference = 'Continue'
+$Repo = Split-Path -Parent $PSScriptRoot
+Set-Location $Repo
+$day = Get-Date -Format 'yyyy-MM-dd'
+New-Item -ItemType Directory -Force -Path (Join-Path $Repo 'logs') | Out-Null
+$LogFile = Join-Path $Repo "logs\rating-$day.log"
+$JsonFile = Join-Path $Repo "logs\rating-$day.json"
+
+function Write-Log([string]$msg) {
+    $line = "{0} {1}" -f (Get-Date -Format 's'), $msg
+    Add-Content -Path $LogFile -Value $line -Encoding UTF8
+    Write-Host $line
+}
+
+if ($CandidateDir) { $env:JOBBOT_CANDIDATE_DIR = $CandidateDir }
+$tectonicDir = Join-Path $HOME '.jobbot\bin'
+if (Test-Path $tectonicDir) { $env:PATH = "$tectonicDir;$env:PATH" }
+
+if (-not $ClaudePath) {
+    $cmd = Get-Command claude -ErrorAction SilentlyContinue
+    if ($cmd) { $ClaudePath = $cmd.Source }
+}
+$prompt = if ($Dry) { '/rate-jobs dry' } else { '/rate-jobs' }
+$started = Get-Date
+Write-Log "start: $prompt (candidate dir: $(if ($env:JOBBOT_CANDIDATE_DIR) { $env:JOBBOT_CANDIDATE_DIR } else { 'default' }))"
+
+$status = 'error'
+$note = ''
+$exit = 1
+if (-not $ClaudePath -or -not (Test-Path $ClaudePath)) {
+    $note = 'claude CLI not found'
+    Write-Log "ERROR: $note"
+} else {
+    $out = & $ClaudePath -p $prompt --model sonnet --permission-mode default --max-turns 200 `
+        --output-format json --allowedTools $AllowedTools 2>&1
+    $exit = $LASTEXITCODE
+    $text = ($out | ForEach-Object { "$_" }) -join "`n"
+    Set-Content -Path $JsonFile -Value $text -Encoding UTF8
+    Write-Log "claude exited with $exit; result saved to $JsonFile"
+    $cost = $null
+    $turns = $null
+    $isError = $false
+    $denied = 0
+    try {
+        $result = $text | ConvertFrom-Json
+        $cost = $result.total_cost_usd
+        $turns = $result.num_turns
+        $isError = [bool]$result.is_error
+        if ("$($result.result)" -notmatch 'RUN_STATUS: ok\s*$') {
+            $isError = $true
+            Write-Log "skill did not finish with 'RUN_STATUS: ok'"
+        }
+        $denied = @($result.permission_denials).Count
+        if ($denied -gt 0) {
+            $isError = $true
+            foreach ($d in $result.permission_denials) { Write-Log ("denied: " + $d.tool_name + " " + ("$($d.tool_input.command)" -replace '\s+', ' ')) }
+        }
+        if ($result.result) { Write-Log ("result: " + (("$($result.result)" -replace '\s+', ' ')).Substring(0, [Math]::Min(300, "$($result.result)".Length))) }
+    } catch {
+        Write-Log "could not parse claude JSON output: $($_.Exception.Message)"
+    }
+    if ($exit -eq 0 -and -not $isError) { $status = 'ok' }
+    $note = "exit=$exit cost_usd=$cost turns=$turns denied=$denied"
+}
+
+$seconds = [int]((Get-Date) - $started).TotalSeconds
+$logArgs = @('-m', 'scripts.sheet', 'log-run', '--mode', 'rating', '--status', $status,
+             '--note', $note, '--duration', "$seconds")
+if ($Dry) { $logArgs += '--dry-run' }
+& python @logArgs 2>&1 | ForEach-Object { Write-Log "log-run: $_" }
+if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: log-run failed with exit $LASTEXITCODE" }
+
+Write-Log "done: status=$status $note"
+if ($status -eq 'ok') { exit 0 } else { exit $(if ($exit) { $exit } else { 1 }) }

@@ -1,0 +1,646 @@
+"""
+Deterministic glue for the /rate-jobs loop. No LLM calls; the model only judges.
+
+    python -m scripts.rating_tools batches   [--size 10]
+    python -m scripts.rating_tools merge     --pass 1|2
+    python -m scripts.rating_tools top       [--n 20] [--size 10]
+    python -m scripts.rating_tools finalize
+    python -m scripts.rating_tools tailor-plan [--top N] [--dry-run]
+    python -m scripts.rating_tools decide    [--judgments work/judgments.json] [--dry-run]
+    python -m scripts.rating_tools collect
+    python -m scripts.rating_tools notes     --list | --in work/notes.json
+
+Files (all under work/ unless noted): to_rate.jsonl -> batches/batch_NN.jsonl + candidate_brief.md ->
+scores/pass1_NN.json -> ratings_pass1.jsonl -> batches/rescore_NN.jsonl -> scores/pass2_NN.json ->
+ratings_pass2.jsonl -> ratings_full.jsonl + ratings.jsonl (import-ratings format) -> leftovers.jsonl ->
+judgments.json -> decisions.jsonl + to_tailor.jsonl -> ready.jsonl -> notes.jsonl.
+
+judgments.json: {"<job_key>": {"<requirement>": "implied" | "supported:<ID>" | "unsupported"}} (a flat
+{"<requirement>": judgment} map is also accepted and applied to every job).
+Cover letters, when a posting requires one: work/covers/<safe job_key>.txt (the tailor-resume skill writes them).
+--dry-run: tailor-plan renders base PDFs into work/base_dry instead of resumes/base, and decide does not copy
+PDFs into resumes/. Everything else only ever writes inside work/.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from jobbot import jobqueue as q  # noqa: E402
+
+ROOT = q.ROOT
+VARIANTS = ("ml", "as", "swe", "ds")
+BRIEF_BULLET_CHARS = 400
+NOTE_MAX = 600
+PLAN_MAX = 300
+COVER_RE = re.compile(r"cover letter", re.I)
+
+
+class ToolError(Exception):
+    """A validation problem the caller (the skill) should stop on."""
+
+
+# ── small helpers ────────────────────────────────────────────────────────────
+
+def read_jsonl(path: Path) -> list[dict]:
+    path = Path(path)
+    if not path.is_file():
+        raise ToolError(f"{path} not found")
+    out = []
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise ToolError(f"{path}:{n}: invalid JSON ({exc})") from exc
+        if isinstance(obj, dict):
+            out.append(obj)
+    return out
+
+
+def write_jsonl(path: Path, rows: list[dict]) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+
+
+def safe_key(job_key: str) -> str:
+    from scripts.render_resume import safe_part
+
+    return safe_part(str(job_key or "job"), "-_.") or "job"
+
+
+def chunks(items: list, size: int) -> list[list]:
+    size = max(1, int(size))
+    return [items[i : i + size] for i in range(0, len(items), size)]
+
+
+def clear(directory: Path, pattern: str) -> None:
+    for f in Path(directory).glob(pattern):
+        f.unlink()
+
+
+def posix_rel(path: Path, root: Path = ROOT) -> str:
+    try:
+        return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        return Path(path).as_posix()
+
+
+def targets_or_defaults() -> dict:
+    from jobbot import candidate
+
+    return {**q.DEFAULTS, **candidate.load_targets()}
+
+
+# ── batches / brief ──────────────────────────────────────────────────────────
+
+def build_brief(profile: dict, master: dict, variants: dict, targets: dict) -> str:
+    """Compact scoring brief: no phone, email, street address or links."""
+    L: list[str] = ["# Candidate brief (scoring only)", ""]
+    L.append(f"Name: {profile.get('name', '')}")
+    L.append(f"Start: {profile.get('start_date', '')}")
+    reloc = profile.get("relocation") or {}
+    L.append(f"Relocation: {'willing' if reloc.get('willing') else 'not stated'}. {reloc.get('note', '')}".strip())
+    L.append(f"Remote preference: {profile.get('remote_preference', '')}")
+    L += ["", "## Education"]
+    for e in profile.get("education", []):
+        L.append(f"- {e.get('degree', '')} {e.get('field', '')}, {e.get('school', '')} "
+                 f"({e.get('start', '')} to {e.get('end', '')})")
+    wa = profile.get("work_authorization", {})
+    us, eu = wa.get("us", {}), wa.get("europe", {})
+    L += ["", "## Work authorization"]
+    L.append(f"- US: authorized={us.get('authorized')}, needs sponsorship now={us.get('needs_sponsorship_now')}, "
+             f"later={us.get('needs_sponsorship_later')}, citizenship={us.get('citizenship', '')}")
+    L.append(f"- Europe: authorized={eu.get('authorized')}, needs sponsorship={eu.get('needs_sponsorship')}. "
+             f"{eu.get('note', '')}")
+    L += ["", "## Targets",
+          f"- Pay floor USD {targets.get('pay_floor_usd')}, stretch USD {targets.get('pay_stretch_usd')}",
+          f"- Regions: {', '.join(targets.get('regions', []))}", "", "## Variants (best_variant keys)"]
+    for key in VARIANTS:
+        v = variants.get(key) or {}
+        L.append(f"- {key}: {v.get('title', '')}. {v.get('summary', '')}")
+    L += ["", "## Skills (id: name [category])"]
+    for sk in master.get("skills", []):
+        L.append(f"- {sk['id']}: {sk['name']}" + (f" [{sk['category']}]" if sk.get("category") else ""))
+    L += ["", "## Experience and projects (bullet id [tags]: text)"]
+    for kind in ("roles", "projects"):
+        for item in master.get(kind, []):
+            head = item.get("company") or item.get("name") or ""
+            L.append(f"### {item['id']}: {head} {item.get('title', '')}".rstrip())
+            for b in item.get("bullets", []):
+                tags = ",".join(b.get("tags", []))
+                L.append(f"- {b['id']} [{tags}]: {str(b['text'])[:BRIEF_BULLET_CHARS]}")
+    return "\n".join(L) + "\n"
+
+
+EXAMPLE_NAME = "Alex Example"
+
+
+def cmd_batches(work: Path, size: int, loaders=None, allow_example: bool = False, guide_text=None) -> dict:
+    jobs = read_jsonl(work / "to_rate.jsonl")
+    bdir, sdir = work / "batches", work / "scores"
+    bdir.mkdir(parents=True, exist_ok=True)
+    sdir.mkdir(parents=True, exist_ok=True)
+    clear(bdir, "*.jsonl")
+    clear(sdir, "*.json")
+    for name in ("ratings_pass1.jsonl", "ratings_pass2.jsonl", "ratings_full.jsonl", "ratings.jsonl"):
+        (work / name).unlink(missing_ok=True)
+    keep = ("job_key", "company", "title", "location", "ats", "posted_at", "salary_min", "salary_max",
+            "salary_currency", "flags", "apply_channel", "description")
+    parts = chunks(jobs, size)
+    for i, part in enumerate(parts, 1):
+        write_jsonl(bdir / f"batch_{i:02d}.jsonl", [{k: j.get(k) for k in keep if k in j} for j in part])
+    if loaders is None:
+        from jobbot import candidate
+
+        loaders = (candidate.load_profile, candidate.load_master, candidate.load_variants, targets_or_defaults)
+    profile, master, variants, targets = (f() for f in loaders)
+    name = str((profile or {}).get("name", "")).strip()
+    if name == EXAMPLE_NAME and not allow_example:
+        raise SystemExit("ERROR: candidate files are the committed example (Alex Example). Create candidate/ with "
+                         "your own files, or pass --allow-example (dry runs only).")
+    if guide_text is None:
+        from jobbot import candidate
+
+        guide_text = candidate.load_text("resume_guide.md")
+    (work / "resume_guide.md").write_text(guide_text, encoding="utf-8")
+    (work / "candidate_brief.md").write_text(build_brief(profile, master, variants, targets), encoding="utf-8")
+    return {"jobs": len(jobs), "batches": len(parts), "rate_max_per_day": targets.get("rate_max_per_day"),
+            "tailor_top_n": targets.get("tailor_top_n"), "brief": "work/candidate_brief.md",
+            "guide": "work/resume_guide.md"}
+
+
+# ── merge / top / finalize ───────────────────────────────────────────────────
+
+def extract_json_array(text: str):
+    """Parses a reply that should be a JSON array; tolerates a code fence or stray prose around it."""
+    s = text.strip()
+    try:
+        return json.loads(s)
+    except json.JSONDecodeError:
+        pass
+    m = re.search(r"\[.*\]", s, re.S)
+    if m:
+        try:
+            return json.loads(m.group(0))
+        except json.JSONDecodeError:
+            pass
+    raise ValueError("not valid JSON")
+
+
+def _str_list(value, field: str) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(x, (str, int, float)) for x in value):
+        raise ValueError(f"{field} must be a list of strings")
+    return [re.sub(r"\s+", " ", str(x)).strip()[:200] for x in value if str(x).strip()]
+
+
+def normalize_score(rec) -> dict:
+    """Validates one job-scorer object and returns the normalized record; raises ValueError."""
+    if not isinstance(rec, dict):
+        raise ValueError("not an object")
+    key = rec.get("job_key")
+    if not isinstance(key, str) or not key.strip():
+        raise ValueError("missing job_key")
+    fit = rec.get("fit")
+    if isinstance(fit, bool) or not isinstance(fit, (int, float)) or not 0 <= fit <= 10:
+        raise ValueError("fit must be a number 0-10")
+    variant = str(rec.get("best_variant", "")).strip().lower()
+    if variant not in VARIANTS:
+        raise ValueError(f"best_variant must be one of {'/'.join(VARIANTS)}")
+    pay = rec.get("pay_estimate_usd")
+    if pay is not None and (isinstance(pay, bool) or not isinstance(pay, (int, float)) or pay < 0):
+        raise ValueError("pay_estimate_usd must be null or a number")
+    return {
+        "job_key": key.strip(), "fit": round(float(fit), 1),
+        "must_haves": _str_list(rec.get("must_haves"), "must_haves"),
+        "nice_to_haves": _str_list(rec.get("nice_to_haves"), "nice_to_haves"),
+        "disqualifiers_confirmed": _str_list(rec.get("disqualifiers_confirmed"), "disqualifiers_confirmed"),
+        "missing": _str_list(rec.get("missing"), "missing"),
+        "best_variant": variant, "reason": re.sub(r"\s+", " ", str(rec.get("reason") or "")).strip()[:300],
+        "pay_estimate_usd": pay,
+    }
+
+
+def _expected_keys(work: Path, pass_no: int) -> list[str]:
+    if pass_no == 1:
+        return [j["job_key"] for j in read_jsonl(work / "to_rate.jsonl")]
+    keys = []
+    for f in sorted((work / "batches").glob("rescore_*.jsonl")):
+        keys += [j["job_key"] for j in read_jsonl(f)]
+    return keys
+
+
+def cmd_merge(work: Path, pass_no: int) -> dict:
+    files = sorted((work / "scores").glob(f"pass{pass_no}_*.json"))
+    if not files:
+        raise ToolError(f"no work/scores/pass{pass_no}_*.json files")
+    expected = _expected_keys(work, pass_no)
+    known = set(expected)
+    good: dict[str, dict] = {}
+    rejected: list[dict] = []
+    for f in files:
+        try:
+            arr = extract_json_array(f.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            rejected.append({"file": f.name, "error": str(exc)})
+            continue
+        if not isinstance(arr, list):
+            rejected.append({"file": f.name, "error": "top level is not an array"})
+            continue
+        for i, rec in enumerate(arr):
+            try:
+                norm = normalize_score(rec)
+                if norm["job_key"] not in known:
+                    raise ValueError("unknown job_key (not in this run)")
+                good[norm["job_key"]] = norm
+            except ValueError as exc:
+                who = rec.get("job_key") if isinstance(rec, dict) else None
+                rejected.append({"file": f.name, "index": i, "job_key": who, "error": str(exc)})
+    missing = [k for k in expected if k not in good]
+    rows = [good[k] for k in expected if k in good]
+    write_jsonl(work / f"ratings_pass{pass_no}.jsonl", rows)
+    return {"pass": pass_no, "valid": len(rows), "rejected": rejected, "missing": missing,
+            "out": f"work/ratings_pass{pass_no}.jsonl"}
+
+
+def cmd_top(work: Path, n: int, size: int) -> dict:
+    ratings = read_jsonl(work / "ratings_pass1.jsonl")
+    order = {j["job_key"]: i for i, j in enumerate(read_jsonl(work / "to_rate.jsonl"))}
+    jobs = {j["job_key"]: j for j in read_jsonl(work / "to_rate.jsonl")}
+    eligible = [r for r in ratings if not r["disqualifiers_confirmed"] and r["job_key"] in jobs]
+    eligible.sort(key=lambda r: (-r["fit"], order[r["job_key"]]))
+    picked = eligible[: max(0, n)]
+    bdir = work / "batches"
+    bdir.mkdir(parents=True, exist_ok=True)
+    clear(bdir, "rescore_*.jsonl")
+    clear(work / "scores", "pass2_*.json")
+    (work / "ratings_pass2.jsonl").unlink(missing_ok=True)
+    keep = ("job_key", "company", "title", "location", "ats", "posted_at", "salary_min", "salary_max",
+            "salary_currency", "flags", "apply_channel", "description")
+    parts = chunks(picked, size)
+    for i, part in enumerate(parts, 1):
+        write_jsonl(bdir / f"rescore_{i:02d}.jsonl",
+                    [{k: jobs[r["job_key"]].get(k) for k in keep if k in jobs[r["job_key"]]} for r in part])
+    return {"selected": len(picked), "batches": len(parts), "job_keys": [r["job_key"] for r in picked]}
+
+
+def fit_notes(rec: dict) -> str:
+    parts = [rec["reason"]] if rec["reason"] else []
+    if rec["disqualifiers_confirmed"]:
+        parts.append("DQ: " + "; ".join(rec["disqualifiers_confirmed"]))
+    parts.append(f"variant={rec['best_variant']}")
+    if rec.get("pay_estimate_usd"):
+        parts.append(f"pay_est=${int(rec['pay_estimate_usd'])}")
+    if rec.get("pass") == 2:
+        parts.append("pass2")
+    return " | ".join(parts)
+
+
+def cmd_finalize(work: Path, targets: dict | None = None) -> dict:
+    jobs = {j["job_key"]: j for j in read_jsonl(work / "to_rate.jsonl")}
+    p1 = {r["job_key"]: {**r, "pass": 1} for r in read_jsonl(work / "ratings_pass1.jsonl")}
+    p2_path = work / "ratings_pass2.jsonl"
+    p2 = {r["job_key"]: {**r, "pass": 2} for r in read_jsonl(p2_path)} if p2_path.is_file() else {}
+    merged = {**p1, **p2}
+    if not merged:
+        raise ToolError("no pass 1 ratings to finalize")
+    targets = targets or targets_or_defaults()
+    full, out = [], []
+    for key, rec in merged.items():
+        job = jobs.get(key, {})
+        dq = bool(rec["disqualifiers_confirmed"])
+        row = {"company": job.get("company", ""), "title": job.get("title", ""), **job}
+        pri = q.priority(0 if dq else rec["fit"], row, targets)
+        full.append({**rec, "company": job.get("company", ""), "title": job.get("title", ""),
+                     "disqualified": dq, "priority": pri})
+        item = {"job_key": key, "fit_score": rec["fit"], "must_haves": rec["must_haves"],
+                "nice_to_haves": rec["nice_to_haves"], "missing_reqs": rec["missing"],
+                "fit_notes": fit_notes(rec), "status": "rated"}
+        if dq:
+            item["disqualified"] = True
+        out.append(item)
+    write_jsonl(work / "ratings_full.jsonl", full)
+    write_jsonl(work / "ratings.jsonl", out)
+    return {"rated": len(out), "from_pass2": len(p2), "disqualified": sum(1 for r in full if r["disqualified"])}
+
+
+# ── tailor-plan ──────────────────────────────────────────────────────────────
+
+def _render_base(variant: str, out_dir: Path, work_dir: Path) -> Path:
+    """Renders one base variant (no edits) and returns the PDF path. Replaced by a fake in tests."""
+    import copy
+
+    from jobbot import candidate
+    from scripts import render_resume as rr
+
+    profile = rr._as_dict(candidate.load_profile())
+    master = rr._as_dict(candidate.load_master())
+    variants = rr._as_dict(candidate.load_variants())
+    targets = rr._as_dict(candidate.load_targets())
+    engine = rr.find_engine(targets.get("latex_engine") or "tectonic")
+    if engine is None:
+        raise ToolError("no LaTeX engine (tectonic or lualatex) on PATH; cannot render base resumes")
+    plan = {"job_key": f"base-{variant}", "company": variant, "variant": variant, "skills_order": []}
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report = rr.render(copy.deepcopy(plan), profile, master, variants, out_dir=out_dir, work_dir=work_dir,
+                       engine=engine)
+    if report.get("error") or not report.get("pdf"):
+        raise ToolError(f"base resume {variant} failed: {report.get('error') or 'no PDF produced'}")
+    final = out_dir / f"{variant}.pdf"
+    shutil.move(report["pdf"], final)
+    return final
+
+
+def _is_today(path: Path, today: datetime | None = None) -> bool:
+    day = (today or datetime.now()).date()
+    return path.is_file() and datetime.fromtimestamp(path.stat().st_mtime).date() == day
+
+
+def ensure_base_pdfs(variants_needed: set[str], base_dir: Path, work: Path, renderer=None) -> dict[str, Path]:
+    renderer = renderer or _render_base
+    out = {}
+    for v in sorted(variants_needed):
+        pdf = base_dir / f"{v}.pdf"
+        if not _is_today(pdf):
+            pdf = renderer(v, base_dir, work / "base_render")
+        out[v] = Path(pdf)
+    return out
+
+
+def _pdf_text(path: Path) -> str:
+    from scripts.coverage import pdf_text
+
+    return pdf_text(path)
+
+
+def cmd_tailor_plan(work: Path, top: int | None, dry_run: bool, targets: dict | None = None,
+                    base_root: Path | None = None, renderer=None, text_fn=None) -> dict:
+    from scripts.coverage import load_synonyms, match_requirements
+
+    targets = targets or targets_or_defaults()
+    top = int(top if top is not None else targets.get("tailor_top_n", 25))
+    jobs = {j["job_key"]: j for j in read_jsonl(work / "to_rate.jsonl")}
+    full = [r for r in read_jsonl(work / "ratings_full.jsonl") if not r.get("disqualified")]
+    full.sort(key=lambda r: -r["priority"])
+    picked = full[: max(0, top)]
+    base_dir = work / "base_dry" if dry_run else (base_root or ROOT) / "resumes" / "base"
+    pdfs = ensure_base_pdfs({r["best_variant"] for r in picked}, base_dir, work, renderer)
+    text_fn = text_fn or _pdf_text
+    texts = {v: text_fn(p) for v, p in pdfs.items()}
+    groups = load_synonyms()
+    leftovers, plan = [], []
+    for r in picked:
+        v = r["best_variant"]
+        m = match_requirements(r["must_haves"], r["nice_to_haves"], texts[v], groups)
+        leftovers += [{"job_key": r["job_key"], "kind": "must", "requirement": x} for x in m["must_left"]]
+        leftovers += [{"job_key": r["job_key"], "kind": "nice", "requirement": x} for x in m["nice_left"]]
+        plan.append({"job_key": r["job_key"], "variant": v, "priority": r["priority"],
+                     "base_pdf": posix_rel(pdfs[v], work.parent) if not dry_run else str(pdfs[v]),
+                     "company": r.get("company") or jobs.get(r["job_key"], {}).get("company", "")})
+    write_jsonl(work / "leftovers.jsonl", leftovers)
+    write_jsonl(work / "tailor_plan.jsonl", plan)
+    return {"rows": len(plan), "leftovers": len(leftovers), "base_pdfs": {v: str(p) for v, p in pdfs.items()},
+            "dry_run": dry_run}
+
+
+# ── decide ───────────────────────────────────────────────────────────────────
+
+def load_judgments(path: Path, job_keys: list[str]) -> dict[str, dict]:
+    if not Path(path).is_file():
+        return {k: {} for k in job_keys}  # nothing judged: every leftover counts as unsupported
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ToolError(f"{path}: invalid JSON ({exc})") from exc
+    if not isinstance(data, dict):
+        raise ToolError(f"{path}: must be a JSON object")
+    if data and all(isinstance(v, str) for v in data.values()):
+        return {k: dict(data) for k in job_keys}
+    return {k: (data.get(k) if isinstance(data.get(k), dict) else {}) for k in job_keys}
+
+
+def cmd_decide(work: Path, judgments_path: Path, dry_run: bool, targets: dict | None = None,
+               resumes_dir: Path | None = None, profile: dict | None = None, variants: dict | None = None,
+               text_fn=None) -> dict:
+    from scripts.coverage import decide
+    from scripts.render_resume import job_subdir, pdf_filename
+
+    targets = targets or targets_or_defaults()
+    if profile is None or variants is None:
+        from jobbot import candidate
+
+        profile = profile or candidate.load_profile()
+        variants = variants or candidate.load_variants()
+    resumes_dir = resumes_dir or ROOT / "resumes"
+    text_fn = text_fn or _pdf_text
+    plan = read_jsonl(work / "tailor_plan.jsonl")
+    full = {r["job_key"]: r for r in read_jsonl(work / "ratings_full.jsonl")}
+    jobs = {j["job_key"]: j for j in read_jsonl(work / "to_rate.jsonl")}
+    judg = load_judgments(judgments_path, [p["job_key"] for p in plan])
+    texts: dict[str, str] = {}
+    decisions, to_tailor = [], []
+    for p in plan:
+        key, v = p["job_key"], p["variant"]
+        r, job = full[key], jobs.get(key, {})
+        if v not in texts:
+            texts[v] = text_fn(Path(p["base_pdf"]) if Path(p["base_pdf"]).is_absolute()
+                               else work.parent / p["base_pdf"])
+        on_page = set(variants[v]["sections"]["experience"]) | set(variants[v]["sections"]["projects"]) \
+            | set(variants[v]["sections"]["skills"])
+        res = decide({"job_key": key, "must_haves": r["must_haves"], "nice_to_haves": r["nice_to_haves"],
+                      "priority": r["priority"]}, texts[v], judg.get(key, {}), targets, on_page)
+        company = r.get("company") or job.get("company", "")
+        dest = resumes_dir / job_subdir(key) / pdf_filename(profile, company)
+        row = {"job_key": key, "company": company, "variant": v, "tailor_decision": res["tailor_decision"],
+               "coverage": res["coverage"], "missing_reqs": res["missing_reqs"], "swap_ids": res["swap_ids"],
+               "reword_requirements": res["reword_requirements"], "base_pdf": p["base_pdf"],
+               "resume_file": posix_rel(dest, work.parent)}
+        decisions.append(row)
+        if res["tailor_decision"] in ("as_is", "gap"):
+            if not dry_run:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                src = Path(p["base_pdf"]) if Path(p["base_pdf"]).is_absolute() else work.parent / p["base_pdf"]
+                shutil.copyfile(src, dest)
+        else:
+            desc = str(job.get("description", ""))
+            to_tailor.append({
+                "job_key": key, "company": company, "title": r.get("title", ""), "variant": v,
+                "tailor_decision": res["tailor_decision"], "swap_ids": res["swap_ids"],
+                "reword_requirements": res["reword_requirements"], "missing_reqs": res["missing_reqs"],
+                "must_haves": r["must_haves"], "nice_to_haves": r["nice_to_haves"],
+                "plan_path": f"work/plans/{safe_key(key)}.json",
+                "cover_letter_required": bool(COVER_RE.search(desc)), "posting_excerpt": desc[:1500],
+            })
+    write_jsonl(work / "decisions.jsonl", decisions)
+    write_jsonl(work / "to_tailor.jsonl", to_tailor)
+    counts: dict[str, int] = {}
+    for d in decisions:
+        counts[d["tailor_decision"]] = counts.get(d["tailor_decision"], 0) + 1
+    return {"decided": len(decisions), "counts": counts, "to_tailor": len(to_tailor), "dry_run": dry_run}
+
+
+# ── collect ──────────────────────────────────────────────────────────────────
+
+def find_cover_letter(work: Path, job_key: str) -> str:
+    p = work / "covers" / f"{safe_key(job_key)}.txt"
+    return posix_rel(p, work.parent) if p.is_file() else ""
+
+
+def cmd_collect(work: Path) -> dict:
+    decisions = read_jsonl(work / "decisions.jsonl")
+    root = work.parent
+    ready, not_ready = [], []
+    for d in decisions:
+        resume = root / d["resume_file"]
+        if not resume.is_file():
+            not_ready.append({"job_key": d["job_key"], "why": f"{d['resume_file']} missing"})
+            continue
+        diff = work / "diffs" / f"{safe_key(d['job_key'])}.txt"
+        if d["tailor_decision"] in ("swap", "reword") and not diff.is_file():
+            not_ready.append({"job_key": d["job_key"], "why": "tailored resume has no diff file (render failed?)"})
+            continue
+        ready.append({"job_key": d["job_key"], "status": "ready", "tailor_decision": d["tailor_decision"],
+                      "coverage": d["coverage"], "missing_reqs": d["missing_reqs"],
+                      "resume_file": d["resume_file"],
+                      "cover_letter_file": find_cover_letter(work, d["job_key"])})
+    write_jsonl(work / "ready.jsonl", ready)
+    return {"ready": len(ready), "not_ready": not_ready}
+
+
+# ── notes ────────────────────────────────────────────────────────────────────
+
+def cmd_notes_list(work: Path, targets: dict | None = None) -> dict:
+    targets = targets or targets_or_defaults()
+    jobs = {j["job_key"]: j for j in read_jsonl(work / "to_rate.jsonl")}
+    ready = {r["job_key"] for r in read_jsonl(work / "ready.jsonl")}
+    full = {r["job_key"]: r for r in read_jsonl(work / "ratings_full.jsonl")}
+    founder, outreach = [], []
+    for key in ready:
+        job, r = jobs.get(key, {}), full.get(key, {})
+        item = {"job_key": key, "company": job.get("company", ""), "title": job.get("title", ""),
+                "url": job.get("url", ""), "priority": r.get("priority")}
+        if job.get("apply_channel") == "waas":
+            founder.append(item)
+        if (r.get("priority") or 0) >= targets["outreach_min_priority"]:
+            outreach.append(item)
+    write_jsonl(work / "notes_todo.jsonl", [{**i, "needs": "apply_notes"} for i in founder]
+                + [{**i, "needs": "contact_plan"} for i in outreach])
+    return {"founder_notes": len(founder), "contact_plans": len(outreach), "file": "work/notes_todo.jsonl"}
+
+
+def cmd_notes_import(work: Path, src: Path) -> dict:
+    """work/notes.json {job_key: {"apply_notes": "...", "contact_plan": "..."}} -> work/notes.jsonl."""
+    try:
+        data = json.loads(Path(src).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ToolError(f"{src}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ToolError(f"{src}: must be a JSON object keyed by job_key")
+    ready = {r["job_key"] for r in read_jsonl(work / "ready.jsonl")}
+    rows, rejected = [], []
+    for key, val in data.items():
+        if key not in ready:
+            rejected.append({"job_key": key, "error": "not a ready row"})
+            continue
+        if not isinstance(val, dict):
+            rejected.append({"job_key": key, "error": "value must be an object"})
+            continue
+        note = re.sub(r"\s+", " ", str(val.get("apply_notes") or "")).strip()
+        plan = re.sub(r"\s+", " ", str(val.get("contact_plan") or "")).strip()
+        if len(note) > NOTE_MAX:
+            rejected.append({"job_key": key, "error": f"apply_notes is {len(note)} chars (max {NOTE_MAX})"})
+            continue
+        if len(plan) > PLAN_MAX:
+            plan = plan[:PLAN_MAX]
+        rec = {"job_key": key, "status": "ready"}
+        if note:
+            rec["apply_notes"] = note
+        if plan:
+            rec["contact_plan"] = plan
+        if len(rec) > 2:
+            rows.append(rec)
+    write_jsonl(work / "notes.jsonl", rows)
+    return {"notes": len(rows), "rejected": rejected, "file": "work/notes.jsonl"}
+
+
+# ── CLI ──────────────────────────────────────────────────────────────────────
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="rating_tools", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--work-dir", type=Path, default=ROOT / "work")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sp = sub.add_parser("batches")
+    sp.add_argument("--size", type=int, default=10)
+    sp.add_argument("--allow-example", action="store_true", help="allow the example candidate (dry runs only)")
+    sp = sub.add_parser("merge")
+    sp.add_argument("--pass", dest="pass_no", type=int, choices=[1, 2], required=True)
+    sp = sub.add_parser("top")
+    sp.add_argument("--n", type=int, default=20)
+    sp.add_argument("--size", type=int, default=10)
+    sub.add_parser("finalize")
+    sp = sub.add_parser("tailor-plan")
+    sp.add_argument("--top", type=int, help="default: tailor_top_n from targets.yaml")
+    sp.add_argument("--dry-run", action="store_true", help="render base PDFs under work/base_dry only")
+    sp = sub.add_parser("decide")
+    sp.add_argument("--judgments", type=Path)
+    sp.add_argument("--dry-run", action="store_true", help="do not copy PDFs into resumes/")
+    sub.add_parser("collect")
+    sp = sub.add_parser("notes")
+    g = sp.add_mutually_exclusive_group(required=True)
+    g.add_argument("--list", action="store_true", help="write work/notes_todo.jsonl: rows needing a note or plan")
+    g.add_argument("--in", dest="src", type=Path, help="notes JSON to validate into work/notes.jsonl")
+    return p
+
+
+def run(args) -> dict:
+    work: Path = args.work_dir
+    cmd = args.cmd
+    if cmd == "batches":
+        return cmd_batches(work, args.size, allow_example=args.allow_example)
+    if cmd == "merge":
+        return cmd_merge(work, args.pass_no)
+    if cmd == "top":
+        return cmd_top(work, args.n, args.size)
+    if cmd == "finalize":
+        return cmd_finalize(work)
+    if cmd == "tailor-plan":
+        return cmd_tailor_plan(work, args.top, args.dry_run)
+    if cmd == "decide":
+        return cmd_decide(work, args.judgments or work / "judgments.json", args.dry_run)
+    if cmd == "collect":
+        return cmd_collect(work)
+    if args.list:
+        return cmd_notes_list(work)
+    return cmd_notes_import(work, args.src)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        report = run(args)
+    except Exception as exc:  # noqa: BLE001 - validation, candidate and IO errors become one line for the skill
+        print(f"ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if args.cmd == "merge" and not report["valid"]:
+        print("ERROR: no valid ratings", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

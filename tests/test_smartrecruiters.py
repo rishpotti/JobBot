@@ -42,7 +42,7 @@ def test_fetch_maps_fields(monkeypatch):
     assert j["url"] == "https://jobs.smartrecruiters.com/WesternDigital/744000165834639"
     assert j["native_key"] == "smartrecruiters:744000165834639"
     assert j["source"] == j["ats"] == "smartrecruiters" and j["board"] == "WesternDigital"
-    assert j["company"] == "Western Digital" and j["location"] == "San Jose, CA, US"
+    assert j["company"] == "Western Digital" and j["location"] == "San Jose, CA, United States"
     assert j["posted_at"] == "2026-12-07" and j["job_type"] == "Full-time"
 
 
@@ -68,7 +68,7 @@ def test_fetch_empty_and_rate_limited(monkeypatch):
 
 
 def test_location_remote():
-    assert smartrecruiters._location({"remote": True, "country": "de"}) == "Remote, DE"
+    assert smartrecruiters._location({"remote": True, "country": "de"}) == "Remote, Germany"
     assert smartrecruiters._location({}) == ""
 
 
@@ -99,3 +99,13 @@ def test_fetch_detail_failures(monkeypatch):
     monkeypatch.setattr(smartrecruiters, "http_get", lambda *a, **k: Resp(status=429))
     with pytest.raises(common.RateLimited):
         smartrecruiters.fetch_detail(job)
+
+
+def test_country_codes_become_names_so_filters_classify_them():
+    from jobbot import filters
+    from jobbot.sources.smartrecruiters import _location
+    india = _location({"city": "Bengaluru", "region": "KA", "country": "in"})
+    vietnam = _location({"city": "Ho Chi Minh", "country": "vn"})
+    assert india == "Bengaluru, KA, India" and not filters._is_target_location(india)
+    assert not filters._is_target_location(vietnam)
+    assert filters._is_target_location(_location({"city": "Austin", "region": "TX", "country": "us"}))
