@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from jobbot import config, dedup, filters, flags, salary
+from jobbot import config, dedup, details, filters, flags, salary
 from jobbot.companies import get_matcher
 from jobbot.runlog import RunLog
 from jobbot.sinks import digest_email, sheet, supabase
@@ -142,43 +142,71 @@ def enrich_linkedin(jobs: list[dict], log: RunLog) -> list[dict]:
     return _recheck(jobs, fetched, log, "detail")
 
 
+def _plan_details(jobs: list[dict]) -> list[tuple[dict, str, dict]]:
+    """(job, route name, probe) for new rows worth a detail fetch; ATS pollers use their own module."""
+    plan = []
+    for j in jobs:
+        if j["source"] in DETAIL_MODULES:
+            if not j.get("description") or not salary.has_salary(j):
+                plan.append((j, j["source"], j))
+        elif j["source"] != "linkedin" and (not j.get("description") or not salary.has_salary(j)):
+            name, probe = details.route(j)
+            if probe is not None:
+                plan.append((j, name, probe))
+    return plan
+
+
 def enrich_details(jobs: list[dict], log: RunLog) -> list[dict]:
     """
-    Calls each ATS module's fetch_detail for new rows missing a description or pay, concurrently
-    (per-host throttling lives in common.http_*), up to DETAIL_FETCH_MAX per run. A RateLimited
-    stops further calls for that ATS. Rows the detail page rules out are dropped.
+    Fetches descriptions and pay for new rows, concurrently (per-host throttling lives in
+    common.http_*), up to DETAIL_FETCH_MAX per run. ATS poller rows use their module; list rows
+    are routed by URL (details.route) to the posting's own ATS or its JSON-LD. A RateLimited
+    stops further calls on that route. Rows the detail page rules out are dropped.
     """
-    todo = [j for j in jobs if j["source"] in DETAIL_MODULES
-            and (not j.get("description") or not salary.has_salary(j))]
-    if len(todo) > config.DETAIL_FETCH_MAX:
-        print(f"Capping detail fetches at {config.DETAIL_FETCH_MAX} of {len(todo)}; "
+    details.reset()
+    plan = _plan_details(jobs)
+    if len(plan) > config.DETAIL_FETCH_MAX:
+        print(f"Capping detail fetches at {config.DETAIL_FETCH_MAX} of {len(plan)}; "
               "the rest keep what the list gave them.", flush=True)
-        todo = todo[:config.DETAIL_FETCH_MAX]
+        plan = plan[:config.DETAIL_FETCH_MAX]
     stopped: set[str] = set()
     fetched: set[int] = set()
+    counts: dict[str, int] = {}
     lock = threading.Lock()
 
-    def work(job: dict) -> None:
-        src = job["source"]
-        if src in stopped:
+    def work(item: tuple[dict, str, dict]) -> None:
+        job, name, probe = item
+        if name in stopped:
             return
         try:
-            if DETAIL_MODULES[src].fetch_detail(job):
-                with lock:
-                    fetched.add(id(job))
+            ok = details.fetch(name, probe)
         except RateLimited:
             with lock:
-                if src not in stopped:
-                    stopped.add(src)
-                    log.error(f"{src} detail fetch rate limited; remaining rows keep what they have")
+                if name not in stopped:
+                    stopped.add(name)
+                    log.error(f"{name} detail fetch rate limited; remaining rows keep what they have")
+            return
         except Exception as e:  # noqa: BLE001
-            print(f"   {src} detail {job.get('native_key')}: {e}", flush=True)
+            print(f"   {name} detail {job.get('native_key')}: {e}", flush=True)
+            return
+        if ok:
+            if probe is not job:
+                details.merge(job, probe)
+            with lock:
+                fetched.add(id(job))
+                counts[name] = counts.get(name, 0) + 1
 
-    print(f"Fetching {len(todo)} ATS detail pages...", flush=True)
-    if todo:
+    print(f"Fetching {len(plan)} detail pages...", flush=True)
+    if plan:
         with ThreadPoolExecutor(max_workers=8) as ex:
-            list(ex.map(work, todo))
-    print(f"Detail pages read: {len(fetched)}.", flush=True)
+            list(ex.map(work, plan))
+    none = sum(1 for j in jobs if j["source"] != "linkedin" and not j.get("description")
+               and id(j) not in fetched)
+    routes = " ".join(f"{k}={v}" for k, v in sorted(counts.items()))
+    n = len(jobs) or 1
+    with_desc = sum(1 for j in jobs if j.get("description"))
+    print(f"detail {routes or 'nothing fetched'} none={none}; "
+          f"description {with_desc}/{len(jobs)} ({100 * with_desc // n}%)", flush=True)
     return _recheck(jobs, fetched, log, "ats_detail")
 
 

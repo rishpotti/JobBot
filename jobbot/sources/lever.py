@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from .. import salary
 from ..text import html_to_text
-from .common import http_get, make_job
+from .common import RateLimited, http_get, make_job
 
 API = "https://api.lever.co/v0/postings"
 
@@ -58,3 +58,39 @@ def fetch(board: dict) -> list[dict]:
     if not isinstance(data, list):
         return []
     return [j for j in (_to_job(p, board) for p in data) if j]
+
+
+def fetch_detail(job: dict) -> bool:
+    """Fills description and pay from /postings/<company>/<uuid>. True if the detail was read."""
+    pid = str(job.get("native_key", "")).split(":", 1)[-1]
+    company = job.get("board")
+    if not company or not pid:
+        return False
+    host = "api.eu.lever.co" if "eu.lever.co" in (job.get("url") or "") else "api.lever.co"
+    try:
+        r = http_get(f"https://{host}/v0/postings/{company}/{pid}")
+        if r.status_code == 429:
+            raise RateLimited(f"lever {company}")
+        if r.status_code != 200:
+            return False
+        p = r.json()
+    except RateLimited:
+        raise
+    except Exception as e:  # noqa: BLE001 - detail problems must not stop the run
+        print(f"   lever detail {company}/{pid}: {e}", flush=True)
+        return False
+    if not isinstance(p, dict):
+        return False
+    desc = _description(p)
+    if desc:
+        job["description"] = desc
+    if not job.get("posted_at"):
+        job["posted_at"] = _posted(p.get("createdAt"))
+    commitment = (p.get("categories") or {}).get("commitment")
+    if commitment and not job.get("job_type"):
+        job["job_type"] = commitment
+    sr = p.get("salaryRange")
+    if sr and (sr.get("min") is not None or sr.get("max") is not None):
+        job.update(salary.normalize(sr.get("min"), sr.get("max"), sr.get("interval"),
+                                    sr.get("currency"), "lever"))
+    return True

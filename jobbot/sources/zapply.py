@@ -81,6 +81,7 @@ def parse(markdown: str, today: date | None = None) -> list[dict]:
         jobs.append(common.make_job(
             source="zapply", company=company, title=title, location=location,
             url=m.group(1), ats=ats, board=board, native_key=key,
+            url_direct="" if ats == "workday" else ats_url,   # workday's URL is synthetic
             posted_at=_posted(posted, today), flags=flags,
         ))
     return jobs
