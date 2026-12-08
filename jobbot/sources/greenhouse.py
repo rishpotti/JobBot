@@ -6,7 +6,7 @@ import re
 
 from .. import salary
 from ..text import html_to_text
-from .common import http_get, make_job
+from .common import RateLimited, http_get, make_job
 
 API = "https://boards-api.greenhouse.io/v1/boards"
 
@@ -20,7 +20,10 @@ def _date(*values) -> str:
 
 def fetch(board: dict) -> list[dict]:
     slug = board["slug_or_tenant"]
-    r = http_get(f"{API}/{slug}/jobs", params={"content": "true"})
+    # Light list (no content): descriptions and pay come from fetch_detail for new rows only.
+    r = http_get(f"{API}/{slug}/jobs")
+    if r.status_code == 429:
+        raise RateLimited(f"greenhouse {slug}")
     r.raise_for_status()
     jobs = []
     for p in r.json().get("jobs", []):
@@ -35,7 +38,6 @@ def fetch(board: dict) -> list[dict]:
             url=p.get("absolute_url") or f"https://boards.greenhouse.io/{slug}/jobs/{jid}",
             native_key=f"greenhouse:{jid}",
             posted_at=_date(p.get("first_published"), p.get("updated_at")),
-            description=html_to_text(p.get("content") or ""),
         ))
     return jobs
 
@@ -58,18 +60,37 @@ def parse_pay(detail: dict) -> dict:
                             interval, currency, "greenhouse")
 
 
-def enrich_pay(job: dict) -> None:
-    """Fills salary_* from the pay-transparency detail endpoint. Never raises."""
+def fetch_detail(job: dict) -> bool:
+    """
+    Fills description and salary_* from /jobs/<id>?pay_transparency=true (content and pay in
+    one call). Returns True if the detail was read. Never raises except RateLimited.
+    """
     jid = str(job.get("native_key", "")).split(":", 1)[-1]
     if not job.get("board") or not jid.isdigit():
-        return
+        return False
     try:
         r = http_get(f"{API}/{job['board']}/jobs/{jid}", params={"pay_transparency": "true"})
+        if r.status_code == 429:
+            raise RateLimited(f"greenhouse {job['board']}")
         if r.status_code != 200:
-            return
-        pay = parse_pay(r.json())
+            return False
+        d = r.json()
+        pay = parse_pay(d)
+    except RateLimited:
+        raise
     except Exception as e:  # noqa: BLE001 - network/JSON problems must not stop the run
-        print(f"   ⚠️ greenhouse pay {job.get('board')}/{jid}: {e}", flush=True)
-        return
+        print(f"   greenhouse detail {job.get('board')}/{jid}: {e}", flush=True)
+        return False
+    desc = html_to_text(d.get("content") or "")
+    if desc:
+        job["description"] = desc
+    if not job.get("posted_at"):
+        job["posted_at"] = _date(d.get("first_published"), d.get("updated_at"))
     if pay and pay.get("salary_min") is not None:
         job.update(pay)
+    return True
+
+
+def enrich_pay(job: dict) -> None:
+    """Deprecated alias kept until the pipeline switches to fetch_detail."""
+    fetch_detail(job)

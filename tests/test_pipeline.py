@@ -51,9 +51,9 @@ class FakeSheet:
 def env(monkeypatch):
     fake = FakeSheet()
     monkeypatch.setattr(pipeline, "get_matcher", lambda: MATCHER)
-    monkeypatch.setattr(pipeline, "scrape", lambda modes, slot, log: [dict(j) for j in RAW])
+    monkeypatch.setattr(pipeline, "scrape", lambda modes, slot, log, ats=None: [dict(j) for j in RAW])
     monkeypatch.setattr(pipeline.time, "sleep", lambda s: None)
-    monkeypatch.setattr(greenhouse, "enrich_pay", lambda job: None)
+    monkeypatch.setattr(greenhouse, "fetch_detail", lambda job: False)
     monkeypatch.setattr(jobspy_src, "fetch_linkedin_details", lambda job: False)
     monkeypatch.setattr(sheet, "open_sheet", lambda: fake)
     monkeypatch.setattr(sheet, "existing_keys", lambda sh: set())
@@ -143,3 +143,26 @@ def test_linkedin_rate_limit_stops_fetching(monkeypatch):
     assert len(pipeline.enrich_linkedin(jobs, log)) == 3
     assert len(calls) == 1 and len(log.errors) == 1
     assert config.LINKEDIN_DETAIL_SLEEP
+
+
+def test_is_fresh_drops_only_known_old_dates():
+    from datetime import date
+
+    from jobbot import pipeline
+    today = date(2026, 12, 7)
+    assert pipeline.is_fresh({"posted_at": "2026-11-20"}, today)
+    assert not pipeline.is_fresh({"posted_at": "2026-10-01"}, today)
+    assert pipeline.is_fresh({"posted_at": ""}, today)
+    assert pipeline.is_fresh({"posted_at": "garbage"}, today)
+
+
+def test_digest_shows_top_rows_and_mentions_the_rest():
+    from jobbot.sinks import digest_email
+    jobs = [{"company": f"C{i}", "title": "ML Engineer", "match_type": "unlisted", "posted_at": "2026-12-01"}
+            for i in range(10)]
+    jobs.append({"company": "Prio", "title": "ML Engineer", "match_type": "list", "is_priority": "TRUE",
+                 "posted_at": "2026-11-01"})
+    top = digest_email.top_rows(jobs, 3)
+    assert top[0]["company"] == "Prio" and len(top) == 3
+    html = digest_email.build_html(top, "Dec 7", total=len(jobs))
+    assert "11 new roles" in html and "other 8 are in the Sheet" in html

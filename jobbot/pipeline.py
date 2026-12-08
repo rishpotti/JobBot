@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import pickle
 import random
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,10 +14,30 @@ from jobbot import config, dedup, filters, flags, salary
 from jobbot.companies import get_matcher
 from jobbot.runlog import RunLog
 from jobbot.sinks import digest_email, sheet, supabase
-from jobbot.sources import ashby, greenhouse, jobspy_src, lever
-from jobbot.sources.common import load_boards
+from jobbot.sources import (
+    ashby,
+    greenhouse,
+    hn,
+    jobspy_src,
+    landedjobs,
+    lever,
+    simplify,
+    smartrecruiters,
+    speedyapply,
+    workable,
+    workday,
+    yc,
+    zapply,
+)
+from jobbot.sources.common import RateLimited, fetch_boards, load_boards
 
-ATS_MODULES = {"greenhouse": greenhouse, "lever": lever, "ashby": ashby}
+ATS_MODULES = {"greenhouse": greenhouse, "lever": lever, "ashby": ashby, "workday": workday,
+               "smartrecruiters": smartrecruiters, "workable": workable}
+# Sources whose list endpoint lacks the description or pay; they expose fetch_detail(job) -> bool.
+DETAIL_MODULES = {"greenhouse": greenhouse, "workday": workday,
+                  "smartrecruiters": smartrecruiters, "workable": workable}
+LIST_SOURCES = {"simplify": simplify, "speedyapply": speedyapply, "zapply": zapply,
+                "hn": hn, "landedjobs": landedjobs}
 VALID_MODES = ("ats", "boards", "lists", "all", "digest")
 PREVIEW_ROWS = 15
 
@@ -45,34 +67,55 @@ def _now_iso() -> str:
 
 # ── scraping ─────────────────────────────────────────────────────────────────
 
-def scrape_ats(log: RunLog) -> list[dict]:
+def parse_ats_filter(text: str | None) -> set[str] | None:
+    if not text:
+        return None
+    wanted = {a.strip().lower() for a in text.split(",") if a.strip()}
+    bad = wanted - set(ATS_MODULES)
+    if bad or not wanted:
+        raise ValueError(f"invalid --ats {text!r}; use a comma list of {', '.join(ATS_MODULES)}")
+    return wanted
+
+
+def scrape_ats(log: RunLog, only: set[str] | None = None) -> list[dict]:
+    boards = [b for b in load_boards() if not only or b["ats"].lower() in only]
+    print(f"Polling {len(boards)} ATS boards...", flush=True)
+    return fetch_boards(boards, ATS_MODULES, log)
+
+
+def yc_slice(companies: list[dict], slot: str) -> list[dict]:
+    """Deterministic third of the YC companies for boards slot 1-3 (all of them for any other slot)."""
+    ordered = sorted(companies, key=lambda c: c["slug"])
+    if slot in ("1", "2", "3"):
+        return ordered[int(slot) - 1::3]
+    return ordered
+
+
+def scrape_lists(slot: str, log: RunLog) -> list[dict]:
     jobs: list[dict] = []
-    counts: dict[str, int] = {}
-    for board in load_boards():
-        mod = ATS_MODULES.get(board["ats"].lower())
-        if mod is None:
-            print(f"   skipping {board['company']}: no fetcher for ats '{board['ats']}' yet", flush=True)
-            continue
+    for name, mod in LIST_SOURCES.items():
         try:
-            got = mod.fetch(board)
-        except Exception as e:  # noqa: BLE001 - one broken board must not stop the run
-            log.error(f"{board['ats']} {board['company']} ({board['slug_or_tenant']}): {e}")
-            continue
-        counts[board["ats"]] = counts.get(board["ats"], 0) + len(got)
-        jobs.extend(got)
-    for name, n in counts.items():
-        log.source(name, n)
+            jobs += mod.fetch(log)
+        except Exception as e:  # noqa: BLE001 - one broken list must not stop the run
+            log.error(f"{name}: {e}")
+    try:
+        from jobbot import boards
+        todo = yc_slice(yc.companies_without_board(yc.load_companies(), boards.load_all()), slot)
+        print(f"YC Work at a Startup: {len(todo)} companies (slot {slot}).", flush=True)
+        jobs += yc.fetch_waas_jobs(log, companies=todo)
+    except Exception as e:  # noqa: BLE001
+        log.error(f"yc: {e}")
     return jobs
 
 
-def scrape(modes: list[str], slot: str, log: RunLog) -> list[dict]:
+def scrape(modes: list[str], slot: str, log: RunLog, ats: set[str] | None = None) -> list[dict]:
     jobs: list[dict] = []
     if "ats" in modes:
-        jobs += scrape_ats(log)
+        jobs += scrape_ats(log, ats)
     if "boards" in modes:
         jobs += jobspy_src.scrape(slot, log)
     if "lists" in modes:
-        print("lists sources arrive in M2; skipping.", flush=True)
+        jobs += scrape_lists(slot, log)
     return jobs
 
 
@@ -96,6 +139,51 @@ def enrich_linkedin(jobs: list[dict], log: RunLog) -> list[dict]:
             log.error(f"linkedin detail fetch rate limited after {i} of {len(todo)}; "
                       "remaining rows keep empty descriptions")
             break
+    return _recheck(jobs, fetched, log, "detail")
+
+
+def enrich_details(jobs: list[dict], log: RunLog) -> list[dict]:
+    """
+    Calls each ATS module's fetch_detail for new rows missing a description or pay, concurrently
+    (per-host throttling lives in common.http_*), up to DETAIL_FETCH_MAX per run. A RateLimited
+    stops further calls for that ATS. Rows the detail page rules out are dropped.
+    """
+    todo = [j for j in jobs if j["source"] in DETAIL_MODULES
+            and (not j.get("description") or not salary.has_salary(j))]
+    if len(todo) > config.DETAIL_FETCH_MAX:
+        print(f"Capping detail fetches at {config.DETAIL_FETCH_MAX} of {len(todo)}; "
+              "the rest keep what the list gave them.", flush=True)
+        todo = todo[:config.DETAIL_FETCH_MAX]
+    stopped: set[str] = set()
+    fetched: set[int] = set()
+    lock = threading.Lock()
+
+    def work(job: dict) -> None:
+        src = job["source"]
+        if src in stopped:
+            return
+        try:
+            if DETAIL_MODULES[src].fetch_detail(job):
+                with lock:
+                    fetched.add(id(job))
+        except RateLimited:
+            with lock:
+                if src not in stopped:
+                    stopped.add(src)
+                    log.error(f"{src} detail fetch rate limited; remaining rows keep what they have")
+        except Exception as e:  # noqa: BLE001
+            print(f"   {src} detail {job.get('native_key')}: {e}", flush=True)
+
+    print(f"Fetching {len(todo)} ATS detail pages...", flush=True)
+    if todo:
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            list(ex.map(work, todo))
+    print(f"Detail pages read: {len(fetched)}.", flush=True)
+    return _recheck(jobs, fetched, log, "ats_detail")
+
+
+def _recheck(jobs: list[dict], fetched: set[int], log: RunLog, suffix: str) -> list[dict]:
+    """Drops fetched rows whose detail shows they are not full time or need too much experience."""
     kept, not_ft, exp = [], 0, 0
     for job in jobs:
         if id(job) in fetched:
@@ -106,19 +194,14 @@ def enrich_linkedin(jobs: list[dict], log: RunLog) -> list[dict]:
                 exp += 1
                 continue
         kept.append(job)
-    log.drop("not_full_time_detail", not_ft)
-    log.drop("experience_detail", exp)
+    log.drop(f"not_full_time_{suffix}", not_ft)
+    log.drop(f"experience_{suffix}", exp)
     return kept
 
 
 def enrich(jobs: list[dict], log: RunLog, matcher) -> list[dict]:
     jobs = enrich_linkedin(jobs, log)
-    for job in jobs:
-        if job["source"] == "greenhouse" and not salary.has_salary(job):
-            try:
-                greenhouse.enrich_pay(job)
-            except Exception as e:  # noqa: BLE001
-                print(f"   greenhouse pay {job.get('native_key')}: {e}", flush=True)
+    jobs = enrich_details(jobs, log)
     now = _now_iso()
     for job in jobs:
         desc = job.get("description") or ""
@@ -128,6 +211,7 @@ def enrich(jobs: list[dict], log: RunLog, matcher) -> list[dict]:
                 job.update(pay)
         job["flags"] = list(dict.fromkeys([*(job.get("flags") or []), *flags.tag(desc)]))
         job["is_priority"] = matcher.is_priority(job["company"])
+        job["yc_batch"] = job.get("yc_batch") or matcher.yc_batch(job["company"])
         job["scraped_at"] = now
         job["status"] = "new"
     return jobs
@@ -157,6 +241,16 @@ def print_preview(jobs: list[dict]) -> None:
 
 # ── digest mode ──────────────────────────────────────────────────────────────
 
+def is_fresh(job: dict, today=None) -> bool:
+    """False only when posted_at is a valid date older than MAX_POSTING_AGE_DAYS."""
+    try:
+        posted = datetime.strptime(str(job.get("posted_at") or "")[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return True
+    today = today or datetime.now(UTC).date()
+    return (today - posted).days <= config.MAX_POSTING_AGE_DAYS
+
+
 def run_digest(dry_run: bool) -> int:
     if not sheet_configured():
         print("Sheet not configured; cannot build the digest.", flush=True)
@@ -175,7 +269,8 @@ def run_digest(dry_run: bool) -> int:
 # ── main run ─────────────────────────────────────────────────────────────────
 
 def run(modes: list[str], slot: str = "all", dry_run: bool = False, email: bool = False,
-        save_raw: str | None = None, load_raw: str | None = None) -> int:
+        save_raw: str | None = None, load_raw: str | None = None,
+        ats: set[str] | None = None) -> int:
     """Returns the process exit code (0 ok, 1 fatal error)."""
     if modes == ["digest"]:
         return run_digest(dry_run)
@@ -193,7 +288,7 @@ def run(modes: list[str], slot: str = "all", dry_run: bool = False, email: bool 
         for src in sorted({j["source"] for j in jobs}):
             log.source(src, sum(1 for j in jobs if j["source"] == src))
     else:
-        jobs = scrape(modes, slot, log)
+        jobs = scrape(modes, slot, log, ats) if ats else scrape(modes, slot, log)
     if save_raw:
         Path(save_raw).parent.mkdir(parents=True, exist_ok=True)
         with open(save_raw, "wb") as f:
@@ -211,6 +306,11 @@ def run(modes: list[str], slot: str = "all", dry_run: bool = False, email: bool 
     jobs = in_region
     for j in jobs:
         j["region"] = filters.location_region(j["location"])
+
+    # 3b. freshness: drop postings with a known date older than MAX_POSTING_AGE_DAYS
+    fresh = [j for j in jobs if is_fresh(j)]
+    log.drop("stale_posting", len(jobs) - len(fresh))
+    jobs = fresh
 
     # 4. filters
     jobs = filters.filter_jobs(jobs, log, matcher)
@@ -246,7 +346,7 @@ def run(modes: list[str], slot: str = "all", dry_run: bool = False, email: bool 
         print(f"Sheet already holds {before - len(jobs)} of these rows.", flush=True)
     else:
         print("WARNING: Sheet not configured.", flush=True)
-    log.stage("after_history", len(jobs))
+    log.stage("after_sheet_keys", len(jobs))
 
     # 6. enrich new rows only
     jobs = enrich(jobs, log, matcher)

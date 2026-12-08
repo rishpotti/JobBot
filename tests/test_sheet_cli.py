@@ -1,0 +1,414 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+
+import pytest
+
+from jobbot import jobqueue as q
+from jobbot.sinks import sheet as sink
+from scripts import sheet as cli
+
+NOW = datetime(2026, 6, 10, 12, 0, tzinfo=UTC)
+TARGETS = {**q.DEFAULTS, "blocklist": ["Evilcorp"]}
+
+
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch):
+    monkeypatch.setattr(q, "now", lambda: NOW)
+
+
+class FakeWS:
+    def __init__(self, title, columns):
+        self.title = title
+        self.rows = [list(columns)]
+        self.batches = []
+        self.deleted = []
+
+    def get_all_values(self):
+        return [list(r) for r in self.rows]
+
+    def batch_update(self, data, value_input_option=None):
+        self.batches.append(data)
+        for item in data:
+            letters = "".join(c for c in item["range"] if c.isalpha())
+            row = int("".join(c for c in item["range"] if c.isdigit()))
+            col = 0
+            for ch in letters:
+                col = col * 26 + ord(ch) - 64
+            while len(self.rows[row - 1]) < col:
+                self.rows[row - 1].append("")
+            self.rows[row - 1][col - 1] = item["values"][0][0]
+
+    def append_rows(self, rows, **kw):
+        self.rows.extend([list(r) for r in rows])
+
+    def delete_rows(self, start, end=None):
+        end = end or start
+        del self.rows[start - 1 : end]
+
+
+class FakeSheet:
+    def __init__(self):
+        self.tabs = [FakeWS(t, c) for t, c in sink.TABS.items()]
+
+    def worksheets(self):
+        return self.tabs
+
+    def ws(self, title):
+        return next(w for w in self.tabs if w.title == title)
+
+    def add(self, tab, /, **rec):
+        ws = self.ws(tab)
+        ws.rows.append([rec.get(c, "") for c in ws.rows[0]])
+
+    def jobs(self):
+        ws = self.ws("Jobs")
+        return {r[0]: dict(zip(ws.rows[0], r, strict=False)) for r in ws.rows[1:]}
+
+
+def job(key, **kw):
+    base = {"job_key": key, "scraped_at": "2026-06-10T08:00:00Z", "posted_at": "2026-06-10",
+            "company": f"Co{key}", "title": "ML Engineer", "location": "San Francisco, CA",
+            "url": f"https://boards.greenhouse.io/co{key}/jobs/{key}", "ats": "greenhouse",
+            "match_type": "unlisted", "is_priority": "FALSE", "status": "new", "description": "Build things."}
+    return {**base, **kw}
+
+
+def fake_guard(text, kind="text"):
+    if "UNSCREENABLE" in text:
+        return {"verdict_line": "gate failed", "clean_text": "", "flags": [], "exit_code": 2}
+    if not text.strip():
+        return {"verdict_line": "no text", "clean_text": "", "flags": [], "exit_code": 1}
+    return {"verdict_line": "clean", "clean_text": text, "flags": [], "exit_code": 0}
+
+
+# ── scoring ──────────────────────────────────────────────────────────────────
+
+def test_recency_halves_every_three_days():
+    assert q.recency_score({"posted_at": "2026-06-10T06:00:00Z"}, NOW) == 1.0
+    r = q.recency_score({"posted_at": "2026-06-07T12:00:00Z"}, NOW)
+    r6 = q.recency_score({"posted_at": "2026-06-04T12:00:00Z"}, NOW)
+    assert r6 == pytest.approx(r / 2)
+    assert q.recency_score({}, NOW) == 0.5
+
+
+def test_pay_score_usd_and_other_currencies():
+    t = TARGETS
+    assert q.pay_score({}, t) == 0.5
+    assert q.pay_score({"salary_min": "110000", "salary_max": "110000"}, t) == 0.0
+    assert q.pay_score({"salary_min": 155000, "salary_max": 155000}, t) == pytest.approx(0.5)
+    assert q.pay_score({"salary_min": 300000}, t) == 1.0
+    eur = {"salary_min": 80000, "salary_max": 100000, "salary_currency": "EUR"}
+    assert q.pay_score(eur, t) == 0.5
+    t2 = {**t, "pay_floor_by_currency": {"EUR": 60000}, "pay_stretch_by_currency": {"EUR": 120000}}
+    assert q.pay_score(eur, t2) == pytest.approx(0.5)
+
+
+def test_tier_and_priority_formula():
+    t = TARGETS
+    assert q.tier_score({"is_priority": "TRUE"}, t) == 1.0
+    assert q.tier_score({"match_type": "yc"}, t) == 0.8
+    assert q.tier_score({"match_type": "list"}, t) == 0.6
+    assert q.tier_score({"match_type": "size"}, t) == 0.5
+    assert q.tier_score({"match_type": "unlisted"}, t) == 0.4
+    assert q.tier_score({"company": "Acme", "match_type": "unlisted"}, {**t, "company_tiers": {"acme": 1.0}}) == 1.0
+    row = {"posted_at": "2026-06-10T10:00:00Z", "is_priority": "TRUE"}
+    assert q.priority(8, row, t, NOW) == pytest.approx(0.45 * 0.8 + 0.25 * 0.5 + 0.2 + 0.1)
+
+
+def test_trim_jd_keeps_requirement_sections():
+    jd = ("About us\nWe are a company with a long story.\n\nResponsibilities:\nShip models.\n\n"
+          "Benefits\nFree lunch.\n\nQualifications\nPython.\nPyTorch.\n")
+    out = q.trim_jd(jd)
+    assert "Ship models." in out and "PyTorch." in out
+    assert "long story" not in out and "Free lunch" not in out
+    assert len(q.trim_jd("x" * 9000)) == q.JD_CAP
+
+
+# ── export-new ───────────────────────────────────────────────────────────────
+
+def test_export_new_filters_and_trims(tmp_path):
+    sh = FakeSheet()
+    rows = [
+        job("1", company="Evilcorp"),
+        job("2", location="Mumbai, India"),
+        job("3", posted_at="2026-04-01", scraped_at="2026-04-01T00:00:00Z"),
+        job("4", salary_max="90000", salary_currency="USD"),
+        job("5", salary_max="90000", salary_currency="EUR"),            # non-USD never trips the USD floor
+        job("6", description="UNSCREENABLE"),                           # guard gate failed: stays new
+        job("7", description="Requirements:\nPython\n\nPerks\nPizza"),
+        job("8", status="rated"),
+        job("9", company="Capped"),
+        job("10", status="applied", company="Capped", applied_at="2026-06-01T00:00:00Z"),
+        job("11", status="applied", company="Capped", applied_at="2026-06-02T00:00:00Z"),
+    ]
+    for r in rows:
+        sh.add("Jobs", **r)
+    out = tmp_path / "to_rate.jsonl"
+    res = q.export_new(sh, 60, out, False, targets=TARGETS, guard=fake_guard)
+    exported = {r["job_key"] for r in res["exported"]}
+    assert exported == {"5", "7"}
+    assert res["held_guard_failed"] == 1
+    jobs = sh.jobs()
+    assert jobs["1"]["status"] == "skip" and "blocklist" in jobs["1"]["fit_notes"]
+    assert "outside" in jobs["2"]["fit_notes"]
+    assert "older" in jobs["3"]["fit_notes"]
+    assert "below floor" in jobs["4"]["fit_notes"]
+    assert jobs["6"]["status"] == "new"
+    assert "cap" in jobs["9"]["fit_notes"]
+    assert jobs["8"]["status"] == "rated"
+    assert jobs["7"]["guard"] == "clean"
+    lines = [json.loads(x) for x in out.read_text().splitlines()]
+    assert {x["job_key"] for x in lines} == exported
+    seven = next(x for x in lines if x["job_key"] == "7")
+    assert seven["description"].endswith("Python") and "Pizza" not in seven["description"]
+
+
+def test_export_new_top_n_marks_rest_skip_and_dry_run(tmp_path):
+    sh = FakeSheet()
+    sh.add("Jobs", **job("a", is_priority="TRUE"))
+    sh.add("Jobs", **job("b", posted_at="2026-06-03"))
+    sh.add("Jobs", **job("c", posted_at="2026-06-05"))
+    before = [list(r) for r in sh.ws("Jobs").rows]
+    out = tmp_path / "o.jsonl"
+    q.export_new(sh, 1, out, True, targets=TARGETS, guard=fake_guard)
+    assert sh.ws("Jobs").rows == before and not out.exists()
+    res = q.export_new(sh, 1, out, False, targets=TARGETS, guard=fake_guard)
+    assert [r["job_key"] for r in res["exported"]] == ["a"]
+    jobs = sh.jobs()
+    assert jobs["b"]["status"] == "skip" and jobs["c"]["status"] == "skip"
+    assert "not in top 1" in jobs["b"]["fit_notes"]
+
+
+def test_writes_touch_only_named_cells(tmp_path):
+    sh = FakeSheet()
+    sh.add("Jobs", **job("a", my_notes="keep me"))
+    q.export_new(sh, 5, tmp_path / "o.jsonl", False, targets=TARGETS, guard=fake_guard)
+    ws = sh.ws("Jobs")
+    cols = {item["range"].rstrip("0123456789") for batch in ws.batches for item in batch}
+    assert len(cols) == 1  # only the guard column
+    assert sh.jobs()["a"]["my_notes"] == "keep me"
+
+
+# ── import-ratings ───────────────────────────────────────────────────────────
+
+def test_import_ratings(tmp_path):
+    sh = FakeSheet()
+    sh.add("Jobs", **job("a", is_priority="TRUE", salary_min="155000", salary_max="155000"))
+    sh.add("Jobs", **job("b"))
+    sh.add("Jobs", **job("c", status="applied"))
+    f = tmp_path / "r.jsonl"
+    f.write_text("\n".join(json.dumps(x) for x in [
+        {"job_key": "a", "fit_score": 8, "fit_notes": "good", "must_haves": ["python", "pytorch"],
+         "tailor_decision": "as_is"},
+        {"job_key": "b", "fit_score": 11},
+        {"job_key": "zzz", "fit_score": 5},
+        {"job_key": "c", "fit_score": 5},
+    ]) + "\nnot json\n")
+    res = q.import_ratings(sh, f, False, targets=TARGETS)
+    assert res["rated"] == 1 and len(res["rejected"]) == 4
+    a = sh.jobs()["a"]
+    assert a["status"] == "rated" and a["fit_score"] == 8 and a["must_haves"] == "python; pytorch"
+    assert a["pay_score"] == 0.5
+    assert a["priority"] == pytest.approx(q.priority(8, {**job("a"), "is_priority": "TRUE", "salary_min": "155000",
+                                                          "salary_max": "155000"}, TARGETS, NOW), abs=1e-3)
+    assert sh.jobs()["b"]["status"] == "new"
+
+
+def test_import_ratings_disqualified_zeroes_fit(tmp_path):
+    sh = FakeSheet()
+    sh.add("Jobs", **job("a"))
+    f = tmp_path / "r.jsonl"
+    f.write_text(json.dumps({"job_key": "a", "fit_score": 9, "disqualified": True}) + "\n")
+    q.import_ratings(sh, f, False, targets=TARGETS)
+    a = sh.jobs()["a"]
+    assert a["fit_score"] == 0 and a["status"] == "skip"
+
+
+# ── claim / finish / reclaim / reserve-manual ────────────────────────────────
+
+def ready(sh, key, prio, ats="greenhouse", **kw):
+    sh.add("Jobs", **job(key, status="ready", priority=prio, ats=ats, **kw))
+
+
+def test_claim_prefers_big_three_and_never_manual():
+    sh = FakeSheet()
+    ready(sh, "w", 0.95, ats="workday")
+    ready(sh, "g", 0.80)
+    sh.add("Jobs", **job("m", status="manual", priority=0.99))
+    got = q.claim(sh, None, False, targets=TARGETS)
+    assert got["job_key"] == "g"
+    row = sh.jobs()["g"]
+    assert row["status"] == "applying" and row["apply_notes"].startswith("claimed:2026-06-10")
+    assert q.claim(sh, "workday", False, targets=TARGETS)["job_key"] == "w"
+    assert q.claim(sh, None, False, targets=TARGETS) is None
+    assert sh.jobs()["m"]["status"] == "manual"
+
+
+def test_claim_respects_company_cap_and_daily_cap_and_dry_run():
+    sh = FakeSheet()
+    sh.add("Jobs", **job("x1", status="applied", company="Z", applied_at="2026-06-05T00:00:00Z"))
+    sh.add("Jobs", **job("x2", status="applied", company="Z", applied_at="2026-06-06T00:00:00Z"))
+    ready(sh, "z", 0.9, company="Z")
+    assert q.claim(sh, None, False, targets=TARGETS) is None
+    sh2 = FakeSheet()
+    ready(sh2, "a", 0.5)
+    assert q.claim(sh2, None, True, targets=TARGETS)["job_key"] == "a"
+    assert sh2.jobs()["a"]["status"] == "ready"
+    assert q.claim(sh2, None, False, targets={**TARGETS, "apply_max_per_day": 0}) is None
+
+
+def test_finish_and_notes_preserved():
+    sh = FakeSheet()
+    sh.add("Jobs", **job("a", status="applying", apply_notes="claimed:x"))
+    q.finish(sh, "a", "applied", "", "conf-123", "applications/a.md", "ok", False)
+    a = sh.jobs()["a"]
+    assert a["status"] == "applied" and a["confirmation"] == "conf-123" and a["applied_at"].startswith("2026-06-10")
+    assert a["apply_notes"] == "claimed:x | ok" and a["record_file"] == "applications/a.md"
+    sh.add("Jobs", **job("n"))
+    with pytest.raises(ValueError):
+        q.finish(sh, "n", "applied", "", "", "", "", False)
+    q.finish(sh, "a", "needs_human", "captcha", "", "", "", False)
+    assert sh.jobs()["a"]["needs_human_reason"] == "captcha"
+
+
+def test_reclaim_only_stale():
+    sh = FakeSheet()
+    sh.add("Jobs", **job("old", status="applying", apply_notes="claimed:2026-06-10T09:00:00Z"))
+    sh.add("Jobs", **job("new", status="applying", apply_notes="claimed:2026-06-10T11:00:00Z"))
+    assert q.reclaim(sh, False) == ["old"]
+    assert sh.jobs()["old"]["status"] == "ready" and sh.jobs()["new"]["status"] == "applying"
+
+
+def test_reserve_manual_is_idempotent_per_day():
+    sh = FakeSheet()
+    for i, p in enumerate([0.9, 0.8, 0.7, 0.6]):
+        ready(sh, f"r{i}", p)
+    t = {**TARGETS, "manual_top_n": 2}
+    res = q.reserve_manual(sh, True, targets=t)
+    assert [r["job_key"] for r in res["reserved"]] == ["r0", "r1"]
+    assert sh.jobs()["r0"]["status"] == "ready"  # dry run
+    q.reserve_manual(sh, False, targets=t)
+    again = q.reserve_manual(sh, False, targets=t)
+    assert again["reserved"] == [] and again["already_today"] == 2
+    st = {k: v["status"] for k, v in sh.jobs().items()}
+    assert st == {"r0": "manual", "r1": "manual", "r2": "ready", "r3": "ready"}
+    # Rish marks one applied; the day's quota is still used up
+    q.finish(sh, "r0", "applied", "", "", "", "", False)
+    ready(sh, "r9", 0.99)
+    assert q.reserve_manual(sh, False, targets=t)["reserved"] == []
+    assert q.claim(sh, None, False, targets=t)["job_key"] == "r9"
+
+
+# ── questions ────────────────────────────────────────────────────────────────
+
+def test_questions_and_bank_sync(tmp_path):
+    sh = FakeSheet()
+    sh.add("Jobs", **job("a", company="Acme"))
+    assert q.add_question(sh, "a", "Why us?", "text", "", False)
+    assert not q.add_question(sh, "a", "Why us?", "text", "", False)
+    assert sh.ws("Questions").rows[1][2] == "Acme"
+    bank = tmp_path / "answer_bank.md"
+    bank.write_text("# Bank\n")
+    assert q.bank_sync(sh, bank, False) == []
+    ws = sh.ws("Questions")
+    ws.rows[1][ws.rows[0].index("answer")] = "Because."
+    assert q.bank_sync(sh, bank, True) == ["Why us?"]
+    assert "Because." not in bank.read_text()
+    assert q.bank_sync(sh, bank, False) == ["Why us?"]
+    assert "Because." in bank.read_text()
+    assert ws.rows[1][ws.rows[0].index("copied_to_bank")] == "TRUE"
+    assert q.bank_sync(sh, bank, False) == []
+
+
+# ── expire ───────────────────────────────────────────────────────────────────
+
+def test_expire_by_api_and_text():
+    sh = FakeSheet()
+    sh.add("Jobs", **job("gone", status="ready"))
+    sh.add("Jobs", **job("live", status="ready", url="https://boards.greenhouse.io/live/jobs/2"))
+    sh.add("Jobs", **job("text", status="ready", ats="workday", url="https://x.com/jobs/1"))
+    sh.add("Jobs", **job("redir", status="ready", ats="workday", url="https://y.com/careers/job/1"))
+    sh.add("Jobs", **job("err", status="ready", ats="workday", url="https://z.com/job/1"))
+    sh.add("Jobs", **job("newrow", status="new"))
+
+    def fetch(url):
+        if "boards-api" in url:
+            return (404 if "/gone/" in url or "cogone" in url else 200), url, ""
+        if "x.com" in url:
+            return 200, url, "Sorry, this job is no longer accepting applications"
+        if "y.com" in url:
+            return 200, "https://y.com/careers", "list"
+        raise OSError("boom")
+
+    dead = q.expire(sh, False, fetch=fetch, workers=1)
+    assert sorted(dead) == ["gone", "redir", "text"]
+    jobs = sh.jobs()
+    assert jobs["live"]["status"] == "ready" and jobs["err"]["status"] == "ready"
+    assert jobs["newrow"]["status"] == "new"
+
+
+# ── archive ──────────────────────────────────────────────────────────────────
+
+def test_archive_moves_old_rows():
+    sh = FakeSheet()
+    sh.add("Jobs", **job("a", status="skip", scraped_at="2026-04-01T00:00:00Z"))
+    sh.add("Jobs", **job("b", status="ready", scraped_at="2026-04-01T00:00:00Z"))
+    sh.add("Jobs", **job("c", status="expired", scraped_at="2026-04-02T00:00:00Z"))
+    sh.add("Jobs", **job("d", status="skip", scraped_at="2026-06-05T00:00:00Z"))
+    sh.add("Jobs", **job("e", status="applied", scraped_at="2026-03-01T00:00:00Z", applied_at="2026-06-01T00:00:00Z"))
+    assert q.archive(sh, True) == 2
+    assert len(sh.ws("Archive").rows) == 1
+    assert q.archive(sh, False) == 2
+    assert set(sh.jobs()) == {"b", "d", "e"}
+    assert [r[0] for r in sh.ws("Archive").rows[1:]] == ["a", "c"]
+    # the per-company cap still sees archived applied rows
+    sh.add("Archive", **job("z", status="applied", company="Old", applied_at="2026-06-01T00:00:00Z"))
+    assert q.applied_counts(sh, NOW)["old"] == 1
+
+
+# ── outreach ─────────────────────────────────────────────────────────────────
+
+def test_outreach_flow(tmp_path):
+    sh = FakeSheet()
+    sh.add("Jobs", **job("hi", status="ready", priority=0.8))
+    sh.add("Jobs", **job("lo", status="ready", priority=0.3))
+    sh.add("Jobs", **job("done", status="ready", priority=0.9))
+    sh.add("Outreach", job_key="done", name="X", status="sent")
+    out = tmp_path / "todo.jsonl"
+    todo = q.outreach_export(sh, out, False, targets=TARGETS)
+    assert [t["job_key"] for t in todo] == ["hi"]
+    f = tmp_path / "c.jsonl"
+    f.write_text("\n".join(json.dumps(x) for x in [
+        {"job_key": "hi", "company": "Cohi", "name": "Pat", "channel": "linkedin", "profile_url": "u1",
+         "status": "sent", "sent_on": "2026-06-01"},
+        {"job_key": "hi", "company": "Cohi", "name": "Lee", "channel": "carrier-pigeon"},
+        {"job_key": "hi", "name": "Sam", "profile_url": "u3", "status": "sent", "sent_on": "2026-06-09",
+         "follow_up_on": "2026-06-16"},
+    ]))
+    res = q.outreach_import(sh, f, False)
+    assert res["added"] == 2 and len(res["rejected"]) == 1
+    assert q.outreach_import(sh, f, False)["added"] == 0
+    due = q.followups(sh, NOW.date())
+    assert [d["name"] for d in due] == ["Pat"]
+    assert due[0]["follow_up_on"] == "2026-06-08"
+
+
+# ── CLI ──────────────────────────────────────────────────────────────────────
+
+def test_cli_dry_run_claim_and_followups(capsys):
+    sh = FakeSheet()
+    ready(sh, "a", 0.5)
+    assert cli.main(["claim", "--dry-run"], sh=sh) == 0
+    assert json.loads(capsys.readouterr().out)["job_key"] == "a"
+    assert sh.jobs()["a"]["status"] == "ready"
+    assert cli.main(["followups"], sh=sh) == 0
+
+
+def test_cli_parser_has_dry_run_everywhere():
+    p = cli.build_parser()
+    for argv in (["export-new"], ["import-ratings", "f"], ["claim"], ["finish", "k", "--status", "applied"],
+                 ["add-question", "k", "--question", "q"], ["bank-sync"], ["expire"], ["reclaim"],
+                 ["reserve-manual"], ["archive"], ["outreach-export"], ["outreach-import", "f"], ["followups"]):
+        assert p.parse_args([*argv, "--dry-run"]).dry_run is True

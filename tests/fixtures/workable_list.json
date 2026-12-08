@@ -1,0 +1,105 @@
+{
+ "nextPage": "TOKEN2",
+ "results": [
+  {
+   "id": 6292304,
+   "shortcode": "A7490BC927",
+   "title": "Senior Solutions Engineer",
+   "remote": false,
+   "location": {
+    "city": "New York",
+    "country": "United States",
+    "countryCode": "US",
+    "region": "New York"
+   },
+   "locations": [
+    {
+     "city": "New York",
+     "country": "United States",
+     "countryCode": "US",
+     "hidden": false,
+     "region": "New York"
+    }
+   ],
+   "state": "published",
+   "isInternal": false,
+   "code": "1",
+   "published": "2026-11-25T00:00:00.000Z",
+   "type": "full",
+   "language": "en",
+   "department": [
+    "Customer Success"
+   ],
+   "accountUid": "92a15014-0636-4bb3-9914-facca560500f",
+   "approvalStatus": "approved",
+   "workplace": "on_site"
+  },
+  {
+   "id": 6292347,
+   "shortcode": "38E432A020",
+   "title": "Senior Litigation Counsel",
+   "remote": false,
+   "location": {
+    "city": "New York",
+    "country": "United States",
+    "countryCode": "US",
+    "region": "New York"
+   },
+   "locations": [
+    {
+     "city": "New York",
+     "country": "United States",
+     "countryCode": "US",
+     "hidden": false,
+     "region": "New York"
+    }
+   ],
+   "state": "published",
+   "isInternal": false,
+   "code": "1",
+   "published": "2026-11-25T00:00:00.000Z",
+   "type": "full",
+   "language": "en",
+   "department": [
+    "Legal"
+   ],
+   "accountUid": "92a15014-0636-4bb3-9914-facca560500f",
+   "approvalStatus": "approved",
+   "workplace": "on_site"
+  },
+  {
+   "id": 6252941,
+   "shortcode": "6D9BD8CE22",
+   "title": "AI Operations - Rokt Residency",
+   "remote": false,
+   "location": {
+    "city": "New York",
+    "country": "United States",
+    "countryCode": "US",
+    "region": "New York"
+   },
+   "locations": [
+    {
+     "city": "New York",
+     "country": "United States",
+     "countryCode": "US",
+     "hidden": false,
+     "region": "New York"
+    }
+   ],
+   "state": "published",
+   "isInternal": false,
+   "code": "4",
+   "published": "2026-11-06T00:00:00.000Z",
+   "type": "contract",
+   "language": "en",
+   "department": [
+    "Operations"
+   ],
+   "accountUid": "92a15014-0636-4bb3-9914-facca560500f",
+   "approvalStatus": "approved",
+   "workplace": "on_site"
+  }
+ ],
+ "total": 11
+}

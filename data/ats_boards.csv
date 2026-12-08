@@ -1,23 +1,1720 @@
 company,ats,slug_or_tenant,site,verified_date,source,active,fail_count
-Anthropic,greenhouse,anthropic,,2026-12-07,seed,1,0
-Airbnb,greenhouse,airbnb,,2026-12-07,seed,1,0
-Stripe,greenhouse,stripe,,2026-12-07,seed,1,0
-Databricks,greenhouse,databricks,,2026-12-07,seed,1,0
-Pinterest,greenhouse,pinterest,,2026-12-07,seed,1,0
-Lyft,greenhouse,lyft,,2026-12-07,seed,1,0
-Coinbase,greenhouse,coinbase,,2026-12-07,seed,1,0
-Robinhood,greenhouse,robinhood,,2026-12-07,seed,1,0
-Duolingo,greenhouse,duolingo,,2026-12-07,seed,1,0
-Discord,greenhouse,discord,,2026-12-07,seed,1,0
-Figma,greenhouse,figma,,2026-12-07,seed,1,0
-Brex,greenhouse,brex,,2026-12-07,seed,1,0
-Scale AI,greenhouse,scaleai,,2026-12-07,seed,1,0
-Verkada,greenhouse,verkada,,2026-12-07,seed,1,0
-Waymo,greenhouse,Waymo,,2026-12-07,seed,1,0
-Anduril,greenhouse,andurilindustries,,2026-12-07,seed,1,0
-Zoox,lever,zoox,,2026-12-07,seed,1,0
-OpenAI,ashby,openai,,2026-12-07,seed,1,0
+1X,ashby,1x,,2026-12-07,simplify,1,0
+9 Mothers,ashby,9-mothers,,2026-12-07,discovery,1,0
+Abacum,ashby,abacum,,2026-12-07,discovery,1,0
+Abaka AI,ashby,abaka.ai,,2026-12-07,simplify,1,0
+Abound,ashby,Abound,,2026-12-07,speedyapply,1,0
+Abundant,ashby,abundant,,2026-12-07,discovery,1,0
+Accord,ashby,accord,,2026-12-07,discovery,1,0
+Adaptyv,ashby,adaptyv,,2026-12-07,discovery,1,0
+AfterQuery,ashby,AfterQuery,,2026-12-07,discovery,1,0
+Agave,ashby,Agave,,2026-12-07,discovery,1,0
+AgentMail,ashby,agentmail,,2026-12-07,discovery,1,0
+AiPrise,ashby,aiprise,,2026-12-07,speedyapply,1,0
+Aleph,ashby,aleph,,2026-12-07,discovery,1,0
+Alex,ashby,alexai,,2026-12-07,discovery,1,0
+algo1,ashby,algo1,,2026-12-07,simplify,1,0
+Allen Control Systems,ashby,allen-control-systems,,2026-12-07,zapply,1,0
+Almedia,ashby,almedia,,2026-12-07,speedyapply,1,0
+Ambient.ai,ashby,ambient.ai,,2026-12-07,discovery,1,0
+Amboras,ashby,amboras,,2026-12-07,discovery,1,0
+Ambral,ashby,ambral,,2026-12-07,simplify,1,0
+AMI Labs,ashby,ami,,2026-12-07,simplify,1,0
+Ande,ashby,ande,,2026-12-07,simplify,1,0
+Andromeda Surgical,ashby,andromedasurgical,,2026-12-07,discovery,1,0
+Anima,ashby,Anima,,2026-12-07,discovery,1,0
+Anori,ashby,Anori,,2026-12-07,speedyapply,1,0
+AnswerThis,ashby,answerthis,,2026-12-07,discovery,1,0
+Anthrogen,ashby,anthrogen,,2026-12-07,discovery,1,0
+AnySignal,ashby,anysignal,,2026-12-07,speedyapply,1,0
+Apex Technology,ashby,apex-technology-inc,,2026-12-07,speedyapply,1,0
+Apolink,ashby,apolink,,2026-12-07,discovery,1,0
+Apollo,ashby,apollo-graphql,,2026-12-07,discovery,1,0
+Apollo.io,ashby,apollo,,2026-12-07,discovery,1,0
+Applied Intuition,ashby,applied,,2026-12-07,simplify,1,0
+Aragorn AI,ashby,aragorn,,2026-12-07,discovery,1,0
+Arini,ashby,arini,,2026-12-07,discovery,1,0
+Arketa,ashby,arketa,,2026-12-07,discovery,1,0
+ARQ,ashby,ARQ,,2026-12-07,discovery,1,0
+Artie,ashby,artie,,2026-12-07,discovery,1,0
+Artificial Analysis,ashby,artificialanalysis,,2026-12-07,simplify,1,0
+Artisan,ashby,artisan,,2026-12-07,discovery,1,0
+Artos,ashby,artosai,,2026-12-07,discovery,1,0
+Ashby,ashby,ashby,,2026-12-07,discovery,1,0
+Asimov,ashby,asimov,,2026-12-07,discovery,1,0
+Assembly,ashby,assembly,,2026-12-07,discovery,1,0
+Astro Mechanica,ashby,Astro-Mechanica,,2026-12-07,discovery,1,0
+Atlas,ashby,atlas,,2026-12-07,discovery,1,0
+AtoB,ashby,atob,,2026-12-07,discovery,1,0
+Atomic Industries,ashby,atomic,,2026-12-07,discovery,1,0
+Auctor,ashby,auctor,,2026-12-07,discovery,1,0
+Aurelian,ashby,aurelian,,2026-12-07,simplify,1,0
+Aurora Innovation,ashby,aurora-operations-inc,,2026-12-07,simplify,1,0
+authzed,ashby,authzed,,2026-12-07,discovery,1,0
+Automat,ashby,automat,,2026-12-07,discovery,1,0
+Autumn,ashby,autumn,,2026-12-07,discovery,1,0
+Avallon AI,ashby,avallon,,2026-12-07,discovery,1,0
+Avent,ashby,avent-industrial-inc,,2026-12-07,discovery,1,0
+Avoca,ashby,avoca,,2026-12-07,discovery,1,0
+Axel Travel,ashby,Axel,,2026-12-07,discovery,1,0
+Axle,ashby,axleinsure,,2026-12-07,discovery,1,0
+Axle Health,ashby,axle-health,,2026-12-07,discovery,1,0
+Backbone Systems,ashby,backbone,,2026-12-07,simplify,1,0
+Bags,ashby,bagsfm,,2026-12-07,simplify,1,0
+Barnes & Thornburg,ashby,barnes,,2026-12-07,simplify,1,0
+Base Power Company,ashby,base-power,,2026-12-07,speedyapply,1,0
+Beamery,ashby,beamery,,2026-12-07,simplify,1,0
+Benchling,ashby,benchling,,2026-12-07,speedyapply,1,0
+Benepass,ashby,benepass,,2026-12-07,discovery,1,0
+Beyond Reach Labs,ashby,beyondreachlabs,,2026-12-07,discovery,1,0
+Bild AI,ashby,bild-ai,,2026-12-07,simplify,1,0
+BioRender,ashby,biorender-inc,,2026-12-07,discovery,1,0
+Bland AI,ashby,bland,,2026-12-07,discovery,1,0
+Blee,ashby,Blee,,2026-12-07,discovery,1,0
+Blissway,ashby,blissway,,2026-12-07,discovery,1,0
+Bobyard,ashby,bobyard,,2026-12-07,simplify,1,0
+BootLoop,ashby,bootloop,,2026-12-07,discovery,1,0
+Braiins,ashby,Braiins,,2026-12-07,speedyapply,1,0
+Brainbase Labs,ashby,brainbaselabs,,2026-12-07,discovery,1,0
+Bretton AI,ashby,brettonai,,2026-12-07,discovery,1,0
+Bridger,ashby,bridger,,2026-12-07,simplify,1,0
+Brighterway,ashby,brighterway,,2026-12-07,discovery,1,0
+Broccoli AI,ashby,broccoli,,2026-12-07,discovery,1,0
+Build AI,ashby,build-ai,,2026-12-07,speedyapply,1,0
+Bunkerhill Health,ashby,bunkerhillhealth,,2026-12-07,discovery,1,0
+Camber,ashby,camber,,2026-12-07,discovery,1,0
+Cambio,ashby,cambio,,2026-12-07,discovery,1,0
+Cambly,ashby,Cambly,,2026-12-07,discovery,1,0
+Campfire,ashby,campfire,,2026-12-07,discovery,1,0
+Candid Health,ashby,candidhealth,,2026-12-07,discovery,1,0
+CaptivateIQ,ashby,captivateiq,,2026-12-07,discovery,1,0
+Capy,ashby,capy,,2026-12-07,discovery,1,0
+Casca,ashby,casca,,2026-12-07,discovery,1,0
+Castle,ashby,castle,,2026-12-07,discovery,1,0
+Cerebras,ashby,cerebras,,2026-12-07,simplify,1,0
+Chalk,ashby,chalk,,2026-12-07,simplify,1,0
+Charge Robotics,ashby,charge-robotics,,2026-12-07,discovery,1,0
+Chariot,ashby,chariot,,2026-12-07,discovery,1,0
+Chestnut,ashby,chestnut,,2026-12-07,discovery,1,0
+Cinder,ashby,cinder,,2026-12-07,discovery,1,0
+Circleback,ashby,circleback,,2026-12-07,discovery,1,0
+CircuitHub,ashby,circuithub,,2026-12-07,discovery,1,0
+Claim Health,ashby,claim-health,,2026-12-07,discovery,1,0
+ClaimSorted,ashby,claimsorted,,2026-12-07,discovery,1,0
+Clarion,ashby,clarion,,2026-12-07,discovery,1,0
+ClassDojo,ashby,ClassDojo,,2026-12-07,discovery,1,0
+Clipboard,ashby,clipboard,,2026-12-07,discovery,1,0
+Coco Robotics,ashby,cocodelivery,,2026-12-07,simplify,1,0
+Codes Health,ashby,codes-health,,2026-12-07,discovery,1,0
+Cogent Security,ashby,cogent-security,,2026-12-07,simplify,1,0
+Cognition,ashby,cognition,,2026-12-07,speedyapply,1,0
 Cohere,ashby,cohere,,2026-12-07,seed,1,0
-Replit,ashby,replit,,2026-12-07,seed,1,0
+CoinTracker,ashby,cointracker,,2026-12-07,discovery,1,0
+Collaborative Robotics,ashby,cobot,,2026-12-07,simplify,1,0
+Collinear AI,ashby,collinear-ai,,2026-12-07,simplify,1,0
+Comena,ashby,comena,,2026-12-07,discovery,1,0
+CommodityAI,ashby,commodityai,,2026-12-07,discovery,1,0
+Commure,ashby,Commure,,2026-12-07,simplify,1,0
+Complete,ashby,complete,,2026-12-07,discovery,1,0
+Complir,ashby,complir,,2026-12-07,discovery,1,0
+Composio,ashby,composio,,2026-12-07,simplify,1,0
+Concourse,ashby,concourse,,2026-12-07,discovery,1,0
+Conduit,ashby,conduit,,2026-12-07,discovery,1,0
+Confido,ashby,confido,,2026-12-07,discovery,1,0
+Context.dev,ashby,context,,2026-12-07,discovery,1,0
+Conveo,ashby,conveo,,2026-12-07,discovery,1,0
+Cosine,ashby,cosine,,2026-12-07,discovery,1,0
+Cosmic Robotics,ashby,cosmic-robotics,,2026-12-07,discovery,1,0
+Craniometrix,ashby,craniometrix,,2026-12-07,discovery,1,0
+Credal.ai,ashby,credal,,2026-12-07,discovery,1,0
+CrowdVolt,ashby,crowdvolt,,2026-12-07,discovery,1,0
+CTGT,ashby,ctgt,,2026-12-07,discovery,1,0
+Curri,ashby,curri,,2026-12-07,discovery,1,0
+Cybernetic Labs,ashby,netic,,2026-12-07,simplify,1,0
+Cylake,ashby,cylake-inc,,2026-12-07,simplify,1,0
+Dandy,ashby,dandy,,2026-12-07,zapply,1,0
+Datafold,ashby,datafold,,2026-12-07,discovery,1,0
+Dataleap,ashby,dataleap,,2026-12-07,discovery,1,0
+David AI,ashby,david-ai,,2026-12-07,discovery,1,0
+Decoda Health,ashby,decodahealth,,2026-12-07,discovery,1,0
+Dedalus Labs,ashby,dedalus-labs,,2026-12-07,zapply,1,0
+Deepgram,ashby,Deepgram,,2026-12-07,discovery,1,0
+Deepnote,ashby,Deepnote,,2026-12-07,discovery,1,0
+Didero,ashby,didero,,2026-12-07,simplify,1,0
+DiligenceSquared,ashby,DiligenceSquared,,2026-12-07,discovery,1,0
+"Diode Computers, Inc.",ashby,Diode,,2026-12-07,discovery,1,0
+Dispatch,ashby,dispatch,,2026-12-07,discovery,1,0
+Ditto,ashby,ditto,,2026-12-07,discovery,1,0
+Dodo,ashby,dodo,,2026-12-07,discovery,1,0
+Dome Systems Inc,ashby,dome-systems-inc,,2026-12-07,simplify,1,0
+Double,ashby,double,,2026-12-07,discovery,1,0
+Duffel,ashby,duffel,,2026-12-07,discovery,1,0
+Dyna Robotics,ashby,dyna-robotics,,2026-12-07,simplify,1,0
+Dyneti Technologies,ashby,dyneti,,2026-12-07,discovery,1,0
+Eight Sleep,ashby,eightsleep,,2026-12-07,discovery,1,0
+Electric Air,ashby,electricair,,2026-12-07,discovery,1,0
+ElevenLabs,ashby,elevenlabs,,2026-12-07,simplify,1,0
+EliseAI,ashby,eliseai,,2026-12-07,zapply,1,0
+Ellipsis Labs,ashby,ellipsislabs,,2026-12-07,simplify,1,0
+Ello,ashby,ello,,2026-12-07,discovery,1,0
+Eloquent AI,ashby,eloquentai,,2026-12-07,discovery,1,0
+Elyos AI,ashby,elyos,,2026-12-07,discovery,1,0
+Ema,ashby,ema,,2026-12-07,simplify,1,0
+Embedding VC,ashby,embedding-vc,,2026-12-07,simplify,1,0
+Ember,ashby,emberai,,2026-12-07,discovery,1,0
+Emerald AI,ashby,emerald-ai,,2026-12-07,simplify,1,0
+Encord,ashby,encord,,2026-12-07,speedyapply,1,0
+endeavorai.com,ashby,endeavorai,,2026-12-07,simplify,1,0
+Engramme,ashby,engramme,,2026-12-07,simplify,1,0
+Enode,ashby,enode,,2026-12-07,discovery,1,0
+Escape,ashby,escape,,2026-12-07,discovery,1,0
+Etched,ashby,etched,,2026-12-07,zapply,1,0
+Event Horizon Labs,ashby,event-horizon-labs,,2026-12-07,discovery,1,0
+Eventual,ashby,eventualcomputing,,2026-12-07,discovery,1,0
+Every,ashby,every-io,,2026-12-07,discovery,1,0
+Eyebot,ashby,eyebot,,2026-12-07,simplify,1,0
+F2,ashby,f2-ai,,2026-12-07,discovery,1,0
+Fab2,ashby,fab2,,2026-12-07,simplify,1,0
+Faros AI,ashby,faros-ai,,2026-12-07,simplify,1,0
+Feathery,ashby,feathery,,2026-12-07,simplify,1,0
+Fellow,ashby,fellowai,,2026-12-07,simplify,1,0
+Fieldguide,ashby,fieldguide,,2026-12-07,discovery,1,0
+Finni,ashby,finni-health,,2026-12-07,speedyapply,1,0
+FINNY AI,ashby,FINNY,,2026-12-07,discovery,1,0
+Finto,ashby,finto,,2026-12-07,discovery,1,0
+Firecrawl,ashby,firecrawl,,2026-12-07,discovery,1,0
+FirstWork,ashby,firstwork,,2026-12-07,discovery,1,0
+Flagright,ashby,flagright.com,,2026-12-07,discovery,1,0
+Flai,ashby,flai,,2026-12-07,discovery,1,0
+Fleek,ashby,fleek,,2026-12-07,discovery,1,0
+FleetWorks,ashby,fleetworks,,2026-12-07,discovery,1,0
+Flint,ashby,flint,,2026-12-07,discovery,1,0
+Flowtel,ashby,flowtel,,2026-12-07,discovery,1,0
+FlutterFlow,ashby,FlutterFlow,,2026-12-07,discovery,1,0
+Formance,ashby,formance,,2026-12-07,discovery,1,0
+Fortuna Health,ashby,fortuna-health,,2026-12-07,discovery,1,0
+Foundation Health,ashby,foundationhealthcareers,,2026-12-07,simplify,1,0
+Fours,ashby,fours,,2026-12-07,discovery,1,0
+Freetrade,ashby,freetrade,,2026-12-07,speedyapply,1,0
+Freshpaint,ashby,freshpaint,,2026-12-07,discovery,1,0
+FS Studio,ashby,fs-studio,,2026-12-07,simplify,1,0
+FSH Technologies,ashby,FSH,,2026-12-07,simplify,1,0
+Fuel Cycle,ashby,fuel-cycle,,2026-12-07,simplify,1,0
+FullStory,ashby,fullstory,,2026-12-07,simplify,1,0
+FurtherAI,ashby,furtherai,,2026-12-07,discovery,1,0
+Garage,ashby,garage,,2026-12-07,discovery,1,0
+Gecko Robotics,ashby,gecko-robotics,,2026-12-07,zapply,1,0
+General Astronautics,ashby,generalastronautics,,2026-12-07,discovery,1,0
+General Translation,ashby,generaltranslation,,2026-12-07,simplify,1,0
+Generalist,ashby,generalist,,2026-12-07,simplify,1,0
+Generate Capital,ashby,generate,,2026-12-07,simplify,1,0
+Genesis AI,ashby,genesis,,2026-12-07,simplify,1,0
+Giga,ashby,gigaml,,2026-12-07,discovery,1,0
+Gigs,ashby,gigs,,2026-12-07,discovery,1,0
+Glimpse,ashby,glimpse,,2026-12-07,discovery,1,0
+Goaly,ashby,goaly,,2026-12-07,simplify,1,0
+GoLinks,ashby,golinks,,2026-12-07,discovery,1,0
+GovDash,ashby,govdash,,2026-12-07,discovery,1,0
+GovEagle,ashby,GovEagle,,2026-12-07,discovery,1,0
+Great Question,ashby,greatquestion,,2026-12-07,discovery,1,0
+Greenboard,ashby,Greenboard,,2026-12-07,discovery,1,0
+Greptile,ashby,greptile,,2026-12-07,discovery,1,0
+Gritt Robotics,ashby,gritt,,2026-12-07,zapply,1,0
+Halluminate,ashby,halluminate,,2026-12-07,discovery,1,0
+Halter,ashby,halter,,2026-12-07,speedyapply,1,0
+Handshake,ashby,handshake,,2026-12-07,simplify,1,0
+Happl,ashby,happl,,2026-12-07,discovery,1,0
+HappyRobot,ashby,happyrobot.ai,,2026-12-07,discovery,1,0
+Harper,ashby,harperinsure,,2026-12-07,discovery,1,0
+Healthtech 1,ashby,Healthtech-1,,2026-12-07,discovery,1,0
+Hedge,ashby,hedge,,2026-12-07,discovery,1,0
+Heron,ashby,herondata,,2026-12-07,discovery,1,0
+HockeyStack,ashby,hockeystack,,2026-12-07,discovery,1,0
+Hooglee,ashby,hooglee,,2026-12-07,simplify,1,0
+Horizon3.ai,ashby,horizon3ai,,2026-12-07,simplify,1,0
+Hotplate,ashby,hotplate,,2026-12-07,discovery,1,0
+HUD,ashby,hud,,2026-12-07,discovery,1,0
+Humaans,ashby,humaans,,2026-12-07,discovery,1,0
+Human Archive,ashby,humanarchive,,2026-12-07,discovery,1,0
+Human Computer Lab,ashby,human-computer-lab,,2026-12-07,zapply,1,0
+Humanoid,ashby,humanoid,,2026-12-07,simplify,1,0
+Hyperbound,ashby,Hyperbound,,2026-12-07,discovery,1,0
+Hypercubic,ashby,hypercubic,,2026-12-07,discovery,1,0
+Hyphenate,ashby,hyphenate,,2026-12-07,simplify,1,0
+Iambic Therapeutics,ashby,iambic-therapeutics,,2026-12-07,simplify,1,0
+Idler,ashby,idler,,2026-12-07,simplify,1,0
+Illumio,ashby,illumio,,2026-12-07,zapply,1,0
+Inductive Automation,ashby,inductive-automation-llc,,2026-12-07,speedyapply,1,0
+Infinite,ashby,infinite,,2026-12-07,discovery,1,0
+Infisical,ashby,infisical,,2026-12-07,discovery,1,0
+InfluxData,ashby,Influxdata,,2026-12-07,discovery,1,0
+Inkeep,ashby,inkeep,,2026-12-07,discovery,1,0
+Innate,ashby,innate,,2026-12-07,discovery,1,0
+Inscribe,ashby,InscribeAI,,2026-12-07,discovery,1,0
+Interfere,ashby,interfere,,2026-12-07,discovery,1,0
+Invert,ashby,invert,,2026-12-07,discovery,1,0
+Invopop,ashby,invopop,,2026-12-07,discovery,1,0
+Ironclad,ashby,ironcladhq,,2026-12-07,discovery,1,0
+Isembard,ashby,isembard,,2026-12-07,simplify,1,0
+Jampack AI,ashby,jampack-ai,,2026-12-07,simplify,1,0
+Jeevy Fabrication,ashby,jeevyfabrication,,2026-12-07,discovery,1,0
+Jellyfish,ashby,jellyfishcareers,,2026-12-07,speedyapply,1,0
+Juicebox,ashby,juicebox,,2026-12-07,discovery,1,0
+Julius AI,ashby,julius,,2026-12-07,simplify,1,0
+Junction,ashby,Junction,,2026-12-07,discovery,1,0
+Kalshi,ashby,kalshi,,2026-12-07,simplify,1,0
+Kastle,ashby,Kastle,,2026-12-07,discovery,1,0
+Kin Insurance,ashby,kin,,2026-12-07,simplify,1,0
+Kingdom,ashby,Kingdom,,2026-12-07,discovery,1,0
+Kira Learning,ashby,kira,,2026-12-07,simplify,1,0
+Kivo Health,ashby,kivo-health,,2026-12-07,discovery,1,0
+Knowtex,ashby,ashby-embed-demo-org,,2026-12-07,discovery,1,0
+Koah,ashby,koahlabs,,2026-12-07,simplify,1,0
+Kobalt Labs,ashby,kobalt%20labs,,2026-12-07,simplify,1,0
+Kodex,ashby,kodex,,2026-12-07,discovery,1,0
+Kombo,ashby,Kombo,,2026-12-07,discovery,1,0
+Lambda,ashby,lambda,,2026-12-07,simplify,1,0
+Lance,ashby,Lance,,2026-12-07,discovery,1,0
+Lapel,ashby,lapel,,2026-12-07,discovery,1,0
+Latent,ashby,latent,,2026-12-07,discovery,1,0
+Legal 500,ashby,legal-500,,2026-12-07,simplify,1,0
+Legion Health,ashby,legionhealth,,2026-12-07,discovery,1,0
+Legora,ashby,legora,,2026-12-07,discovery,1,0
+Leland,ashby,leland,,2026-12-07,zapply,1,0
+Lendable,ashby,lendable,,2026-12-07,simplify,1,0
+Lightdash,ashby,lightdash,,2026-12-07,discovery,1,0
+Lilt,ashby,lilt-production,,2026-12-07,simplify,1,0
+Liquid,ashby,liquid,,2026-12-07,simplify,1,0
+Liquid AI,ashby,liquid-ai,,2026-12-07,simplify,1,0
+LiteLLM,ashby,litellm,,2026-12-07,discovery,1,0
+Litmus,ashby,litmushiring,,2026-12-07,simplify,1,0
+LiveFlow,ashby,liveflow,,2026-12-07,discovery,1,0
+Lucid Computing,ashby,lucidcomputing,,2026-12-07,simplify,1,0
+Lucis,ashby,lucis,,2026-12-07,discovery,1,0
+Luminai,ashby,luminai,,2026-12-07,discovery,1,0
+Luminal,ashby,luminal,,2026-12-07,discovery,1,0
+Lumos,ashby,lumos,,2026-12-07,speedyapply,1,0
+Mach9,ashby,mach9,,2026-12-07,simplify,1,0
+Machina Cognita Technologies,ashby,machinacognita,,2026-12-07,speedyapply,1,0
+Madhive,ashby,madhive,,2026-12-07,simplify,1,0
+Magic,ashby,magic,,2026-12-07,discovery,1,0
+Magic Patterns,ashby,magicpatterns,,2026-12-07,discovery,1,0
+Maincode,ashby,maincode,,2026-12-07,speedyapply,1,0
+Makai Labs,ashby,makai-labs,,2026-12-07,simplify,1,0
+MangoDesk,ashby,mangodesk,,2026-12-07,discovery,1,0
+Marble,ashby,marble,,2026-12-07,discovery,1,0
+Mariana Minerals,ashby,marianaminerals,,2026-12-07,simplify,1,0
+Mednet,ashby,mednet,,2026-12-07,discovery,1,0
+Meow,ashby,meow,,2026-12-07,simplify,1,0
+Mercor,ashby,mercor,,2026-12-07,zapply,1,0
+Mercura,ashby,mercura,,2026-12-07,discovery,1,0
+Metal,ashby,metal,,2026-12-07,discovery,1,0
+Metaview,ashby,metaview,,2026-12-07,simplify,1,0
+Method Financial,ashby,method,,2026-12-07,discovery,1,0
+Meticulous,ashby,meticulous,,2026-12-07,simplify,1,0
+Metriport,ashby,metriport,,2026-12-07,discovery,1,0
+Middesk,ashby,middesk,,2026-12-07,discovery,1,0
+Mintlify,ashby,mintlify,,2026-12-07,discovery,1,0
+Miso Labs,ashby,misolabs,,2026-12-07,discovery,1,0
+Moab,ashby,moab,,2026-12-07,simplify,1,0
+Modern Treasury,ashby,moderntreasury,,2026-12-07,discovery,1,0
+Momentic,ashby,momentic,,2026-12-07,discovery,1,0
+Monogram,ashby,monogram,,2026-12-07,simplify,1,0
+MorphoAI,ashby,morpho,,2026-12-07,discovery,1,0
+Mosaic,ashby,mosaic,,2026-12-07,discovery,1,0
+Multiply,ashby,multiplyai,,2026-12-07,simplify,1,0
+Mural,ashby,careers.mural,,2026-12-07,simplify,1,0
+Mutiny,ashby,Mutiny,,2026-12-07,discovery,1,0
+Nango,ashby,Nango,,2026-12-07,discovery,1,0
+Nash,ashby,Nash,,2026-12-07,discovery,1,0
+Neara,ashby,neara,,2026-12-07,speedyapply,1,0
+Nectar,ashby,nectar,,2026-12-07,discovery,1,0
+Netholabs,ashby,netholabs,,2026-12-07,simplify,1,0
+NextToken,ashby,nexttoken,,2026-12-07,simplify,1,0
+Nexus Intelligence,ashby,nexus-intelligence,,2026-12-07,simplify,1,0
+Nomic Bio,ashby,nomic,,2026-12-07,discovery,1,0
+Nooks,ashby,nooks,,2026-12-07,simplify,1,0
+Normal Computing,ashby,normalcomputing,,2026-12-07,simplify,1,0
+northwoodspace,ashby,northwoodspace,,2026-12-07,speedyapply,1,0
+Notabene,ashby,notabene,,2026-12-07,discovery,1,0
 Notion,ashby,notion,,2026-12-07,seed,1,0
+Nova Talent,ashby,nova-talent,,2026-12-07,simplify,1,0
+Novig,ashby,novig,,2026-12-07,discovery,1,0
+Nowadays,ashby,nowadays,,2026-12-07,discovery,1,0
+Nox Metals,ashby,nox-metals,,2026-12-07,discovery,1,0
+NTT DATA AIVista,ashby,ntt-data-aivista,,2026-12-07,simplify,1,0
+Numeral,ashby,numeral,,2026-12-07,discovery,1,0
+Odys Aviation,ashby,odys-aviation,,2026-12-07,discovery,1,0
+Odyssey,ashby,odysseyml,,2026-12-07,simplify,1,0
+OffDeal,ashby,offdeal,,2026-12-07,discovery,1,0
+Old Mission,ashby,old-mission-capital,,2026-12-07,simplify,1,0
+Oligo Space,ashby,oligo,,2026-12-07,simplify,1,0
+Ollama,ashby,ollama,,2026-12-07,simplify,1,0
+One Robot,ashby,onerobot,,2026-12-07,discovery,1,0
+OneChronos,ashby,onechronos,,2026-12-07,discovery,1,0
+Oneleet,ashby,oneleet,,2026-12-07,discovery,1,0
+OneSchema,ashby,oneschema,,2026-12-07,discovery,1,0
+OpenAI,ashby,openai,,2026-12-07,seed,1,0
+Options Technology,ashby,options-it,,2026-12-07,simplify,1,0
+Orbital,ashby,orbital,,2026-12-07,simplify,1,0
+Osmo,ashby,osmo,,2026-12-07,simplify,1,0
+Output Labs,ashby,output,,2026-12-07,discovery,1,0
+Outset,ashby,outset,,2026-12-07,discovery,1,0
+Overview,ashby,overview,,2026-12-07,discovery,1,0
+Padlet,ashby,padlet,,2026-12-07,discovery,1,0
+Paradigm,ashby,paradigmai,,2026-12-07,discovery,1,0
+Paragon,ashby,Paragon,,2026-12-07,discovery,1,0
+Parallel Web Systems,ashby,parallel,,2026-12-07,simplify,1,0
+Parameter,ashby,parameter,,2026-12-07,discovery,1,0
+Parspec,ashby,parspec,,2026-12-07,speedyapply,1,0
+Pasito,ashby,pasito,,2026-12-07,discovery,1,0
+Pax Historia,ashby,pax-historia,,2026-12-07,discovery,1,0
+Pelico,ashby,pelico,,2026-12-07,simplify,1,0
+People Culture Talent,ashby,people-culture-talent,,2026-12-07,simplify,1,0
+Periodic Labs,ashby,periodic-labs,,2026-12-07,simplify,1,0
+PermitFlow,ashby,permitflow,,2026-12-07,discovery,1,0
 Perplexity,ashby,Perplexity,,2026-12-07,seed,1,0
+Persona AI,ashby,persona.ai,,2026-12-07,zapply,1,0
+Pharos,ashby,pharos,,2026-12-07,discovery,1,0
+Phoenix,ashby,phoenix,,2026-12-07,discovery,1,0
+Phonely,ashby,phonely,,2026-12-07,discovery,1,0
+Pirros,ashby,pirros,,2026-12-07,discovery,1,0
+Pivot Robotics,ashby,pivotrobotics,,2026-12-07,discovery,1,0
+Ploy,ashby,ployai,,2026-12-07,discovery,1,0
+Plug Technologies,ashby,plugmotors,,2026-12-07,simplify,1,0
+Pocket,ashby,pocket,,2026-12-07,discovery,1,0
+PointOne,ashby,pointone,,2026-12-07,discovery,1,0
+Polished Snow,ashby,plsn,,2026-12-07,simplify,1,0
+Polymath,ashby,polymath,,2026-12-07,discovery,1,0
+Popl,ashby,popl,,2026-12-07,discovery,1,0
+Post,ashby,post,,2026-12-07,discovery,1,0
+PostHog,ashby,posthog,,2026-12-07,discovery,1,0
+Pragmatike,ashby,pragmatike,,2026-12-07,simplify,1,0
+Praxis Robotics,ashby,praxisrobotics,,2026-12-07,discovery,1,0
+Preference Model,ashby,Preference-Model,,2026-12-07,simplify,1,0
+Prelim,ashby,prelim,,2026-12-07,simplify,1,0
+Probably Genetic,ashby,probablygenetic,,2026-12-07,discovery,1,0
+Promise,ashby,Promise,,2026-12-07,discovery,1,0
+Proof of Human,ashby,proofofhuman,,2026-12-07,discovery,1,0
+Prophet Security,ashby,prophet-security,,2026-12-07,speedyapply,1,0
+Prosper,ashby,prosper-ai,,2026-12-07,discovery,1,0
+Protex AI,ashby,Protex%20AI,,2026-12-07,discovery,1,0
+Provision,ashby,provision,,2026-12-07,discovery,1,0
+Pulse,ashby,pulse,,2026-12-07,discovery,1,0
+Pure,ashby,pureapp,,2026-12-07,simplify,1,0
+Pylon,ashby,pylon-labs,,2026-12-07,simplify,1,0
+Quantcast,ashby,quantcast,,2026-12-07,simplify,1,0
+Quicknode,ashby,quicknode,,2026-12-07,discovery,1,0
+Quindar,ashby,quindar,,2026-12-07,discovery,1,0
+Qumulo,ashby,qumulo,,2026-12-07,simplify,1,0
+Quora,ashby,quora,,2026-12-07,simplify,1,0
+Raindrop,ashby,Raindrop,,2026-12-07,discovery,1,0
+Reacher,ashby,reacher,,2026-12-07,discovery,1,0
+Ready,ashby,ready,,2026-12-07,discovery,1,0
+Realm,ashby,realmalliance,,2026-12-07,simplify,1,0
+Recall.ai,ashby,Recall,,2026-12-07,discovery,1,0
+Reducto,ashby,reducto,,2026-12-07,discovery,1,0
+Reflect Orbital,ashby,reflect-orbital,,2026-12-07,zapply,1,0
+Reform,ashby,reform,,2026-12-07,discovery,1,0
+Relace,ashby,relace,,2026-12-07,discovery,1,0
+Relling,ashby,relling,,2026-12-07,simplify,1,0
+Render,ashby,render,,2026-12-07,discovery,1,0
+Replit,ashby,replit,,2026-12-07,seed,1,0
+Replo,ashby,replo,,2026-12-07,discovery,1,0
+Rescale,ashby,rescale,,2026-12-07,discovery,1,0
+Resonance,ashby,resonance,,2026-12-07,simplify,1,0
+Retell AI,ashby,retell-ai,,2026-12-07,discovery,1,0
+RevenueCat,ashby,revenuecat,,2026-12-07,discovery,1,0
+Revion,ashby,revion,,2026-12-07,discovery,1,0
+Revise Robotics,ashby,reviserobotics,,2026-12-07,discovery,1,0
+Rhoda AI,ashby,rhoda-ai,,2026-12-07,simplify,1,0
+Rivet Industries,ashby,rivet,,2026-12-07,simplify,1,0
+Rivian,ashby,rivianvw.tech,,2026-12-07,speedyapply,1,0
+Roboflow,ashby,roboflow,,2026-12-07,discovery,1,0
+Rollout,ashby,rollout,,2026-12-07,simplify,1,0
+Rollstack,ashby,rollstack,,2026-12-07,discovery,1,0
+Safe Software,ashby,safe,,2026-12-07,speedyapply,1,0
+SafetyKit,ashby,safetykit,,2026-12-07,discovery,1,0
+SalesPatriot,ashby,SalesPatriot,,2026-12-07,discovery,1,0
+Salient,ashby,salient,,2026-12-07,discovery,1,0
+Sampura Research,ashby,sampura,,2026-12-07,simplify,1,0
+Saronic,ashby,saronic,,2026-12-07,simplify,1,0
+Scout AI,ashby,scout-ai,,2026-12-07,simplify,1,0
+Secfix,ashby,secfix,,2026-12-07,speedyapply,1,0
+Secureframe,ashby,secureframe,,2026-12-07,simplify,1,0
+SEON,ashby,seon,,2026-12-07,speedyapply,1,0
+Serif Health,ashby,serifhealth,,2026-12-07,discovery,1,0
+SF Tensor,ashby,sf-tensor,,2026-12-07,discovery,1,0
+Shepherd,ashby,shepherd,,2026-12-07,discovery,1,0
+Shield AI,ashby,shield,,2026-12-07,simplify,1,0
+Short Story,ashby,ShortStory,,2026-12-07,discovery,1,0
+Sierra,ashby,Sierra,,2026-12-07,simplify,1,0
+Sieve,ashby,sieve,,2026-12-07,simplify,1,0
+Sift,ashby,sift,,2026-12-07,discovery,1,0
+SigNoz,ashby,SigNoz,,2026-12-07,discovery,1,0
+Silna Health,ashby,silnahealth.com,,2026-12-07,simplify,1,0
+Sim,ashby,sim,,2026-12-07,simplify,1,0
+Simple AI,ashby,simple-ai,,2026-12-07,discovery,1,0
+Skydio,ashby,skydio,,2026-12-07,speedyapply,1,0
+Slash,ashby,slash-financial,,2026-12-07,discovery,1,0
+Slope,ashby,slope,,2026-12-07,discovery,1,0
+SnapMagic,ashby,snapmagic,,2026-12-07,discovery,1,0
+Snappy,ashby,Snappy,,2026-12-07,speedyapply,1,0
+Snowflake,ashby,snowflake,,2026-12-07,simplify,1,0
+Sola,ashby,sola,,2026-12-07,simplify,1,0
+Solace Health,ashby,solace,,2026-12-07,simplify,1,0
+Solve Intelligence,ashby,solveintelligence,,2026-12-07,discovery,1,0
+Spade,ashby,spade,,2026-12-07,simplify,1,0
+SpAItial,ashby,spaitial,,2026-12-07,simplify,1,0
+SPAN,ashby,span,,2026-12-07,speedyapply,1,0
+Speak,ashby,speak,,2026-12-07,discovery,1,0
+Spectral Labs,ashby,spectral%20labs,,2026-12-07,simplify,1,0
+Speechmatics,ashby,speechmatics,,2026-12-07,simplify,1,0
+Spellbrush,ashby,spellbrush,,2026-12-07,discovery,1,0
+Sphere,ashby,sphere,,2026-12-07,discovery,1,0
+SpotOn,ashby,spoton,,2026-12-07,speedyapply,1,0
+SpruceID,ashby,spruceid,,2026-12-07,simplify,1,0
+Stable,ashby,stable,,2026-12-07,discovery,1,0
+Starbridge,ashby,starbridge,,2026-12-07,simplify,1,0
+Stepful,ashby,Stepful,,2026-12-07,discovery,1,0
+Strada,ashby,stradahq,,2026-12-07,simplify,1,0
+STRATOS Technologies,ashby,stratos,,2026-12-07,simplify,1,0
+Stream,ashby,stream,,2026-12-07,discovery,1,0
+Substrate,ashby,substrate,,2026-12-07,discovery,1,0
+Sunday Robotics,ashby,sunday,,2026-12-07,simplify,1,0
+Svix,ashby,Svix,,2026-12-07,discovery,1,0
+Swarm Aero,ashby,swarmaero,,2026-12-07,simplify,1,0
+Sweep,ashby,sweep,,2026-12-07,discovery,1,0
+Sweetspot,ashby,sweetspot,,2026-12-07,discovery,1,0
+Sygaldry Technologies,ashby,sygaldry-technologies,,2026-12-07,discovery,1,0
+Takt,ashby,takt,,2026-12-07,simplify,1,0
+Taktile,ashby,taktile,,2026-12-07,discovery,1,0
+Talkiatry,ashby,talkiatry,,2026-12-07,speedyapply,1,0
+Tamarind Bio,ashby,tamarindbio,,2026-12-07,discovery,1,0
+Tavus,ashby,tavus,,2026-12-07,discovery,1,0
+Tekton Dynamics,ashby,tekton-dynamics,,2026-12-07,discovery,1,0
+telli,ashby,telli,,2026-12-07,discovery,1,0
+Tennr,ashby,tennr,,2026-12-07,discovery,1,0
+Tenor,ashby,tenor,,2026-12-07,discovery,1,0
+Terminal,ashby,terminal,,2026-12-07,discovery,1,0
+Teya,ashby,teya,,2026-12-07,simplify,1,0
+The Forecasting Company,ashby,tfc,,2026-12-07,discovery,1,0
+The Voleon Group,ashby,voleon,,2026-12-07,simplify,1,0
+Thera,ashby,thera,,2026-12-07,discovery,1,0
+Thunder Compute,ashby,thundercompute,,2026-12-07,discovery,1,0
+Titan,ashby,titan,,2026-12-07,discovery,1,0
+Topline Pro,ashby,topline-pro,,2026-12-07,discovery,1,0
+Trace Labs,ashby,tracelabs,,2026-12-07,simplify,1,0
+Trading212,ashby,trading212,,2026-12-07,speedyapply,1,0
+Trainline,ashby,trainline,,2026-12-07,speedyapply,1,0
+Trellis AI,ashby,runtrellis,,2026-12-07,discovery,1,0
+Triomics,ashby,triomics,,2026-12-07,discovery,1,0
+Triumph Labs,ashby,triumph-arcade,,2026-12-07,simplify,1,0
+TRM Labs,ashby,trm-labs,,2026-12-07,simplify,1,0
+Trunk Tools,ashby,trunk%20tools,,2026-12-07,simplify,1,0
+Tsenta,ashby,tsenta,,2026-12-07,discovery,1,0
+Tuesday Labs,ashby,tuesday-labs,,2026-12-07,discovery,1,0
+Turion Space,ashby,turion-space,,2026-12-07,discovery,1,0
+Twenty,ashby,twenty,,2026-12-07,discovery,1,0
+Ultra,ashby,ultra,,2026-12-07,discovery,1,0
+Unlimited,ashby,unlimitedindustries,,2026-12-07,simplify,1,0
+Uplane,ashby,uplane,,2026-12-07,discovery,1,0
+Usul,ashby,usul,,2026-12-07,discovery,1,0
+Valinor,ashby,valinor,,2026-12-07,speedyapply,1,0
+Valon Tech,ashby,Valon,,2026-12-07,speedyapply,1,0
+Vanta,ashby,vanta,,2026-12-07,discovery,1,0
+Vapi,ashby,vapi,,2026-12-07,discovery,1,0
+Variance,ashby,variance,,2026-12-07,discovery,1,0
+Vera Health,ashby,verahealth,,2026-12-07,discovery,1,0
+Verge Genomics,ashby,verge-labs,,2026-12-07,discovery,1,0
+Veritus,ashby,veritus,,2026-12-07,discovery,1,0
+Verne Robotics,ashby,verne,,2026-12-07,simplify,1,0
+Verse Medical,ashby,versemedical,,2026-12-07,discovery,1,0
+Vetcove,ashby,Vetcove,,2026-12-07,discovery,1,0
+Viggle AI,ashby,viggle,,2026-12-07,simplify,1,0
+Vitable Health,ashby,vitable,,2026-12-07,discovery,1,0
+Vitalize,ashby,vitalize,,2026-12-07,discovery,1,0
+Vmax AI Corp,ashby,vmax,,2026-12-07,simplify,1,0
+voize,ashby,voize,,2026-12-07,discovery,1,0
+Vooma,ashby,vooma,,2026-12-07,discovery,1,0
+Vori,ashby,Vori,,2026-12-07,discovery,1,0
+Watershed,ashby,Watershed,,2026-12-07,simplify,1,0
+Wayflyer,ashby,wayflyer,,2026-12-07,speedyapply,1,0
+Weave,ashby,weave-os,,2026-12-07,discovery,1,0
+WebAI,ashby,webai,,2026-12-07,simplify,1,0
+Webflow,ashby,webflow,,2026-12-07,discovery,1,0
+Weekend (fmr. Volley),ashby,weekend,,2026-12-07,discovery,1,0
+Within,ashby,within.ai,,2026-12-07,discovery,1,0
+Wonderly,ashby,wonderly,,2026-12-07,discovery,1,0
+Wordware,ashby,sauna.ai,,2026-12-07,discovery,1,0
+Xterra AI,ashby,xterra%20ai,,2026-12-07,simplify,1,0
+Y Combinator,ashby,ycombinator,,2026-12-07,discovery,1,0
+Y/n,ashby,y-n,,2026-12-07,discovery,1,0
+Yotta Labs,ashby,yotta,,2026-12-07,zapply,1,0
+Zapier,ashby,zapier,,2026-12-07,discovery,1,0
+Zefr,ashby,zefr,,2026-12-07,speedyapply,1,0
+Zeit AI (YC S24),ashby,zeit-ai,,2026-12-07,simplify,1,0
+Zensors,ashby,Zensors,,2026-12-07,discovery,1,0
+ZettaSquared,ashby,zetta2,,2026-12-07,simplify,1,0
+Zip,ashby,zip,,2026-12-07,discovery,1,0
+AbilityPath,greenhouse,abilitypath,,2026-12-07,speedyapply,1,0
+Absolics,greenhouse,absolicsinc,,2026-12-07,simplify,1,0
+Accenture,greenhouse,accenturefederalservices,,2026-12-07,simplify,1,0
+Affirm,greenhouse,affirm,,2026-12-07,simplify,1,0
+Agile Robots,greenhouse,agilerobotsse,,2026-12-07,speedyapply,1,0
+Air,greenhouse,air,,2026-12-07,simplify,1,0
+Airbnb,greenhouse,airbnb,,2026-12-07,seed,1,0
+Akuna Capital,greenhouse,akunacapitaloci,,2026-12-07,simplify,1,0
+Alarm.com,greenhouse,alarmcom,,2026-12-07,speedyapply,1,0
+Albedo,greenhouse,albedo,,2026-12-07,discovery,1,0
+Algolia,greenhouse,algolia,,2026-12-07,discovery,1,0
+Alpaca,greenhouse,alpaca,,2026-12-07,discovery,1,0
+Anduril,greenhouse,andurilindustries,,2026-12-07,seed,1,0
+Anthropic,greenhouse,anthropic,,2026-12-07,seed,1,0
+Anthropic,greenhouse,claudecorps,,2026-12-07,simplify,1,0
+AON3D,greenhouse,aon3d,,2026-12-07,discovery,1,0
+Appian,greenhouse,appian,,2026-12-07,simplify,1,0
+Appier,greenhouse,appier,,2026-12-07,speedyapply,1,0
+AppLovin,greenhouse,applovin,,2026-12-07,simplify,1,0
+Arc Institute,greenhouse,arcinstitute,,2026-12-07,speedyapply,1,0
+Arcesium,greenhouse,arcesiumllc,,2026-12-07,speedyapply,1,0
+Artefact,greenhouse,artefact,,2026-12-07,simplify,1,0
+Arva Intelligence,greenhouse,arvaintelligence,,2026-12-07,speedyapply,1,0
+ARX Robotics,greenhouse,arxroboticsgmbh,,2026-12-07,speedyapply,1,0
+AssemblyAI,greenhouse,assemblyai,,2026-12-07,discovery,1,0
+Astera Labs,greenhouse,asteraearlycareer2027,,2026-12-07,simplify,1,0
+Astera Labs,greenhouse,asteralabs,,2026-12-07,speedyapply,1,0
+Astranis Space Technologies,greenhouse,astranis,,2026-12-07,speedyapply,1,0
+Atomic Object,greenhouse,atomicobject,,2026-12-07,simplify,1,0
+Atoms,greenhouse,atoms,,2026-12-07,simplify,1,0
+Atoms,greenhouse,cssmerge,,2026-12-07,simplify,1,0
+Attain,greenhouse,attain,,2026-12-07,discovery,1,0
+Authentic,greenhouse,authenticinsurance,,2026-12-07,simplify,1,0
+Avante,greenhouse,avante,,2026-12-07,simplify,1,0
+Axiom,greenhouse,axiom,,2026-12-07,discovery,1,0
+Axon,greenhouse,axon,,2026-12-07,speedyapply,1,0
+b12 Labs,greenhouse,b12,,2026-12-07,discovery,1,0
+BakerHicks,greenhouse,bakerhicks,,2026-12-07,simplify,1,0
+Beam,greenhouse,beam,,2026-12-07,discovery,1,0
+Bertram Capital Management,greenhouse,bertramcapitalmanagement,,2026-12-07,simplify,1,0
+Beta Technologies,greenhouse,betatechnologiesinc,,2026-12-07,simplify,1,0
+BetterHelp,greenhouse,betterhelpcom,,2026-12-07,simplify,1,0
+Bitdefender,greenhouse,scbitdefendersrl,,2026-12-07,speedyapply,1,0
+Bitmovin,greenhouse,bitmovin,,2026-12-07,discovery,1,0
+Blend,greenhouse,blend,,2026-12-07,speedyapply,1,0
+Blenheim Chalcot,greenhouse,blenheimchalcot,,2026-12-07,simplify,1,0
+Block,greenhouse,block,,2026-12-07,discovery,1,0
+Boomi,greenhouse,boomilp,,2026-12-07,simplify,1,0
+Bot Auto,greenhouse,botauto,,2026-12-07,simplify,1,0
+Box,greenhouse,boxinc,,2026-12-07,speedyapply,1,0
+Brex,greenhouse,brex,,2026-12-07,seed,1,0
+Bridgewater Associates,greenhouse,bridgewater89,,2026-12-07,simplify,1,0
+Built Technologies,greenhouse,getbuilt,,2026-12-07,simplify,1,0
+Cambridge Consultants,greenhouse,cambridgeconsultantslimited,,2026-12-07,simplify,1,0
+Canonical,greenhouse,canonical,,2026-12-07,simplify,1,0
+Capital on Tap,greenhouse,capitalontap,,2026-12-07,simplify,1,0
+CarbonChain,greenhouse,carbonchain,,2026-12-07,discovery,1,0
+Carvana,greenhouse,carvana,,2026-12-07,discovery,1,0
+Chan Zuckerberg Biohub,greenhouse,biohub,,2026-12-07,zapply,1,0
+CHAOS Industries,greenhouse,chaosindustries,,2026-12-07,simplify,1,0
+CharterUP,greenhouse,charterup,,2026-12-07,simplify,1,0
+Checkr,greenhouse,checkr,,2026-12-07,discovery,1,0
+Chicago Trading Company,greenhouse,chicagotradingcampus,,2026-12-07,simplify,1,0
+Chicago Trading Company,greenhouse,ctccampusboard,,2026-12-07,simplify,1,0
+Clara,greenhouse,clara,,2026-12-07,speedyapply,1,0
+Clarity Innovations,greenhouse,clarityinnovates,,2026-12-07,zapply,1,0
+CLEAR,greenhouse,clear,,2026-12-07,simplify,1,0
+Clear Street,greenhouse,clearstreet,,2026-12-07,speedyapply,1,0
+Coast,greenhouse,coast,,2026-12-07,discovery,1,0
+Coherent Solutions,greenhouse,coherentsolutions,,2026-12-07,speedyapply,1,0
+Coinbase,greenhouse,coinbase,,2026-12-07,seed,1,0
+Commvault,greenhouse,commvault,,2026-12-07,speedyapply,1,0
+ConnectWise,greenhouse,connectwise,,2026-12-07,speedyapply,1,0
+Constant Contact,greenhouse,constantcontact,,2026-12-07,simplify,1,0
+Conviva,greenhouse,conviva,,2026-12-07,speedyapply,1,0
+Coupang,greenhouse,coupang,,2026-12-07,discovery,1,0
+Da Vinci,greenhouse,davinciderivatives,,2026-12-07,simplify,1,0
+Databricks,greenhouse,databricks,,2026-12-07,seed,1,0
+DataCamp,greenhouse,datacamp,,2026-12-07,zapply,1,0
+Dataiku,greenhouse,dataiku,,2026-12-07,simplify,1,0
+Defense Unicorns,greenhouse,defenseunicorns,,2026-12-07,zapply,1,0
+Deliveroo,greenhouse,deliveroo,,2026-12-07,simplify,1,0
+Dev Technology Group,greenhouse,devtechnology,,2026-12-07,speedyapply,1,0
+Diligent,greenhouse,diligent,,2026-12-07,discovery,1,0
+Discord,greenhouse,discord,,2026-12-07,seed,1,0
+Divergent Technologies,greenhouse,divergent,,2026-12-07,zapply,1,0
+DoorDash,greenhouse,doordashcanada,,2026-12-07,simplify,1,0
+DoorDash,greenhouse,doordashusa,,2026-12-07,simplify,1,0
+Dots 💸,greenhouse,dots,,2026-12-07,discovery,1,0
+DRW,greenhouse,drweng,,2026-12-07,simplify,1,0
+Duolingo,greenhouse,duolingo,,2026-12-07,seed,1,0
+Duolingo,greenhouse,duolingounirecruitment,,2026-12-07,simplify,1,0
+DV Trading,greenhouse,dvtrading,,2026-12-07,simplify,1,0
+edmentum,greenhouse,edmentum,,2026-12-07,simplify,1,0
+Esri,greenhouse,esri,,2026-12-07,zapply,1,0
+Evismart,greenhouse,evismart,,2026-12-07,speedyapply,1,0
+Evolver,greenhouse,evolver,,2026-12-07,simplify,1,0
+Faire,greenhouse,faire,,2026-12-07,discovery,1,0
+Faraday Future,greenhouse,faradayfuture,,2026-12-07,simplify,1,0
+Faropoint,greenhouse,faropoint,,2026-12-07,speedyapply,1,0
+Fever,greenhouse,feverup,,2026-12-07,speedyapply,1,0
+Figma,greenhouse,figma,,2026-12-07,seed,1,0
+Figure,greenhouse,figureai,,2026-12-07,simplify,1,0
+Five Rings Capital,greenhouse,fiveringsllc,,2026-12-07,simplify,1,0
+Flagship Pioneering,greenhouse,flagshippioneeringinc,,2026-12-07,simplify,1,0
+Flagship Pioneering,greenhouse,fspco-op012325,,2026-12-07,zapply,1,0
+Flex,greenhouse,flex,,2026-12-07,discovery,1,0
+Flexport,greenhouse,flexport,,2026-12-07,discovery,1,0
+Flow Traders,greenhouse,flowtraders,,2026-12-07,simplify,1,0
+Formlabs,greenhouse,formlabs,,2026-12-07,zapply,1,0
+Fospha,greenhouse,fosphamarketing,,2026-12-07,simplify,1,0
+Freedom Technology Solutions Group,greenhouse,freedomconsulting,,2026-12-07,simplify,1,0
+Freeform,greenhouse,freeformfuturecorp,,2026-12-07,speedyapply,1,0
+Further,greenhouse,furtherearlycareer,,2026-12-07,simplify,1,0
+Galaxy,greenhouse,galaxydigitalservices,,2026-12-07,speedyapply,1,0
+GardaWorld,greenhouse,gardacp,,2026-12-07,zapply,1,0
+Garner Health,greenhouse,garnerhealth,,2026-12-07,simplify,1,0
+Gelber Group,greenhouse,gelbergroup,,2026-12-07,speedyapply,1,0
+General Matter,greenhouse,generalmatter,,2026-12-07,speedyapply,1,0
+General Proximity,greenhouse,generalproximity,,2026-12-07,discovery,1,0
+GiveCampus,greenhouse,givecampus,,2026-12-07,discovery,1,0
+GOAT Group,greenhouse,goatgroup,,2026-12-07,discovery,1,0
+Goodfire,greenhouse,goodfire,,2026-12-07,simplify,1,0
+Graham Capital Management,greenhouse,grahamcapitalmanagement,,2026-12-07,simplify,1,0
+Graviton,greenhouse,gravitonresearchcapital,,2026-12-07,simplify,1,0
+GRVTY,greenhouse,grvty,,2026-12-07,speedyapply,1,0
+GuidePoint Security,greenhouse,guidepointsecurity,,2026-12-07,speedyapply,1,0
+GUILD,greenhouse,guild,,2026-12-07,discovery,1,0
+Gusto,greenhouse,gusto,,2026-12-07,zapply,1,0
+HackerRank,greenhouse,hackerrank,,2026-12-07,discovery,1,0
+Harbor,greenhouse,harborglobal,,2026-12-07,simplify,1,0
+Haven,greenhouse,haven,,2026-12-07,discovery,1,0
+Hazel,greenhouse,hazelai,,2026-12-07,discovery,1,0
+Headlands Tech Holdings,greenhouse,headlandstechnologiesllc,,2026-12-07,simplify,1,0
+Hearst,greenhouse,hearst,,2026-12-07,simplify,1,0
+Hootsuite,greenhouse,hootsuite,,2026-12-07,speedyapply,1,0
+HP IQ,greenhouse,hpiq,,2026-12-07,speedyapply,1,0
+Human Interest,greenhouse,humaninterestswe1,,2026-12-07,simplify,1,0
+i360technologies,greenhouse,i360technologiesinc,,2026-12-07,speedyapply,1,0
+iCapital Network,greenhouse,icapitalnetwork,,2026-12-07,simplify,1,0
+Icarus,greenhouse,icarus,,2026-12-07,discovery,1,0
+ID.me,greenhouse,idme,,2026-12-07,simplify,1,0
+ID.me,greenhouse,idmeuniversityrecruiting,,2026-12-07,simplify,1,0
+Imbue,greenhouse,imbueunlisted,,2026-12-07,simplify,1,0
+IMC Trading,greenhouse,imc,,2026-12-07,simplify,1,0
+Indeed Flex,greenhouse,indeedflex,,2026-12-07,simplify,1,0
+InMobi,greenhouse,inmobi,,2026-12-07,speedyapply,1,0
+Innodata,greenhouse,innodatainc,,2026-12-07,simplify,1,0
+InstaLILY,greenhouse,instalilyai,,2026-12-07,simplify,1,0
+Instawork,greenhouse,instawork,,2026-12-07,discovery,1,0
+Integrated Biosciences,greenhouse,integratedbiosciencesinc,,2026-12-07,simplify,1,0
+InterSystems,greenhouse,intersystems,,2026-12-07,simplify,1,0
+Invisible Technologies AI,greenhouse,agency,,2026-12-07,simplify,1,0
+iSAM,greenhouse,isam,,2026-12-07,simplify,1,0
+IXL Learning,greenhouse,ixllearning,,2026-12-07,zapply,1,0
+Jane Street,greenhouse,janestreet,,2026-12-07,zapply,1,0
+Jumio,greenhouse,jumio,,2026-12-07,simplify,1,0
+Jump Trading,greenhouse,jumptrading,,2026-12-07,zapply,1,0
+Juno,greenhouse,juno,,2026-12-07,discovery,1,0
+K2 Space,greenhouse,k2spacecorporation,,2026-12-07,simplify,1,0
+Kairos Power,greenhouse,kairospower,,2026-12-07,simplify,1,0
+Koddi,greenhouse,koddi,,2026-12-07,simplify,1,0
+Lattice,greenhouse,lattice,,2026-12-07,discovery,1,0
+Legalist,greenhouse,legalist,,2026-12-07,discovery,1,0
+Lexington Medical,greenhouse,lexingtonmedical,,2026-12-07,speedyapply,1,0
+Lightmatter,greenhouse,lightmatter,,2026-12-07,zapply,1,0
+Lila Sciences,greenhouse,lilasciences,,2026-12-07,simplify,1,0
+Limrun,greenhouse,limrun,,2026-12-07,discovery,1,0
+Lob,greenhouse,lob,,2026-12-07,discovery,1,0
+Lovelytics,greenhouse,lovelytics,,2026-12-07,simplify,1,0
+Lucid Motors,greenhouse,lucidmotors,,2026-12-07,zapply,1,0
+Lyft,greenhouse,lyft,,2026-12-07,seed,1,0
+Mach Industries,greenhouse,machindustries,,2026-12-07,simplify,1,0
+Man Group,greenhouse,mangroup,,2026-12-07,speedyapply,1,0
+Marshall Wace,greenhouse,mw-tech-grad,,2026-12-07,simplify,1,0
+Maven Securities,greenhouse,emergingtalent,,2026-12-07,simplify,1,0
+Maven Securities,greenhouse,mavensecuritiesholdingltd,,2026-12-07,simplify,1,0
+May Mobility,greenhouse,maymobility,,2026-12-07,discovery,1,0
+Mercury,greenhouse,mercury,,2026-12-07,speedyapply,1,0
+Meru Health,greenhouse,meruhealth,,2026-12-07,discovery,1,0
+Metron,greenhouse,metron,,2026-12-07,speedyapply,1,0
+Mill,greenhouse,mill,,2026-12-07,zapply,1,0
+Minitab,greenhouse,minitab,,2026-12-07,simplify,1,0
+Modern Health,greenhouse,modernhealth,,2026-12-07,discovery,1,0
+Moloco,greenhouse,moloco,,2026-12-07,zapply,1,0
+Moxxi Digital,greenhouse,moxxidigital,,2026-12-07,simplify,1,0
+Muon Space,greenhouse,muonspace,,2026-12-07,zapply,1,0
+Nabis,greenhouse,nabis,,2026-12-07,discovery,1,0
+National Information Solutions Cooperative,greenhouse,nisc,,2026-12-07,speedyapply,1,0
+Neocol,greenhouse,neocol,,2026-12-07,speedyapply,1,0
+Neptune North,greenhouse,neptunenorth,,2026-12-07,simplify,1,0
+Network Bio,greenhouse,networkbio,,2026-12-07,simplify,1,0
+Neuralink,greenhouse,neuralink,,2026-12-07,simplify,1,0
+NewsBreak,greenhouse,newsbreak,,2026-12-07,simplify,1,0
+Newton,greenhouse,newton,,2026-12-07,discovery,1,0
+Nimble Robotics,greenhouse,nimblerobotics,,2026-12-07,simplify,1,0
+Nira Energy,greenhouse,niraenergy,,2026-12-07,discovery,1,0
+Noble Machines,greenhouse,undercontrolroboticsinc,,2026-12-07,simplify,1,0
+Notability,greenhouse,gingerlabsinc,,2026-12-07,simplify,1,0
+Nourish,greenhouse,usenourish,,2026-12-07,discovery,1,0
+Nova Credit,greenhouse,novacredit,,2026-12-07,discovery,1,0
+Nuance Labs,greenhouse,nuancelabs,,2026-12-07,simplify,1,0
+Octaura,greenhouse,octaura,,2026-12-07,zapply,1,0
+Odeko,greenhouse,odeko,,2026-12-07,discovery,1,0
+OKX,greenhouse,okx,,2026-12-07,speedyapply,1,0
+Olsson,greenhouse,olsson,,2026-12-07,zapply,1,0
+OneImaging,greenhouse,oneimaging,,2026-12-07,speedyapply,1,0
+OpenTable,greenhouse,opentable,,2026-12-07,simplify,1,0
+OpenWork,greenhouse,openwork,,2026-12-07,discovery,1,0
+Ophelia,greenhouse,ophelia,,2026-12-07,discovery,1,0
+Optimove,greenhouse,optimove,,2026-12-07,simplify,1,0
+Orbis Operations,greenhouse,orbisoperations,,2026-12-07,simplify,1,0
+Orbital Operations,greenhouse,orbitaloperations,,2026-12-07,discovery,1,0
+Orennia,greenhouse,orennia,,2026-12-07,simplify,1,0
+Osmosis,greenhouse,osmosis,,2026-12-07,discovery,1,0
+Pacific Fusion,greenhouse,pacificfusion,,2026-12-07,zapply,1,0
+Pair Team,greenhouse,pairteam,,2026-12-07,discovery,1,0
+Path Robotics,greenhouse,pathrobotics,,2026-12-07,speedyapply,1,0
+Pave,greenhouse,paveakatroveinformationtechnologies,,2026-12-07,discovery,1,0
+PDT Partners,greenhouse,pdtpartners,,2026-12-07,zapply,1,0
+Pelago,greenhouse,pelago,,2026-12-07,discovery,1,0
+Pendar Technologies,greenhouse,pendartechnologies,,2026-12-07,simplify,1,0
+Perpay,greenhouse,perpay,,2026-12-07,simplify,1,0
+PicnicAI,greenhouse,picnicai,,2026-12-07,discovery,1,0
+Pinterest,greenhouse,pinterest,,2026-12-07,seed,1,0
+Piramidal,greenhouse,piramidalinc,,2026-12-07,discovery,1,0
+PlanetScale,greenhouse,planetscale,,2026-12-07,simplify,1,0
+PMG,greenhouse,pmg,,2026-12-07,simplify,1,0
+Podium,greenhouse,podium81,,2026-12-07,zapply,1,0
+Point72,greenhouse,point72,,2026-12-07,zapply,1,0
+Poka Labs,greenhouse,poka,,2026-12-07,discovery,1,0
+Porter,greenhouse,porter,,2026-12-07,discovery,1,0
+Postscript,greenhouse,postscript,,2026-12-07,discovery,1,0
+Preload,greenhouse,preload,,2026-12-07,discovery,1,0
+Prodigal,greenhouse,prodigal,,2026-12-07,discovery,1,0
+Prolific,greenhouse,prolificacademicltd,,2026-12-07,simplify,1,0
+Prospa,greenhouse,prospa,,2026-12-07,discovery,1,0
+Proton,greenhouse,proton,,2026-12-07,simplify,1,0
+Pure Storage,greenhouse,purestorage,,2026-12-07,simplify,1,0
+Quantiq,greenhouse,quantiq,,2026-12-07,simplify,1,0
+QuEra Computing,greenhouse,queracomputinginc,,2026-12-07,zapply,1,0
+Qventus,greenhouse,qventus,,2026-12-07,discovery,1,0
+RADAR,greenhouse,radar,,2026-12-07,discovery,1,0
+Razorpay,greenhouse,razorpaysoftwareprivatelimited,,2026-12-07,speedyapply,1,0
+Recidiviz,greenhouse,recidiviz,,2026-12-07,simplify,1,0
+Rectangle Health,greenhouse,rectanglehealth,,2026-12-07,speedyapply,1,0
+Relativity Space,greenhouse,relativity,,2026-12-07,simplify,1,0
+Riot Games,greenhouse,riotgames,,2026-12-07,zapply,1,0
+RIVA Solutions,greenhouse,rivasolutionsinc,,2026-12-07,speedyapply,1,0
+Robinhood,greenhouse,robinhood,,2026-12-07,seed,1,0
+Roblox,greenhouse,roblox,,2026-12-07,zapply,1,0
+RoboForce,greenhouse,roboforce,,2026-12-07,simplify,1,0
+Rocket Lab,greenhouse,rocketlab,,2026-12-07,zapply,1,0
+Rothera,greenhouse,rotheramarketsllc,,2026-12-07,simplify,1,0
+Rothesay,greenhouse,rothesaygraduates,,2026-12-07,simplify,1,0
+Samsung Research America Internship,greenhouse,samsungresearchamericainternship,,2026-12-07,zapply,1,0
+Samsung Semiconductor,greenhouse,samsungsemiconductor,,2026-12-07,zapply,1,0
+Scale AI,greenhouse,scaleai,,2026-12-07,seed,1,0
+Schonfeld,greenhouse,schonfeld,,2026-12-07,simplify,1,0
+Scopely,greenhouse,scopely,,2026-12-07,speedyapply,1,0
+Self Financial,greenhouse,selffinancial,,2026-12-07,simplify,1,0
+Sendbird,greenhouse,sendbird,,2026-12-07,discovery,1,0
+Seven Research,greenhouse,sevenresearch,,2026-12-07,zapply,1,0
+Sezzle,greenhouse,sezzle,,2026-12-07,speedyapply,1,0
+SharkNinja,greenhouse,sharkninjaoperatingllc,,2026-12-07,simplify,1,0
+SingleStore,greenhouse,singlestore,,2026-12-07,simplify,1,0
+SirenOpt,greenhouse,sirenopt,,2026-12-07,simplify,1,0
+Smartsheet,greenhouse,smartsheet,,2026-12-07,speedyapply,1,0
+Snorkel AI,greenhouse,snorkelai,,2026-12-07,zapply,1,0
+SoFi,greenhouse,sofitechsolutions,,2026-12-07,speedyapply,1,0
+Sony Pictures Imageworks,greenhouse,sonypicturesimageworks,,2026-12-07,simplify,1,0
+Spaceium Inc,greenhouse,spaceium,,2026-12-07,discovery,1,0
+SpaceX,greenhouse,spacex,,2026-12-07,simplify,1,0
+SpaceX,greenhouse,spacexglobal,,2026-12-07,simplify,1,0
+Sparksoft,greenhouse,sparksoftcorporation,,2026-12-07,simplify,1,0
+spektr,greenhouse,spektr,,2026-12-07,speedyapply,1,0
+Star Mountain Capital,greenhouse,starmountaincapital,,2026-12-07,simplify,1,0
+StarTree,greenhouse,startree,,2026-12-07,speedyapply,1,0
+Stevens Capital Management,greenhouse,scm,,2026-12-07,zapply,1,0
+Stoke Space,greenhouse,stokespacetechnologies,,2026-12-07,speedyapply,1,0
+STR,greenhouse,systemstechnologyresearch,,2026-12-07,simplify,1,0
+StraitsX,greenhouse,straitsx,,2026-12-07,speedyapply,1,0
+Stripe,greenhouse,stripe,,2026-12-07,seed,1,0
+Striveworks,greenhouse,striveworks,,2026-12-07,speedyapply,1,0
+StubHub,greenhouse,stubhubinc,,2026-12-07,simplify,1,0
+SuperApp,greenhouse,superapp,,2026-12-07,simplify,1,0
+Surface Labs,greenhouse,surface,,2026-12-07,discovery,1,0
+Swayable,greenhouse,swayable,,2026-12-07,discovery,1,0
+Synack,greenhouse,synack,,2026-12-07,simplify,1,0
+TeleTracking Technologies,greenhouse,teletrackingtechnologiesinc,,2026-12-07,speedyapply,1,0
+Tempo,greenhouse,tempo,,2026-12-07,discovery,1,0
+TextNow,greenhouse,textnowinc,,2026-12-07,simplify,1,0
+The Allen Institute for AI,greenhouse,thealleninstitute,,2026-12-07,simplify,1,0
+The Brattle Group,greenhouse,thebrattlegroup,,2026-12-07,simplify,1,0
+The Nuclear Company,greenhouse,thenuclearcompany,,2026-12-07,zapply,1,0
+think-cell,greenhouse,think-cell,,2026-12-07,simplify,1,0
+think-cell,greenhouse,thinkcellsoftware,,2026-12-07,simplify,1,0
+Tinfoil,greenhouse,tinfoil,,2026-12-07,discovery,1,0
+Together AI,greenhouse,togetherai,,2026-12-07,zapply,1,0
+Topsort,greenhouse,topsort,,2026-12-07,speedyapply,1,0
+Torc Robotics,greenhouse,torcrobotics,,2026-12-07,simplify,1,0
+Tower Research Capital,greenhouse,towerresearchcapital,,2026-12-07,zapply,1,0
+Trace3,greenhouse,trace3,,2026-12-07,simplify,1,0
+TransMarket Group,greenhouse,transmarketgroup,,2026-12-07,simplify,1,0
+Treasury Prime,greenhouse,treasuryprime,,2026-12-07,discovery,1,0
+Tripadvisor,greenhouse,tripadvisor,,2026-12-07,speedyapply,1,0
+True Anomaly,greenhouse,trueanomalyinc,,2026-12-07,simplify,1,0
+Truveta,greenhouse,truveta,,2026-12-07,simplify,1,0
+Turing Labs Inc.,greenhouse,turing,,2026-12-07,discovery,1,0
+Twitch,greenhouse,twitch,,2026-12-07,simplify,1,0
+Ultima Genomics,greenhouse,ultimagenomics,,2026-12-07,speedyapply,1,0
+Varda Space,greenhouse,vardaspace,,2026-12-07,zapply,1,0
+VAST,greenhouse,vast,,2026-12-07,zapply,1,0
+Verkada,greenhouse,verkada,,2026-12-07,seed,1,0
+Vertex Service Partners,greenhouse,vertexservicepartners,,2026-12-07,simplify,1,0
+Vestwell,greenhouse,vestwell,,2026-12-07,simplify,1,0
+Via Logic,greenhouse,vialogic,,2026-12-07,speedyapply,1,0
+Virtu Financial,greenhouse,virtu,,2026-12-07,simplify,1,0
+Voloridge,greenhouse,voloridgeinvestmentmanagement,,2026-12-07,simplify,1,0
+Waymo,greenhouse,Waymo,,2026-12-07,seed,1,0
+Whitespace,greenhouse,whitespace,,2026-12-07,discovery,1,0
+Winton,greenhouse,winton,,2026-12-07,simplify,1,0
+Wonderschool,greenhouse,wonderschool,,2026-12-07,simplify,1,0
+Woolpert,greenhouse,woolpert,,2026-12-07,simplify,1,0
+WorldQuant,greenhouse,worldquant,,2026-12-07,speedyapply,1,0
+WPP Media,greenhouse,wppmedia,,2026-12-07,simplify,1,0
+Xaira Therapeutics,greenhouse,xairatherapeutics,,2026-12-07,simplify,1,0
+XPENG Motors,greenhouse,xpengmotors,,2026-12-07,simplify,1,0
+Xtillion,greenhouse,xtillion,,2026-12-07,speedyapply,1,0
+Yuma AI,greenhouse,yuma,,2026-12-07,discovery,1,0
+ZipRecruiter,greenhouse,ziprecruiter,,2026-12-07,simplify,1,0
+Zscaler,greenhouse,zscaler,,2026-12-07,simplify,1,0
+Zynga,greenhouse,zyngacareers,,2026-12-07,speedyapply,1,0
+Agile Defense,lever,agile-defense,,2026-12-07,simplify,1,0
+AnaVation,lever,anavationllc,,2026-12-07,speedyapply,1,0
+ARC'TERYX,lever,arcteryx.com,,2026-12-07,speedyapply,1,0
+Array Labs,lever,arraylabs.io,,2026-12-07,discovery,1,0
+Arrive Logistics,lever,arrivelogistics,,2026-12-07,simplify,1,0
+Artera,lever,artera-2,,2026-12-07,simplify,1,0
+Beghou Consulting,lever,beghouconsulting,,2026-12-07,speedyapply,1,0
+Belvedere Trading,lever,belvederetrading,,2026-12-07,simplify,1,0
+Biointellisense,lever,biointellisense,,2026-12-07,simplify,1,0
+BIS Safety Software,lever,bis,,2026-12-07,simplify,1,0
+Bluesight,lever,bluesight,,2026-12-07,simplify,1,0
+Bolster,lever,bolster,,2026-12-07,discovery,1,0
+Brillio,lever,brillio-2,,2026-12-07,simplify,1,0
+Canary Technologies,lever,canarytechnologies,,2026-12-07,discovery,1,0
+CFS Energy,lever,cfsenergy,,2026-12-07,zapply,1,0
+clearer.io,lever,Clearer,,2026-12-07,speedyapply,1,0
+Cofactr,lever,Cofactr,,2026-12-07,discovery,1,0
+Collectly,lever,CollectlyInc,,2026-12-07,discovery,1,0
+Crest Industries,lever,crestoperations,,2026-12-07,simplify,1,0
+CrossCountry Consulting,lever,crosscountry-consulting,,2026-12-07,simplify,1,0
+CSC Generation,lever,cscgeneration-2,,2026-12-07,speedyapply,1,0
+Datalab USA,lever,datalabusa,,2026-12-07,simplify,1,0
+Doctrine,lever,doctrine,,2026-12-07,speedyapply,1,0
+doola,lever,doola,,2026-12-07,discovery,1,0
+Dream Games,lever,dreamgames,,2026-12-07,speedyapply,1,0
+Eastern Research Group,lever,erg,,2026-12-07,simplify,1,0
+Empire State Realty Trust,lever,esrtreit,,2026-12-07,simplify,1,0
+Epsilon3,lever,epsilon3,,2026-12-07,discovery,1,0
+Fantom,lever,fantom-corporation,,2026-12-07,simplify,1,0
+Farcast,lever,Farcast,,2026-12-07,discovery,1,0
+Field AI,lever,field-ai,,2026-12-07,simplify,1,0
+Filevine,lever,filevine,,2026-12-07,speedyapply,1,0
+Finch,lever,finch,,2026-12-07,discovery,1,0
+Firefly,lever,fireflyon,,2026-12-07,speedyapply,1,0
+Firework,lever,fireworkhq,,2026-12-07,zapply,1,0
+FreedomPay,lever,freedompay,,2026-12-07,speedyapply,1,0
+Galatea Associates,lever,galatea-associates,,2026-12-07,speedyapply,1,0
+GenBio AI,lever,genbio,,2026-12-07,zapply,1,0
+Genova Technologies,lever,genovatech,,2026-12-07,speedyapply,1,0
+GeoComply,lever,geocomply-2,,2026-12-07,speedyapply,1,0
+Global Lending Services,lever,glsllc,,2026-12-07,simplify,1,0
+Gridware,lever,gridware,,2026-12-07,discovery,1,0
+Handoff,lever,handoff,,2026-12-07,discovery,1,0
+Hatch IT,lever,hatchit,,2026-12-07,simplify,1,0
+Hermeus,lever,hermeus,,2026-12-07,zapply,1,0
+Hevo Data,lever,hevodata,,2026-12-07,speedyapply,1,0
+Hive,lever,hive,,2026-12-07,speedyapply,1,0
+Humble Robotics,lever,humble-robotics,,2026-12-07,simplify,1,0
+Instrumentl,lever,Instrumentl,,2026-12-07,discovery,1,0
+Intropic,lever,intropic,,2026-12-07,speedyapply,1,0
+ION Group,lever,ion,,2026-12-07,simplify,1,0
+JITX,lever,jitxinc,,2026-12-07,discovery,1,0
+Jupiter Intelligence,lever,jupiterintel,,2026-12-07,simplify,1,0
+Keyloop,lever,keyloop,,2026-12-07,speedyapply,1,0
+Kitware,lever,kitware,,2026-12-07,simplify,1,0
+Laminar,lever,runlaminar,,2026-12-07,speedyapply,1,0
+Lightcast,lever,economicmodeling,,2026-12-07,simplify,1,0
+Lumaril,lever,lumaril-corporation,,2026-12-07,simplify,1,0
+Margo,lever,margo-group,,2026-12-07,speedyapply,1,0
+Mashgin,lever,mashgin,,2026-12-07,discovery,1,0
+MasterBorn,lever,masterborn-2,,2026-12-07,speedyapply,1,0
+Match Group,lever,matchgroup,,2026-12-07,zapply,1,0
+Mendix,lever,mendix,,2026-12-07,simplify,1,0
+Modern Intelligence,lever,ModernIntelligence,,2026-12-07,speedyapply,1,0
+Multiply Labs,lever,multiplylabs,,2026-12-07,zapply,1,0
+Mytos,lever,mytos,,2026-12-07,simplify,1,0
+N1 Health,lever,algorex,,2026-12-07,simplify,1,0
+Netlight,lever,netlight,,2026-12-07,speedyapply,1,0
+Netomi,lever,netomi,,2026-12-07,discovery,1,0
+Nio,lever,nio-usa,,2026-12-07,simplify,1,0
+Olo,lever,olo,,2026-12-07,speedyapply,1,0
+Palantir,lever,palantir,,2026-12-07,simplify,1,0
+People.ai,lever,people-ai,,2026-12-07,discovery,1,0
+Perr&Knight,lever,perrknight,,2026-12-07,simplify,1,0
+PlusAI,lever,plus-2,,2026-12-07,simplify,1,0
+PointClickCare,lever,pointclickcare,,2026-12-07,speedyapply,1,0
+PostEra,lever,postera,,2026-12-07,discovery,1,0
+PredictX,lever,pibenchmark,,2026-12-07,simplify,1,0
+Project Healthy Minds,lever,project-healthy-minds,,2026-12-07,simplify,1,0
+Quartzy,lever,quartzy,,2026-12-07,discovery,1,0
+RainFocus,lever,rainfocus,,2026-12-07,simplify,1,0
+Reach,lever,reachpower,,2026-12-07,discovery,1,0
+Redhorse Corporation,lever,redhorsecorp,,2026-12-07,speedyapply,1,0
+Regal,lever,regal.ai,,2026-12-07,simplify,1,0
+Revenue Analytics,lever,revenueanalytics,,2026-12-07,simplify,1,0
+RWS,lever,rws,,2026-12-07,simplify,1,0
+Saviynt,lever,saviynt,,2026-12-07,zapply,1,0
+Schmidt Sciences,lever,schmidt-entities,,2026-12-07,simplify,1,0
+SEP,lever,sep,,2026-12-07,simplify,1,0
+ServiceRocket,lever,servicerocket,,2026-12-07,simplify,1,0
+ShyftLabs,lever,shyftlabs,,2026-12-07,simplify,1,0
+Significance,lever,significanceinc,,2026-12-07,speedyapply,1,0
+Skyways,lever,skyways,,2026-12-07,discovery,1,0
+Slate,lever,slate,,2026-12-07,speedyapply,1,0
+Smartcuts,lever,smartcuts,,2026-12-07,discovery,1,0
+Snappr,lever,snappr,,2026-12-07,discovery,1,0
+SoloPulse,lever,solopulseco,,2026-12-07,zapply,1,0
+Spotify,lever,spotify,,2026-12-07,zapply,1,0
+Spry Methods,lever,sprymethods,,2026-12-07,simplify,1,0
+SteerBridge,lever,steerbridge,,2026-12-07,speedyapply,1,0
+Synergy ECP,lever,synergyecp,,2026-12-07,simplify,1,0
+Text.ai,lever,text,,2026-12-07,discovery,1,0
+Thunkable,lever,thunkable,,2026-12-07,discovery,1,0
+Tovala,lever,tovala,,2026-12-07,discovery,1,0
+Toyota Research Institute,lever,tri,,2026-12-07,zapply,1,0
+Unusual,lever,unusual,,2026-12-07,discovery,1,0
+Veeva Systems,lever,veeva,,2026-12-07,simplify,1,0
+Veris Insights,lever,verisinsights,,2026-12-07,simplify,1,0
+Vitana Pediatric & Orthodontic Partners,lever,vitana-pediatric,,2026-12-07,simplify,1,0
+"Volta Labs, Inc.",lever,voltalabs,,2026-12-07,discovery,1,0
+Wave HQ,lever,waveapps,,2026-12-07,speedyapply,1,0
+Welo Global,lever,weloglobal,,2026-12-07,simplify,1,0
+Wintermute,lever,wintermute-trading,,2026-12-07,simplify,1,0
+WisdomTree,lever,wisdomtree,,2026-12-07,simplify,1,0
+Worldscape Technology,lever,worldscape-technology,,2026-12-07,simplify,1,0
+Xcimer Energy,lever,xcimer,,2026-12-07,zapply,1,0
+Xsolla,lever,xsolla,,2026-12-07,speedyapply,1,0
+Zoox,lever,zoox,,2026-12-07,seed,1,0
+9to9 Software Solutions,smartrecruiters,9to9SoftwareSolutionsLLC,,2026-12-07,simplify,1,0
+AbbVie,smartrecruiters,AbbVie,,2026-12-07,simplify,1,0
+About You,smartrecruiters,ABOUTYOUGmbH,,2026-12-07,speedyapply,1,0
+Accenture,smartrecruiters,AccentureFederalServices,,2026-12-07,simplify,1,0
+AECOM,smartrecruiters,AECOM2,,2026-12-07,simplify,1,0
+AFRY,smartrecruiters,AFRY,,2026-12-07,speedyapply,1,0
+Agency,smartrecruiters,agency,,2026-12-07,discovery,1,0
+AJ Bell,smartrecruiters,AJBell1,,2026-12-07,speedyapply,1,0
+Appcast,smartrecruiters,StepStoneGroup,,2026-12-07,speedyapply,1,0
+Aramark,smartrecruiters,aramark,,2026-12-07,discovery,1,0
+Arista Networks,smartrecruiters,AristaNetworks,,2026-12-07,speedyapply,1,0
+Aumovio,smartrecruiters,Aumovio,,2026-12-07,speedyapply,1,0
+Avery Dennison,smartrecruiters,AveryDennison,,2026-12-07,speedyapply,1,0
+BAE Systems,smartrecruiters,BAESystems3,,2026-12-07,simplify,1,0
+BarmeniaGothaer,smartrecruiters,BarmeniaGothaerAG,,2026-12-07,speedyapply,1,0
+Bertelsmann,smartrecruiters,Bertelsmann-Jobs,,2026-12-07,speedyapply,1,0
+BEUMER Group,smartrecruiters,BEUMERGroup1,,2026-12-07,speedyapply,1,0
+Bosch,smartrecruiters,BoschGroup,,2026-12-07,speedyapply,1,0
+Brainlab,smartrecruiters,Brainlab,,2026-12-07,speedyapply,1,0
+Builders FirstSource,smartrecruiters,buildersfirstsource,,2026-12-07,discovery,1,0
+CACI,smartrecruiters,NextCenturyCorporation,,2026-12-07,simplify,1,0
+CEiiA,smartrecruiters,CEiiA,,2026-12-07,speedyapply,1,0
+Celanese,smartrecruiters,celanese,,2026-12-07,discovery,1,0
+Cencora,smartrecruiters,cencora,,2026-12-07,discovery,1,0
+Cermati,smartrecruiters,Cermaticom,,2026-12-07,speedyapply,1,0
+CERN,smartrecruiters,CERN,,2026-12-07,speedyapply,1,0
+Citech,smartrecruiters,CITECH,,2026-12-07,speedyapply,1,0
+City and County of San Francisco,smartrecruiters,CityAndCountyOfSanFrancisco1,,2026-12-07,simplify,1,0
+City of Philadelphia,smartrecruiters,CityofPhiladelphia,,2026-12-07,speedyapply,1,0
+Continental AG,smartrecruiters,Continental,,2026-12-07,speedyapply,1,0
+CRB,smartrecruiters,CRB,,2026-12-07,speedyapply,1,0
+Cricut,smartrecruiters,Cricut,,2026-12-07,speedyapply,1,0
+Data Intellect,smartrecruiters,DataIntellect,,2026-12-07,simplify,1,0
+Delivery Hero,smartrecruiters,DeliveryHero,,2026-12-07,speedyapply,1,0
+Deloitte,smartrecruiters,DeloitteAT,,2026-12-07,speedyapply,1,0
+Diesel Laptops,smartrecruiters,DieselLaptops,,2026-12-07,simplify,1,0
+Digica,smartrecruiters,Digica,,2026-12-07,speedyapply,1,0
+Domino's,smartrecruiters,Dominos,,2026-12-07,simplify,1,0
+Dunn Solutions Group,smartrecruiters,DunnSolutionsGroup,,2026-12-07,simplify,1,0
+Elatec,smartrecruiters,ElatecGmbH,,2026-12-07,speedyapply,1,0
+Endava,smartrecruiters,Endava,,2026-12-07,speedyapply,1,0
+ERPA,smartrecruiters,ERPAnalysts1,,2026-12-07,simplify,1,0
+Evolution,smartrecruiters,Evolution,,2026-12-07,speedyapply,1,0
+Fannie Mae,smartrecruiters,FannieMae1SB,,2026-12-07,simplify,1,0
+Frasers Group,smartrecruiters,FrasersGroup,,2026-12-07,simplify,1,0
+Freeport-McMoRan,smartrecruiters,freeport-mcmoran,,2026-12-07,discovery,1,0
+Gcore,smartrecruiters,Gcore,,2026-12-07,speedyapply,1,0
+General Dynamics Mission Systems,smartrecruiters,GDMSI,,2026-12-07,speedyapply,1,0
+Gerresheimer,smartrecruiters,Gerresheimer,,2026-12-07,speedyapply,1,0
+Ghobash Group,smartrecruiters,GhobashGroup,,2026-12-07,speedyapply,1,0
+Grab,smartrecruiters,Grab,,2026-12-07,speedyapply,1,0
+H&M Group,smartrecruiters,HMGroup,,2026-12-07,speedyapply,1,0
+Harvard University,smartrecruiters,HarvardUniversity,,2026-12-07,simplify,1,0
+Haufe Group,smartrecruiters,HaufeGroup,,2026-12-07,speedyapply,1,0
+Henry Schein,smartrecruiters,henryschein,,2026-12-07,discovery,1,0
+Interco,smartrecruiters,Interco,,2026-12-07,speedyapply,1,0
+Intuitive,smartrecruiters,Intuitive,,2026-12-07,zapply,1,0
+Jessup University,smartrecruiters,WilliamJessupUniversityBayAreaCampus,,2026-12-07,simplify,1,0
+John Crane,smartrecruiters,SmithsGroup2,,2026-12-07,speedyapply,1,0
+Kronospan,smartrecruiters,Kronospan,,2026-12-07,speedyapply,1,0
+Land O'Lakes,smartrecruiters,landolakes,,2026-12-07,discovery,1,0
+Lawrence Livermore National Laboratory,smartrecruiters,LLNL,,2026-12-07,simplify,1,0
+LinkedIn,smartrecruiters,LinkedIn3,,2026-12-07,zapply,1,0
+Live Nation Entertainment,smartrecruiters,livenationentertainment,,2026-12-07,discovery,1,0
+M3 USA,smartrecruiters,M3USA,,2026-12-07,speedyapply,1,0
+Magellan,smartrecruiters,Magellan,,2026-12-07,speedyapply,1,0
+Markel,smartrecruiters,markel,,2026-12-07,discovery,1,0
+Marlabs,smartrecruiters,MarlabsInc1,,2026-12-07,simplify,1,0
+Maskoid Technologies,smartrecruiters,maskoidtechnologies,,2026-12-07,speedyapply,1,0
+Mattel,smartrecruiters,MattelInc,,2026-12-07,speedyapply,1,0
+MGM Resorts International,smartrecruiters,mgmresortsinternational,,2026-12-07,discovery,1,0
+Microchip Technology,smartrecruiters,microchip,,2026-12-07,discovery,1,0
+Mirantis,smartrecruiters,Mirantis,,2026-12-07,simplify,1,0
+Natixis,smartrecruiters,NatixisInPortugal,,2026-12-07,speedyapply,1,0
+Nemetschek,smartrecruiters,NemetschekSE2,,2026-12-07,speedyapply,1,0
+Netcompany,smartrecruiters,Netcompany1,,2026-12-07,speedyapply,1,0
+News Corp.,smartrecruiters,newscorp,,2026-12-07,discovery,1,0
+NielsenIQ,smartrecruiters,NielsenIQ,,2026-12-07,simplify,1,0
+Northwestern Mutual,smartrecruiters,northwesternmutual,,2026-12-07,discovery,1,0
+PA Consulting,smartrecruiters,PAConsulting,,2026-12-07,simplify,1,0
+PhonePe,smartrecruiters,PHONEPELIMITED,,2026-12-07,speedyapply,1,0
+Playtech,smartrecruiters,Playtech,,2026-12-07,speedyapply,1,0
+Presidency Solutions,smartrecruiters,PresidencySolutions1,,2026-12-07,simplify,1,0
+PSI CRO,smartrecruiters,PSICRO,,2026-12-07,speedyapply,1,0
+QualityAI,smartrecruiters,QANALYSTSLLC2,,2026-12-07,simplify,1,0
+Radius Telematics,smartrecruiters,RadiusLimited,,2026-12-07,simplify,1,0
+Red Bull,smartrecruiters,RedBull,,2026-12-07,zapply,1,0
+Resultant,smartrecruiters,Resultant,,2026-12-07,simplify,1,0
+SBT Global,smartrecruiters,SBTGlobalInc,,2026-12-07,speedyapply,1,0
+Scalable Capital,smartrecruiters,ScalableGmbH,,2026-12-07,speedyapply,1,0
+Scalian,smartrecruiters,Scalian,,2026-12-07,speedyapply,1,0
+Sia Partners,smartrecruiters,Sia,,2026-12-07,simplify,1,0
+Sibylline,smartrecruiters,SibyllineLtd,,2026-12-07,speedyapply,1,0
+Sigla,smartrecruiters,SiglaLLC,,2026-12-07,simplify,1,0
+SIXT,smartrecruiters,SIXT,,2026-12-07,speedyapply,1,0
+Smarter Agent,smartrecruiters,SmarterAgent,,2026-12-07,simplify,1,0
+SOCOTEC UK & Ireland,smartrecruiters,SOCOTECUKIreland,,2026-12-07,simplify,1,0
+Softpers,smartrecruiters,SoftpersInteractive,,2026-12-07,speedyapply,1,0
+Solidigm,smartrecruiters,solidigm,,2026-12-07,zapply,1,0
+Sonic Automotive,smartrecruiters,sonicautomotive,,2026-12-07,discovery,1,0
+Sopra Steria I2S,smartrecruiters,SopraSteria1,,2026-12-07,speedyapply,1,0
+Sportradar,smartrecruiters,Sportradar,,2026-12-07,speedyapply,1,0
+Spring Venture Group,smartrecruiters,SpringVentureGroup1,,2026-12-07,speedyapply,1,0
+SteelEye,smartrecruiters,SteelEye,,2026-12-07,simplify,1,0
+Swarco,smartrecruiters,SWARCO,,2026-12-07,speedyapply,1,0
+Symphony,smartrecruiters,SymphonyCorp1,,2026-12-07,simplify,1,0
+Tietoevry,smartrecruiters,Tieto2,,2026-12-07,speedyapply,1,0
+TTP,smartrecruiters,TTP1,,2026-12-07,simplify,1,0
+Ubisoft,smartrecruiters,Ubisoft2,,2026-12-07,speedyapply,1,0
+Vattenfall,smartrecruiters,Vattenfall,,2026-12-07,speedyapply,1,0
+Veolia Environnement SA,smartrecruiters,VeoliaEnvironnementSA,,2026-12-07,zapply,1,0
+Vinci Games,smartrecruiters,vincigames,,2026-12-07,discovery,1,0
+Vouch,smartrecruiters,vouch,,2026-12-07,discovery,1,0
+Wabtec,smartrecruiters,Wabtec,,2026-12-07,simplify,1,0
+Warema,smartrecruiters,WAREMARenkhoffSE,,2026-12-07,speedyapply,1,0
+Wavestone,smartrecruiters,Wavestone1,,2026-12-07,speedyapply,1,0
+WCG International Consultants,smartrecruiters,WCGInternationalConsultantsLtd,,2026-12-07,speedyapply,1,0
+"Wellmark, Inc.",smartrecruiters,WellmarkInc,,2026-12-07,zapply,1,0
+Western Digital,smartrecruiters,WesternDigital,,2026-12-07,simplify,1,0
+Zoro,smartrecruiters,Zoro,,2026-12-07,simplify,1,0
+_nology,workable,nology,,2026-12-07,speedyapply,1,0
+Ace IT Careers,workable,ace-it-careers-1,,2026-12-07,speedyapply,1,0
+Ajaia,workable,ajaia,,2026-12-07,speedyapply,1,0
+Albert Bartlett,workable,albert-bartlett,,2026-12-07,simplify,1,0
+ALTEN,workable,alten-mexico-1,,2026-12-07,speedyapply,1,0
+Anatomage,workable,anatomage,,2026-12-07,speedyapply,1,0
+Arondite,workable,arondite,,2026-12-07,simplify,1,0
+Avacone,workable,avacone,,2026-12-07,speedyapply,1,0
+Avalore,workable,avalore,,2026-12-07,speedyapply,1,0
+Bask Health,workable,bask-health-1,,2026-12-07,simplify,1,0
+Botsync,workable,botsync-1,,2026-12-07,speedyapply,1,0
+Capgemini,workable,capgemini-insurance,,2026-12-07,speedyapply,1,0
+Capula,workable,capula-investment-management-ltd,,2026-12-07,simplify,1,0
+CloudFactory,workable,cloudfactory,,2026-12-07,simplify,1,0
+Continuum Resource Network,workable,continuum-resource-network,,2026-12-07,simplify,1,0
+Credence,workable,credence,,2026-12-07,speedyapply,1,0
+CWILL,workable,cwill-us,,2026-12-07,simplify,1,0
+DataVisor,workable,datavisor-jobs,,2026-12-07,simplify,1,0
+Dev.Pro,workable,devpro,,2026-12-07,speedyapply,1,0
+Devsinc,workable,devsinc-17,,2026-12-07,speedyapply,1,0
+Diversified Services Network,workable,dsn,,2026-12-07,simplify,1,0
+EQL Tech,workable,eqltech,,2026-12-07,simplify,1,0
+Eram Talent,workable,eramtalent-1,,2026-12-07,speedyapply,1,0
+EUROPEAN DYNAMICS,workable,european-dynamics,,2026-12-07,speedyapply,1,0
+Fifty-Five,workable,fifty-five,,2026-12-07,speedyapply,1,0
+Financeit,workable,financeit,,2026-12-07,simplify,1,0
+Financial Statement Services,workable,fssi,,2026-12-07,speedyapply,1,0
+Flatgigs,workable,flatgigs,,2026-12-07,speedyapply,1,0
+Flexcompute,workable,flexcompute,,2026-12-07,simplify,1,0
+Fuku,workable,fuku,,2026-12-07,simplify,1,0
+G-20 Group,workable,g-20-advisors-ag,,2026-12-07,simplify,1,0
+Genetec,workable,genetec-inc,,2026-12-07,simplify,1,0
+Grayce,workable,grayce,,2026-12-07,simplify,1,0
+Helical,workable,helical,,2026-12-07,speedyapply,1,0
+HireHawk,workable,hirehawk,,2026-12-07,simplify,1,0
+Huckberry,workable,huckberry,,2026-12-07,simplify,1,0
+Infleqtion,workable,coldquanta,,2026-12-07,simplify,1,0
+Informed Solutions,workable,informed-solutions,,2026-12-07,simplify,1,0
+InterImage,workable,interimage,,2026-12-07,simplify,1,0
+Intetics,workable,intetics-2,,2026-12-07,simplify,1,0
+Katmai,workable,katmai,,2026-12-07,speedyapply,1,0
+Keywords Studios,workable,keywords-intl1,,2026-12-07,speedyapply,1,0
+KNOREX,workable,knorex,,2026-12-07,speedyapply,1,0
+LMAX Group,workable,lmax,,2026-12-07,speedyapply,1,0
+Longshot Systems,workable,longshot-systems-ltd,,2026-12-07,simplify,1,0
+Lucidya,workable,lucidya,,2026-12-07,speedyapply,1,0
+Luminance,workable,luminance-1,,2026-12-07,simplify,1,0
+LVIS,workable,lvis-team,,2026-12-07,speedyapply,1,0
+MediaRadar,workable,mediaradar,,2026-12-07,speedyapply,1,0
+Monarch Quantum,workable,monarch-quantum,,2026-12-07,simplify,1,0
+Moomoo,workable,moomoo,,2026-12-07,speedyapply,1,0
+Multi Media,workable,multimediallc,,2026-12-07,simplify,1,0
+Mustard Systems,workable,mustard-systems,,2026-12-07,simplify,1,0
+neurohire.ai,workable,neurohire-dot-a-i,,2026-12-07,simplify,1,0
+Nexvel,workable,nexvelsolutions,,2026-12-07,simplify,1,0
+Node.Digital,workable,node,,2026-12-07,simplify,1,0
+NoGigiddy,workable,nogigiddy,,2026-12-07,simplify,1,0
+OceanComm,workable,oceancomm,,2026-12-07,speedyapply,1,0
+OHM Advisors,workable,ohm-advisors,,2026-12-07,simplify,1,0
+Onyx Capital Group,workable,onyx-capital-group,,2026-12-07,simplify,1,0
+OptiSigns,workable,optisigns-inc,,2026-12-07,simplify,1,0
+Origin,workable,origin-10x,,2026-12-07,speedyapply,1,0
+Orion Health,workable,orion-health,,2026-12-07,speedyapply,1,0
+Ottimate,workable,ottimate,,2026-12-07,speedyapply,1,0
+Phoenix Software,workable,phoenix-software,,2026-12-07,simplify,1,0
+PracticeTek,workable,practicetek,,2026-12-07,speedyapply,1,0
+Prosync,workable,prosync,,2026-12-07,simplify,1,0
+Providius,workable,providius,,2026-12-07,speedyapply,1,0
+Qualco Group,workable,qualcogroup,,2026-12-07,speedyapply,1,0
+Raydar,workable,raydar,,2026-12-07,speedyapply,1,0
+Rockstar,workable,rockstar-3,,2026-12-07,speedyapply,1,0
+ROKT,workable,rokt,,2026-12-07,speedyapply,1,0
+Saalex,workable,saalex,,2026-12-07,simplify,1,0
+SAP Fioneer,workable,fioneer,,2026-12-07,speedyapply,1,0
+SciTec,workable,scitec,,2026-12-07,simplify,1,0
+Senseye,workable,senseye,,2026-12-07,simplify,1,0
+Serko,workable,serko-ltd,,2026-12-07,simplify,1,0
+Sigma Defense,workable,sigmadefense,,2026-12-07,simplify,1,0
+Solirius Reply,workable,solirius-consulting-1,,2026-12-07,simplify,1,0
+SZNS Solutions,workable,szns,,2026-12-07,simplify,1,0
+The Anywhere,workable,the-anywhere-company,,2026-12-07,simplify,1,0
+Third Wave Systems,workable,third-wave-systems,,2026-12-07,simplify,1,0
+Trexquant,workable,trexquant,,2026-12-07,simplify,1,0
+UBDS Group,workable,ubds,,2026-12-07,simplify,1,0
+United Placement Group,workable,unitedplacementgroup,,2026-12-07,speedyapply,1,0
+Usercentrics,workable,usercentrics,,2026-12-07,speedyapply,1,0
+UtiliSave,workable,utilisave-llc-1,,2026-12-07,simplify,1,0
+Validus Risk Management,workable,validus-risk-management,,2026-12-07,speedyapply,1,0
+Valsoft,workable,valsoft-corp,,2026-12-07,simplify,1,0
+Volga Partners,workable,volga-partners,,2026-12-07,simplify,1,0
+Waggoner Financial,workable,waggoner-financial,,2026-12-07,simplify,1,0
+Weekday AI,workable,weekday-1,,2026-12-07,simplify,1,0
+World Business Lenders,workable,commercial-lending,,2026-12-07,speedyapply,1,0
+XMSTART,workable,xm-start,,2026-12-07,speedyapply,1,0
+3M,workday,3m.wd1,Search,2026-12-07,simplify,1,0
+ABB,workday,abb.wd3,external_career_page,2026-12-07,speedyapply,1,0
+ABC Fitness,workday,abcfinancial.wd5,abcfinancialservices,2026-12-07,speedyapply,1,0
+Accenture,workday,accenture.wd103,AccentureCareers,2026-12-07,simplify,1,0
+Accenture,workday,accenture.wd103,accenturecareers,2026-12-07,speedyapply,1,0
+Acronis,workday,acronis.wd502,acronis_careers,2026-12-07,speedyapply,1,0
+Acxiom,workday,acxiomllc.wd5,AcxiomUSA,2026-12-07,simplify,1,0
+Acxiom,workday,acxiomllc.wd5,acxiomusa,2026-12-07,speedyapply,1,0
+Adobe,workday,adobe.wd5,external_experienced,2026-12-07,simplify,1,0
+Advanced Info Service,workday,ais.wd102,careers,2026-12-07,speedyapply,1,0
+AeroVironment,workday,avav.wd1,avav,2026-12-07,simplify,1,0
+Agilon Health,workday,agilonhealth.wd1,external,2026-12-07,speedyapply,1,0
+Airbus,workday,ag.wd3,airbus,2026-12-07,speedyapply,1,0
+Allegion,workday,allegion.wd5,careers,2026-12-07,simplify,1,0
+AllianceBernstein,workday,abglobal.wd1,alliancebernsteincareers,2026-12-07,simplify,1,0
+Allstate,workday,allstate.wd5,sourcing_event,2026-12-07,simplify,1,0
+Aman Resorts,workday,aman.wd103,amangroupexternal,2026-12-07,speedyapply,1,0
+AMB Sports & Entertainment,workday,ambgroup.wd1,ambse,2026-12-07,speedyapply,1,0
+Amentum,workday,pae.wd1,amentum_careers,2026-12-07,simplify,1,0
+American Express GBT,workday,travelhrportal.wd1,jobs,2026-12-07,speedyapply,1,0
+Amgen,workday,amgen.wd1,careers,2026-12-07,simplify,1,0
+Analog Devices,workday,analogdevices.wd1,External,2026-12-07,simplify,1,0
+Analog Devices,workday,analogdevices.wd1,external,2026-12-07,speedyapply,1,0
+Applied Materials,workday,amat.wd1,External,2026-12-07,simplify,1,0
+Applied Materials,workday,amat.wd1,external,2026-12-07,speedyapply,1,0
+Aptiv,workday,aptiv.wd5,aptiv_careers,2026-12-07,simplify,1,0
+Arch Capital,workday,archgroup.wd1,careers,2026-12-07,speedyapply,1,0
+Ares Management,workday,aresmgmt.wd1,external,2026-12-07,speedyapply,1,0
+Argonne National Laboratory,workday,argonne.wd1,Argonne_Careers,2026-12-07,simplify,1,0
+Ascensus,workday,ascensushr.wd1,ascensuscareers,2026-12-07,simplify,1,0
+ASML,workday,asml.wd3,asmlext1,2026-12-07,simplify,1,0
+AspenTech,workday,aspentech.wd5,aspentech,2026-12-07,speedyapply,1,0
+AssetMark,workday,assetmark.wd5,AssetMark_Careers,2026-12-07,simplify,1,0
+Auto-Owners Insurance,workday,aoins.wd5,AutoOwners,2026-12-07,simplify,1,0
+Automobile Club of Southern California,workday,ace.wd5,careers,2026-12-07,speedyapply,1,0
+AutoStore,workday,autostore.wd3,autostore,2026-12-07,speedyapply,1,0
+Avanade,workday,accenture.wd103,avanadecareers,2026-12-07,speedyapply,1,0
+AVEVA,workday,aveva.wd3,AVEVA_careers,2026-12-07,simplify,1,0
+AVEVA,workday,aveva.wd3,aveva_careers,2026-12-07,speedyapply,1,0
+Avis Budget Group,workday,avisbudget.wd1,abg_careers,2026-12-07,simplify,1,0
+Aviva,workday,aviva.wd1,external,2026-12-07,speedyapply,1,0
+Axcelis Technologies,workday,axcelis.wd1,axcelis,2026-12-07,simplify,1,0
+Axos Bank,workday,axos.wd5,Axos,2026-12-07,simplify,1,0
+Axos Bank,workday,axos.wd5,axos,2026-12-07,speedyapply,1,0
+Ayvens,workday,ayvens.wd3,sg-ayvens,2026-12-07,speedyapply,1,0
+Barclays,workday,barclays.wd3,External_Career_Site_Barclays,2026-12-07,simplify,1,0
+Barclays,workday,barclays.wd3,external_career_site_barclays,2026-12-07,speedyapply,1,0
+BBVA,workday,bbva.wd3,bbva,2026-12-07,speedyapply,1,0
+BCBST,workday,bcbst.wd1,External,2026-12-07,simplify,1,0
+Beacon Mobility,workday,gobeacon.wd1,beaconmobilitycareers,2026-12-07,simplify,1,0
+Becton Dickinson and Company,workday,bdx.wd1,external_career_site_usa,2026-12-07,speedyapply,1,0
+Bentley Systems,workday,bentleysystems.wd5,bentley,2026-12-07,speedyapply,1,0
+BitSight,workday,bitsight.wd1,bitsight,2026-12-07,speedyapply,1,0
+BitSight,workday,bitsight.wd1,broadbean_external,2026-12-07,speedyapply,1,0
+BlackRock,workday,blackrock.wd1,blackrock_professional,2026-12-07,speedyapply,1,0
+Blackstone,workday,blackstone.wd1,Blackstone_Campus_Careers,2026-12-07,simplify,1,0
+Blackstone,workday,blackstone.wd1,blackstone_campus_careers,2026-12-07,speedyapply,1,0
+Bloomberg Industry Group,workday,bloomberg.wd1,bloombergindustrygroup_external_career_site,2026-12-07,speedyapply,1,0
+Blue Origin,workday,blueorigin.wd5,blueorigin,2026-12-07,simplify,1,0
+Blue Yonder,workday,jda.wd5,jda_careers,2026-12-07,speedyapply,1,0
+Boeing,workday,boeing.wd1,external_careers,2026-12-07,speedyapply,1,0
+Boeing,workday,boeing.wd1,external_ukcontingentworker,2026-12-07,speedyapply,1,0
+Booz Allen,workday,bah.wd1,Confidential,2026-12-07,simplify,1,0
+Booz Allen,workday,bah.wd1,bah_jobs,2026-12-07,simplify,1,0
+Bracco,workday,bracco.wd103,braccocareers,2026-12-07,speedyapply,1,0
+Bristol Myers Squibb,workday,bristolmyerssquibb.wd5,bms,2026-12-07,simplify,1,0
+Brown & Brown Insurance,workday,bbinsurance.wd1,careers,2026-12-07,simplify,1,0
+CACI,workday,caci.wd1,external,2026-12-07,simplify,1,0
+Cadence,workday,cadence.wd1,external_careers,2026-12-07,speedyapply,1,0
+Cadence Design Systems,workday,cadence.wd1,External_Careers,2026-12-07,simplify,1,0
+Cadence Design Systems,workday,cadence.wd1,University_Talent,2026-12-07,simplify,1,0
+Cadence Design Systems,workday,cadence.wd1,University_Talent_NCG,2026-12-07,simplify,1,0
+CAE,workday,cae.wd3,career,2026-12-07,simplify,1,0
+Canadian Tire,workday,canadiantirecorporation.wd3,enterprise_external_careers_site,2026-12-07,speedyapply,1,0
+Capital One,workday,capitalone.wd12,Capital_One,2026-12-07,simplify,1,0
+CarMax,workday,carmax.wd1,External,2026-12-07,simplify,1,0
+Carnegie Mellon University,workday,cmu.wd115,cmu,2026-12-07,simplify,1,0
+CDK Global,workday,cdk.wd1,CDK,2026-12-07,simplify,1,0
+CDK Global,workday,cdk.wd1,cdk,2026-12-07,speedyapply,1,0
+CDPHP,workday,lthc.wd1,CDPHPCareers,2026-12-07,simplify,1,0
+CDPHP,workday,lthc.wd1,cdphpcareers,2026-12-07,speedyapply,1,0
+CDPQ,workday,cdpq.wd10,CDPQ,2026-12-07,simplify,1,0
+CDW,workday,cdw.wd5,careers,2026-12-07,speedyapply,1,0
+Centific,workday,centific.wd1,Centific_Global,2026-12-07,simplify,1,0
+Centric Software,workday,centricsoftware.wd501,centric,2026-12-07,speedyapply,1,0
+Chamberlain Group,workday,chamberlain.wd1,chamberlain_group,2026-12-07,speedyapply,1,0
+CHEP,workday,brambles.wd5,Brambles_Careers,2026-12-07,simplify,1,0
+CHEP,workday,brambles.wd5,brambles_careers,2026-12-07,speedyapply,1,0
+Chevron Corporation,workday,chevron.wd5,University,2026-12-07,simplify,1,0
+Chewy,workday,chewy.wd5,external,2026-12-07,speedyapply,1,0
+Children's National Hospital,workday,childrensnational.wd108,cn_careers,2026-12-07,speedyapply,1,0
+Choice Hotels,workday,choicehotels.wd5,external,2026-12-07,speedyapply,1,0
+Ciena,workday,ciena.wd5,careers,2026-12-07,speedyapply,1,0
+Cincinnati Children’s Hospital and Medical Center,workday,cincinnatichildrens.wd5,careersatcincinnatichildrens,2026-12-07,simplify,1,0
+Cisco,workday,cisco.wd5,cisco_careers,2026-12-07,simplify,1,0
+Cisive,workday,cisive.wd108,Cisive,2026-12-07,simplify,1,0
+Citi,workday,citi.wd5,2,2026-12-07,simplify,1,0
+Clearwater Analytics,workday,clearwateranalytics.wd1,Clearwater_Analytics_Careers,2026-12-07,simplify,1,0
+Clearwater Analytics,workday,clearwateranalytics.wd1,clearwater_analytics_careers,2026-12-07,speedyapply,1,0
+Clemson University,workday,clemson.wd12,Clemson_Careers,2026-12-07,simplify,1,0
+Cloud Imperium Games,workday,cloudimperiumgames.wd503,broadbean_external,2026-12-07,speedyapply,1,0
+Cloud Imperium Games,workday,cloudimperiumgames.wd503,cig_global_careers,2026-12-07,speedyapply,1,0
+CME Group,workday,cmegroup.wd1,cme_careers,2026-12-07,speedyapply,1,0
+CNX,workday,cnx.wd1,external_global,2026-12-07,speedyapply,1,0
+College Board,workday,collegeboard.wd1,cbcareers,2026-12-07,speedyapply,1,0
+Colorado Mesa University,workday,coloradomesa.wd501,cmustudentjobs,2026-12-07,speedyapply,1,0
+CompuGroup Medical SE & Co. KGaA,workday,cgm.wd3,cgm,2026-12-07,speedyapply,1,0
+Computer Services,workday,csiweb.wd1,csi_careers,2026-12-07,speedyapply,1,0
+Comscore,workday,comscore.wd5,External,2026-12-07,simplify,1,0
+Comscore,workday,comscore.wd5,external,2026-12-07,speedyapply,1,0
+Cone Health,workday,conehealth.wd12,cone_health-careers,2026-12-07,simplify,1,0
+Corpay,workday,corpay.wd103,ext_001,2026-12-07,speedyapply,1,0
+CoStar Group,workday,costar.wd1,CoStarCareers,2026-12-07,simplify,1,0
+Cox,workday,cox.wd1,cox_external_career_site_1,2026-12-07,speedyapply,1,0
+Crane Co.,workday,cranecompany.wd5,Careers,2026-12-07,simplify,1,0
+Crane Co.,workday,cranecompany.wd5,careers,2026-12-07,speedyapply,1,0
+CrowdStrike,workday,crowdstrike.wd5,crowdstrikecareers,2026-12-07,simplify,1,0
+Crowe,workday,crowe.wd12,external_careers,2026-12-07,simplify,1,0
+Crown Holdings,workday,crownholdings.wd501,crownholdings,2026-12-07,speedyapply,1,0
+CSG,workday,csgi.wd5,csgcareers,2026-12-07,speedyapply,1,0
+CSI,workday,csiweb.wd1,CSI_Careers,2026-12-07,simplify,1,0
+Curtiss-Wright,workday,curtisswright.wd1,cw_external_career_site,2026-12-07,speedyapply,1,0
+Cushman & Wakefield,workday,cw.wd1,external,2026-12-07,simplify,1,0
+Danaher,workday,danaher.wd1,danaherjobs,2026-12-07,simplify,1,0
+DaVita,workday,davita.wd1,DKC_External,2026-12-07,simplify,1,0
+DBS Bank,workday,dbs.wd3,dbs_careers,2026-12-07,speedyapply,1,0
+Debeka,workday,debeka.wd3,karriere,2026-12-07,speedyapply,1,0
+Deckers Brands,workday,deckers.wd5,deckers,2026-12-07,speedyapply,1,0
+Dentsu,workday,dentsuaegis.wd3,DAN_GLOBAL,2026-12-07,simplify,1,0
+dentsu,workday,dentsuaegis.wd3,dan_global,2026-12-07,speedyapply,1,0
+Detroit Tigers,workday,ilitch.wd5,detroit-tigers,2026-12-07,simplify,1,0
+Dexcom,workday,dexcom.wd1,dexcom,2026-12-07,speedyapply,1,0
+Dimensional Fund Advisors,workday,dimensional.wd5,dfa_careers,2026-12-07,simplify,1,0
+Dow Jones,workday,dowjones.wd1,dow_jones_career,2026-12-07,speedyapply,1,0
+DraftKings,workday,draftkings.wd1,Campus_Career_Portal,2026-12-07,simplify,1,0
+DraftKings,workday,draftkings.wd1,Employee_Referral_Portal,2026-12-07,simplify,1,0
+DraftKings,workday,draftkings.wd1,campus_career_portal,2026-12-07,speedyapply,1,0
+DraftKings,workday,draftkings.wd1,draftkings,2026-12-07,speedyapply,1,0
+DraftKings,workday,draftkings.wd1,employee_referral_portal,2026-12-07,speedyapply,1,0
+Draper,workday,draper.wd5,Draper_Careers,2026-12-07,simplify,1,0
+Draper,workday,draper.wd5,draper_careers,2026-12-07,speedyapply,1,0
+DriveTime,workday,drivetime.wd1,DriveTime,2026-12-07,simplify,1,0
+DS Smith,workday,dssmith.wd3,careers,2026-12-07,simplify,1,0
+DS Smith,workday,dssmith.wd3,dss_internal,2026-12-07,simplify,1,0
+DXC Technology,workday,dxctechnology.wd1,dxcjobs,2026-12-07,speedyapply,1,0
+Dyson,workday,dyson.wd3,dyson_careers,2026-12-07,speedyapply,1,0
+Easterseals Southern California,workday,essc.wd501,essc_careers,2026-12-07,speedyapply,1,0
+eBay,workday,ebay.wd5,apply,2026-12-07,simplify,1,0
+Edenred,workday,edenpeople.wd3,edenred_careers,2026-12-07,speedyapply,1,0
+EllisDon’s,workday,ellisdon.wd3,ellis-don,2026-12-07,speedyapply,1,0
+Epicor,workday,epicorsoftware.wd5,epicorjobs,2026-12-07,speedyapply,1,0
+Equifax,workday,equifax.wd5,UR_External,2026-12-07,simplify,1,0
+Equifax,workday,equifax.wd5,external,2026-12-07,speedyapply,1,0
+Equiniti,workday,equiniti.wd3,opportunities,2026-12-07,speedyapply,1,0
+Ercot,workday,ercot.wd1,ercot_careers,2026-12-07,simplify,1,0
+ESET,workday,eset.wd3,eset_external,2026-12-07,speedyapply,1,0
+Euronext,workday,hrhub.wd3,Euronext_Career_Page,2026-12-07,simplify,1,0
+Everest,workday,everestre.wd5,careers,2026-12-07,simplify,1,0
+Excellus BCBS,workday,lthc.wd1,excellusbcbscareers,2026-12-07,speedyapply,1,0
+Exelixis,workday,exelixis.wd1,exel,2026-12-07,simplify,1,0
+Expedia Group,workday,expedia.wd108,private,2026-12-07,simplify,1,0
+Expedia Group,workday,expedia.wd108,search,2026-12-07,simplify,1,0
+FedEx Freight,workday,freight.wd108,FXF_External_Career_Site,2026-12-07,simplify,1,0
+Ferrovial,workday,ferrovial.wd3,ferrovial_career_site,2026-12-07,simplify,1,0
+Fidelity International,workday,fil.wd3,fidelitycanada,2026-12-07,speedyapply,1,0
+Fidelity Investments,workday,fmr.wd1,fidelitycareers,2026-12-07,simplify,1,0
+Fidelity Investments,workday,fmr.wd1,targeted,2026-12-07,simplify,1,0
+Fidelity National Information Services,workday,fis.wd5,searchjobs,2026-12-07,simplify,1,0
+Fiserv,workday,fiserv.wd5,ext,2026-12-07,simplify,1,0
+Flexera,workday,flexerasoftware.wd1,FlexeraSoftware,2026-12-07,simplify,1,0
+Fort Bend County,workday,fortbendcountytx.wd5,externalcareers,2026-12-07,simplify,1,0
+Frost Bank,workday,frostbank.wd5,external,2026-12-07,speedyapply,1,0
+G-Research,workday,gresearch.wd103,G-Research,2026-12-07,simplify,1,0
+GDIT,workday,gdit.wd5,gdit_empl_ref,2026-12-07,speedyapply,1,0
+GE Aerospace,workday,geaerospace.wd5,ge_externalsite,2026-12-07,speedyapply,1,0
+GE HealthCare,workday,gehc.wd5,gehc_externalsite,2026-12-07,speedyapply,1,0
+GE Vernova,workday,gevernova.wd5,only_confidential_executive_recruiting,2026-12-07,speedyapply,1,0
+GE Vernova,workday,gevernova.wd5,vernova_externalsite,2026-12-07,speedyapply,1,0
+Genentech,workday,roche.wd3,ROG-A2O-GENE,2026-12-07,simplify,1,0
+Generac,workday,generac.wd5,externalcareers,2026-12-07,speedyapply,1,0
+General Dynamics Information Technology,workday,gdit.wd5,external_career_site,2026-12-07,simplify,1,0
+General Motors,workday,generalmotors.wd5,Careers_GM,2026-12-07,simplify,1,0
+General Motors,workday,generalmotors.wd5,careers_gm,2026-12-07,speedyapply,1,0
+Genpact,workday,genpact.wd108,external_careers,2026-12-07,speedyapply,1,0
+Gentex Corporation,workday,gentex.wd5,Gentex,2026-12-07,simplify,1,0
+GIRO,workday,giro.wd10,giro,2026-12-07,speedyapply,1,0
+Global Payments,workday,tsys.wd1,tsys,2026-12-07,speedyapply,1,0
+GlobalFoundries,workday,globalfoundries.wd1,External,2026-12-07,simplify,1,0
+Globus Medical,workday,globusmedical.wd5,GMED_Careers,2026-12-07,simplify,1,0
+Globus Medical,workday,globusmedical.wd5,gmed_careers,2026-12-07,speedyapply,1,0
+Great American Insurance Group,workday,gaig.wd1,gaig_external,2026-12-07,speedyapply,1,0
+Groundswell,workday,groundswell.wd12,groundswell,2026-12-07,simplify,1,0
+Guidehouse,workday,guidehouse.wd1,external,2026-12-07,speedyapply,1,0
+Guidewire,workday,guidewire.wd5,external,2026-12-07,speedyapply,1,0
+Haemonetics,workday,haemonetics.wd5,hae,2026-12-07,speedyapply,1,0
+Hastings Direct,workday,hastingsdirect.wd3,external_careers,2026-12-07,simplify,1,0
+Hewlett Packard,workday,hp.wd5,EXTEU-AC-CareerSite,2026-12-07,simplify,1,0
+Hewlett Packard,workday,hp.wd5,externalcareersite,2026-12-07,simplify,1,0
+Hewlett Packard Enterprise,workday,hpe.wd5,acjobsite,2026-12-07,simplify,1,0
+Hewlett Packard Enterprise,workday,hpe.wd5,jobsathpe,2026-12-07,simplify,1,0
+Hewlett Packard Enterprise,workday,hpe.wd5,wfmathpe,2026-12-07,speedyapply,1,0
+Hitachi,workday,hitachi.wd1,hitachi,2026-12-07,simplify,1,0
+HNTB,workday,hntb.wd5,hntb_careers,2026-12-07,simplify,1,0
+HNTB,workday,hntb.wd5,hntb_university_careers,2026-12-07,simplify,1,0
+Horizon media,workday,horizonmedia.wd1,CareerOpportunities,2026-12-07,simplify,1,0
+Hospital for Special Surgery,workday,hss.wd1,HSS_Careers,2026-12-07,simplify,1,0
+Hottinger Brüel & Kjaer,workday,spectris.wd3,HBK_Careers,2026-12-07,simplify,1,0
+Houlihan Lokey,workday,hl.wd1,Campus,2026-12-07,simplify,1,0
+HP,workday,hp.wd5,exteu-ac-careersite,2026-12-07,speedyapply,1,0
+HUB International,workday,hubinternational.wd1,hubinternational,2026-12-07,speedyapply,1,0
+HUB24,workday,hub24management.wd105,hub24_careers,2026-12-07,speedyapply,1,0
+Humana,workday,humana.wd5,humana_external_career_site,2026-12-07,simplify,1,0
+Huntington Bancshares,workday,huntington.wd12,HNBcareers,2026-12-07,simplify,1,0
+Iberdrola Group,workday,iberdrola.wd3,iberdrola,2026-12-07,speedyapply,1,0
+ICF,workday,icf.wd5,icfexternal_career_site,2026-12-07,speedyapply,1,0
+Illumina,workday,illumina.wd1,illumina-careers,2026-12-07,speedyapply,1,0
+Impact Advisors,workday,impactadvisors.wd501,impactadvisors,2026-12-07,speedyapply,1,0
+Infobip,workday,infobip.wd3,infobipcareers,2026-12-07,speedyapply,1,0
+Insperity,workday,insperity.wd12,nsp,2026-12-07,speedyapply,1,0
+Intapp,workday,intapp.wd1,intapp,2026-12-07,speedyapply,1,0
+Intel,workday,intel.wd1,external,2026-12-07,simplify,1,0
+InteLogix,workday,intelogix.wd108,external,2026-12-07,speedyapply,1,0
+Interdigital,workday,interdigital.wd5,InterDigital_Career,2026-12-07,simplify,1,0
+International Monetary Fund,workday,imf.wd5,IMF,2026-12-07,simplify,1,0
+Intuitive Research and Technology Corporation,workday,intuitive.wd1,irtc_careers,2026-12-07,simplify,1,0
+Invenergy,workday,invenergyllc.wd1,invenergycareers,2026-12-07,simplify,1,0
+Invesco,workday,invesco.wd1,IVZ,2026-12-07,simplify,1,0
+Invesco,workday,invesco.wd1,IVZearlycareers,2026-12-07,simplify,1,0
+Invesco,workday,invesco.wd1,ivz,2026-12-07,speedyapply,1,0
+IQVIA,workday,iqvia.wd1,iqvia,2026-12-07,speedyapply,1,0
+J.D. Power,workday,jdpa.wd501,JDPower,2026-12-07,simplify,1,0
+Jabil,workday,jabil.wd5,jabil_careers,2026-12-07,speedyapply,1,0
+Jade Global,workday,jadeglobal.wd5,jade_careers,2026-12-07,speedyapply,1,0
+Jet Propulsion Laboratory,workday,citjpl.wd5,jobs,2026-12-07,speedyapply,1,0
+Johnson Controls,workday,jci.wd5,jci,2026-12-07,speedyapply,1,0
+KBP Brands,workday,kbpbrands.wd1,Careers,2026-12-07,simplify,1,0
+KBR,workday,kbr.wd5,kbr_careers,2026-12-07,simplify,1,0
+Kemper,workday,kemper.wd5,kemper_careers,2026-12-07,speedyapply,1,0
+KeyBank,workday,keybank.wd5,External_Career_Site,2026-12-07,simplify,1,0
+Kion Group,workday,kiongroup.wd3,kion_scs,2026-12-07,speedyapply,1,0
+Kion Group,workday,kiongroup.wd3,kiongroup,2026-12-07,speedyapply,1,0
+Kiss Products,workday,kissusa.wd12,KISS_Careers_External,2026-12-07,simplify,1,0
+KLA,workday,kla.wd1,Search,2026-12-07,simplify,1,0
+KLA,workday,kla.wd1,annarbor,2026-12-07,simplify,1,0
+KLA,workday,kla.wd1,ur,2026-12-07,speedyapply,1,0
+KLA Corporation,workday,kla.wd1,search,2026-12-07,simplify,1,0
+KSB,workday,ksb.wd3,KSB_ExternalCareerSite,2026-12-07,simplify,1,0
+KSB,workday,ksb.wd3,ksb_externalcareersite,2026-12-07,speedyapply,1,0
+Lattice Semiconductor,workday,latticesemi.wd5,latticesemiconductorscareers,2026-12-07,simplify,1,0
+Ledcor,workday,ledcor.wd3,ledcor_external,2026-12-07,speedyapply,1,0
+Leidos,workday,leidos.wd5,External,2026-12-07,simplify,1,0
+Leidos,workday,leidos.wd5,external,2026-12-07,simplify,1,0
+Leonardo,workday,leonardocompany.wd3,LeonardoCareerSite,2026-12-07,simplify,1,0
+Leonardo,workday,leonardocompany.wd3,leonardocareersite,2026-12-07,speedyapply,1,0
+LexisNexis Risk Solutions,workday,relx.wd3,RiskSolutions,2026-12-07,simplify,1,0
+LexisNexis Risk Solutions,workday,relx.wd3,risksolutions,2026-12-07,speedyapply,1,0
+Liberty Blume,workday,libertyglobal.wd3,Liberty_Global_Blume,2026-12-07,simplify,1,0
+Liberty Global,workday,libertyglobal.wd3,Liberty_Global_Careers,2026-12-07,simplify,1,0
+Light & Wonder,workday,lnw.wd5,lightwonderexternalcareers,2026-12-07,speedyapply,1,0
+Litera,workday,litera.wd12,Litera_Careers,2026-12-07,simplify,1,0
+Litera,workday,litera.wd12,litera_careers,2026-12-07,speedyapply,1,0
+Lloyds Bank,workday,lbg.wd3,LBG_Careers,2026-12-07,simplify,1,0
+Lloyds Banking Group,workday,lbg.wd3,graduate_careers,2026-12-07,speedyapply,1,0
+Loblaw Companies,workday,myview.wd3,paradox_careers,2026-12-07,simplify,1,0
+Loft,workday,knitwellgroup.wd1,US_Corporate_Jobs,2026-12-07,simplify,1,0
+Louisiana State University,workday,lsu.wd1,lsuwaiver,2026-12-07,simplify,1,0
+LPL Financial Holdings,workday,lplfinancial.wd1,university,2026-12-07,simplify,1,0
+Lumentum,workday,lumentum.wd5,LITE,2026-12-07,simplify,1,0
+Lumentum,workday,lumentum.wd5,lite,2026-12-07,speedyapply,1,0
+M&G,workday,mgpru.wd3,mandgprudential,2026-12-07,simplify,1,0
+M&T Bank,workday,mtb.wd5,Campus,2026-12-07,simplify,1,0
+M&T Bank,workday,mtb.wd5,mtb,2026-12-07,speedyapply,1,0
+Magna,workday,magna.wd3,magna,2026-12-07,speedyapply,1,0
+Manulife,workday,manulife.wd3,mfcjh_jobs,2026-12-07,speedyapply,1,0
+Manulife Financial,workday,manulife.wd3,MFCJH_Jobs,2026-12-07,simplify,1,0
+Marsh & McLennan,workday,mmc.wd1,MMC,2026-12-07,simplify,1,0
+Marsh McLennan,workday,mmc.wd1,careers,2026-12-07,speedyapply,1,0
+Marsh McLennan,workday,mmc.wd1,mmc,2026-12-07,speedyapply,1,0
+Marvell,workday,marvell.wd1,marvellcareers,2026-12-07,speedyapply,1,0
+Marvell,workday,marvell.wd1,marvellcareers2,2026-12-07,speedyapply,1,0
+Mass General Brigham,workday,massgeneralbrigham.wd1,mgbexternal,2026-12-07,simplify,1,0
+MBDA,workday,mbda.wd3,MBDA-UK,2026-12-07,simplify,1,0
+MBDA,workday,mbda.wd3,mbda-uk,2026-12-07,speedyapply,1,0
+MBDA,workday,mbda.wd3,virtual-posting,2026-12-07,speedyapply,1,0
+McGill University,workday,mcgill.wd3,mcgill_careers,2026-12-07,speedyapply,1,0
+Merck,workday,msd.wd5,searchjobs,2026-12-07,simplify,1,0
+MFS,workday,mfs.wd1,MFS-Careers,2026-12-07,simplify,1,0
+Michelin,workday,michelinhr.wd3,Michelin,2026-12-07,simplify,1,0
+Micron Technology,workday,micron.wd1,External,2026-12-07,simplify,1,0
+MillerKnoll,workday,millerknoll.wd1,millerknoll,2026-12-07,speedyapply,1,0
+Mitel Networks,workday,mitel.wd3,mitelcareers,2026-12-07,simplify,1,0
+MJH Life Sciences,workday,mjhlifesciences.wd1,Careers,2026-12-07,simplify,1,0
+Morgan Stanley,workday,ms.wd5,External,2026-12-07,simplify,1,0
+Morningstar,workday,morningstar.wd5,Morningstar,2026-12-07,simplify,1,0
+Morningstar,workday,morningstar.wd5,MorningstarDBRS,2026-12-07,simplify,1,0
+Motorola,workday,motorolasolutions.wd5,Careers,2026-12-07,simplify,1,0
+Motorola Solutions,workday,motorolasolutions.wd5,careers,2026-12-07,speedyapply,1,0
+MultiCare,workday,multicare.wd1,multicare,2026-12-07,speedyapply,1,0
+Murex,workday,murex.wd3,murexcareerpage1,2026-12-07,speedyapply,1,0
+NAB,workday,nab.wd3,nab_careers,2026-12-07,speedyapply,1,0
+Nanyang Technological University,workday,ntu.wd3,careers,2026-12-07,speedyapply,1,0
+Nasdaq,workday,nasdaq.wd1,global_external_site,2026-12-07,speedyapply,1,0
+National Laboratory of the Rockies,workday,nrel.wd5,NLR,2026-12-07,simplify,1,0
+NCR,workday,ncr.wd1,ext_us,2026-12-07,speedyapply,1,0
+NCR Atleos,workday,ncratleos.wd1,ext_atleos_us,2026-12-07,speedyapply,1,0
+NCR Atleos,workday,ncratleos.wd1,ext_intern_emea,2026-12-07,speedyapply,1,0
+NCR Atleos,workday,ncratleos.wd1,ext_non_usalteos,2026-12-07,simplify,1,0
+Netsmart,workday,ntst.wd1,careers,2026-12-07,simplify,1,0
+Nevada State University,workday,nshe.wd1,nsu-external,2026-12-07,speedyapply,1,0
+Newrez,workday,newrez.wd1,NRZ,2026-12-07,simplify,1,0
+Niagara Bottling,workday,niagarawater.wd5,niagara,2026-12-07,simplify,1,0
+Nidec,workday,nidec.wd1,nidec,2026-12-07,simplify,1,0
+Nike,workday,nike.wd1,nke,2026-12-07,simplify,1,0
+NN Group,workday,nngroup.wd3,wdexternal,2026-12-07,speedyapply,1,0
+Northeastern University,workday,northeastern.wd1,careers,2026-12-07,simplify,1,0
+Northern Trust,workday,ntrs.wd1,northerntrust,2026-12-07,simplify,1,0
+Northrop Grumman,workday,ngc.wd1,Northrop_Grumman_External_Site,2026-12-07,simplify,1,0
+Northrop Grumman,workday,ngc.wd1,northrop_grumman_external_site,2026-12-07,speedyapply,1,0
+NVIDIA,workday,nvidia.wd5,NVIDIAExternalCareerSite,2026-12-07,simplify,1,0
+NVIDIA,workday,nvidia.wd5,nvidiaexternalcareersite,2026-12-07,speedyapply,1,0
+Oklahoma State Government,workday,okgov.wd1,okgovjobs,2026-12-07,speedyapply,1,0
+Old Republic Title,workday,oldrepublic.wd1,oldrepublictitle,2026-12-07,simplify,1,0
+Omnicom Group,workday,interpublic.wd5,omc,2026-12-07,simplify,1,0
+Onto Innovation,workday,onto.wd1,onto_careers,2026-12-07,simplify,1,0
+Osaic,workday,advisorgroup.wd1,advisor_career_site,2026-12-07,simplify,1,0
+Oshkosh,workday,oshkoshcorporation.wd5,Oshkosh,2026-12-07,simplify,1,0
+OUTFRONT Media,workday,outfrontmedia.wd1,outfrontmedia,2026-12-07,simplify,1,0
+Oxy,workday,oxy.wd5,universityrelations,2026-12-07,speedyapply,1,0
+P.L. Marketing,workday,plmarketing.wd12,plm,2026-12-07,speedyapply,1,0
+Palo Alto Networks,workday,paloaltonetworks.wd5,panwexternalcareers,2026-12-07,simplify,1,0
+Parexel,workday,parexel.wd1,parexel_external_careers,2026-12-07,speedyapply,1,0
+Parsons,workday,parsons.wd5,search,2026-12-07,simplify,1,0
+PayPal,workday,paypal.wd1,jobs,2026-12-07,simplify,1,0
+Pennsylvania State University,workday,psu.wd1,PSU_Staff,2026-12-07,simplify,1,0
+Pentair,workday,pentair.wd5,pentair_careers,2026-12-07,simplify,1,0
+Pernod Ricard,workday,pernodricard.wd3,pernod-ricard,2026-12-07,speedyapply,1,0
+Pfizer,workday,pfizer.wd1,PfizerCareers,2026-12-07,simplify,1,0
+Pfizer,workday,pfizer.wd1,internaljobs,2026-12-07,simplify,1,0
+Philips,workday,philips.wd3,jobs-and-careers,2026-12-07,simplify,1,0
+PIMCO,workday,pimco.wd1,pimco-careers,2026-12-07,simplify,1,0
+PJT Partners,workday,pjtpartners.wd1,Careers,2026-12-07,simplify,1,0
+Plante Moran,workday,plantemoran.wd1,pmexternalcareers,2026-12-07,simplify,1,0
+PPG Industries,workday,ppg.wd5,PPG_CAREERS,2026-12-07,simplify,1,0
+Priceline,workday,priceline.wd1,priceline,2026-12-07,speedyapply,1,0
+PricewaterhouseCoopers (PwC),workday,pwc.wd3,crm_experienced_careers_site,2026-12-07,simplify,1,0
+Procter & Gamble,workday,pg.wd5,1000,2026-12-07,simplify,1,0
+Prometeia,workday,prometeia.wd3,prometeia_external_career_portal,2026-12-07,speedyapply,1,0
+PROS Holdings,workday,pros.wd5,pros_careers,2026-12-07,speedyapply,1,0
+PTC,workday,ptc.wd1,ptc,2026-12-07,speedyapply,1,0
+PVH,workday,pvh.wd1,pvh_careers,2026-12-07,speedyapply,1,0
+PwC,workday,pwc.wd3,us_experienced_careers,2026-12-07,speedyapply,1,0
+Q2,workday,q2ebanking.wd5,Q2,2026-12-07,simplify,1,0
+Qualys,workday,qualys.wd5,careers,2026-12-07,speedyapply,1,0
+Quickbase,workday,quickbase.wd504,external,2026-12-07,speedyapply,1,0
+R1 RCM,workday,r1rcm.wd1,R1RCM,2026-12-07,simplify,1,0
+R1 RCM,workday,r1rcm.wd1,r1rcm,2026-12-07,speedyapply,1,0
+RAC Tourism Assets Pty,workday,racwa.wd3,rac-wa,2026-12-07,speedyapply,1,0
+RAND Corporation,workday,rand.wd5,external_career_site,2026-12-07,speedyapply,1,0
+Regal Rexnord,workday,regalrexnord.wd1,careers,2026-12-07,speedyapply,1,0
+Regeneron,workday,regeneron.wd1,careers,2026-12-07,speedyapply,1,0
+Relativity,workday,kcura.wd1,External_Career_Site,2026-12-07,simplify,1,0
+ReliaQuest,workday,reliaquest.wd5,ReliaQuest_Careers,2026-12-07,simplify,1,0
+ReliaQuest,workday,reliaquest.wd5,reliaquest_careers,2026-12-07,speedyapply,1,0
+RELX,workday,relx.wd3,relx,2026-12-07,simplify,1,0
+Reserve Bank of Australia,workday,rba.wd105,rba_careers,2026-12-07,speedyapply,1,0
+Resmed,workday,resmed.wd3,ResMed_External_Careers,2026-12-07,simplify,1,0
+ResMed,workday,resmed.wd3,resmed_external_careers,2026-12-07,speedyapply,1,0
+Resurgent Capital Services,workday,resurgent.wd1,resurgent,2026-12-07,simplify,1,0
+Revvity,workday,revvity.wd103,external,2026-12-07,speedyapply,1,0
+RFCUNY,workday,rfcuny.wd108,RFCUNY,2026-12-07,simplify,1,0
+Roche,workday,roche.wd3,roche-ext,2026-12-07,simplify,1,0
+Rocket Companies,workday,quickenloans.wd5,rocket_careers,2026-12-07,speedyapply,1,0
+Rockwell Automation,workday,rockwellautomation.wd1,external_rockwell_automation,2026-12-07,speedyapply,1,0
+Rolls-Royce,workday,rollsroyce.wd3,professional,2026-12-07,simplify,1,0
+RSM,workday,rsm.wd1,rsmcareers,2026-12-07,speedyapply,1,0
+RTX,workday,globalhr.wd5,rec_rtx_ext_gateway,2026-12-07,simplify,1,0
+Russell Investments,workday,russell.wd5,russellinvestments,2026-12-07,simplify,1,0
+S&P Global,workday,spgi.wd5,SPGI_Careers,2026-12-07,simplify,1,0
+Saab,workday,saabusa.wd1,saab_careers,2026-12-07,speedyapply,1,0
+Sabre,workday,sabre.wd1,sabrejobs,2026-12-07,speedyapply,1,0
+SailPoint,workday,sailpoint.wd1,sailpoint,2026-12-07,speedyapply,1,0
+Salesforce,workday,salesforce.wd12,External_Career_Site,2026-12-07,simplify,1,0
+Salesforce,workday,salesforce.wd12,Futureforce_NewGradRoles,2026-12-07,simplify,1,0
+Salesforce,workday,salesforce.wd12,external_career_site,2026-12-07,speedyapply,1,0
+Salesforce,workday,salesforce.wd12,futureforce_newgradroles,2026-12-07,speedyapply,1,0
+Santander,workday,santander.wd3,santandercareers,2026-12-07,speedyapply,1,0
+SBA Communications,workday,sbasite.wd5,SBA_Communications_Careers,2026-12-07,simplify,1,0
+SEL,workday,selinc.wd1,sel,2026-12-07,speedyapply,1,0
+SHI,workday,shi.wd12,shicareers,2026-12-07,speedyapply,1,0
+Sierra Nevada Corporation,workday,snc.wd1,snc_external_career_site,2026-12-07,simplify,1,0
+Sierra Space,workday,sierraspace.wd1,Sierra_Space_External_Career_Site,2026-12-07,simplify,1,0
+Sierra Space,workday,sierraspace.wd1,sierra_space_external_career_site,2026-12-07,speedyapply,1,0
+Silicon Labs,workday,silabs.wd1,siliconlabscareers,2026-12-07,speedyapply,1,0
+SimCorp,workday,simcorp.wd3,simcorp_jobs,2026-12-07,speedyapply,1,0
+Simpson Strong-Tie,workday,strongtie.wd1,External,2026-12-07,simplify,1,0
+Singapore Public Service,workday,sggovterp.wd102,publicservicecareers,2026-12-07,speedyapply,1,0
+SLR Consulting,workday,slrconsulting.wd103,SLRCareers,2026-12-07,simplify,1,0
+Smithfield Foods,workday,smithfieldfoods.wd1,Careers,2026-12-07,simplify,1,0
+Snap,workday,snapchat.wd1,snap,2026-12-07,speedyapply,1,0
+Snap,workday,snapchat.wd1,sourced,2026-12-07,speedyapply,1,0
+Sonos,workday,sonos.wd1,Sonos,2026-12-07,simplify,1,0
+Sonos,workday,sonos.wd1,sonos,2026-12-07,speedyapply,1,0
+Specialized,workday,specialized.wd5,Specialized_External_Career_Site,2026-12-07,simplify,1,0
+SS&C,workday,ssctech.wd1,ssctechnologies,2026-12-07,speedyapply,1,0
+State Street,workday,statestreet.wd1,Global,2026-12-07,simplify,1,0
+State Street,workday,statestreet.wd1,global,2026-12-07,speedyapply,1,0
+Stout,workday,stout.wd5,stout-careers,2026-12-07,speedyapply,1,0
+Stryker,workday,stryker.wd1,StrykerCareers,2026-12-07,simplify,1,0
+Stryker,workday,stryker.wd1,strykercareers,2026-12-07,speedyapply,1,0
+STV,workday,stvinc.wd5,stv,2026-12-07,simplify,1,0
+Sysco,workday,sysco.wd5,syscocareers,2026-12-07,speedyapply,1,0
+Tandem Diabetes Care,workday,tandemdiabetes.wd12,tandemdiabetes,2026-12-07,speedyapply,1,0
+Target,workday,target.wd5,targetcareers,2026-12-07,simplify,1,0
+Tarkett,workday,tarkett.wd3,tarkett_careers,2026-12-07,speedyapply,1,0
+TD Bank,workday,td.wd3,TD_Bank_Careers,2026-12-07,simplify,1,0
+TD Bank,workday,td.wd3,td_bank_careers,2026-12-07,speedyapply,1,0
+Technology Service Corporation,workday,tsc.wd12,tsc-careers,2026-12-07,speedyapply,1,0
+Telus Health,workday,lifeworks.wd3,external,2026-12-07,speedyapply,1,0
+Texas A&M University System,workday,tamus.wd1,System-wide_External,2026-12-07,simplify,1,0
+Thales,workday,thales.wd3,Careers,2026-12-07,simplify,1,0
+Thales,workday,thales.wd3,careers,2026-12-07,speedyapply,1,0
+Thales,workday,thales.wd3,equest,2026-12-07,speedyapply,1,0
+The Aerospace Corporation,workday,aero.wd5,external,2026-12-07,simplify,1,0
+The Boeing Company,workday,boeing.wd1,EXTERNAL_CAREERS,2026-12-07,simplify,1,0
+The Boeing Company,workday,boeing.wd1,external_subsidiary,2026-12-07,simplify,1,0
+The Cigna Group,workday,cigna.wd5,cignacareers,2026-12-07,speedyapply,1,0
+The Federal Reserve System,workday,rb.wd5,FRS,2026-12-07,simplify,1,0
+The Hartford,workday,thehartford.wd5,careers_restricted,2026-12-07,speedyapply,1,0
+The Home Depot,workday,homedepot.wd5,careerdepot,2026-12-07,simplify,1,0
+The New School,workday,newschool.wd1,external,2026-12-07,simplify,1,0
+The University of Texas at Austin,workday,utaustin.wd1,utstaff,2026-12-07,speedyapply,1,0
+Thermo Fisher Scientific,workday,thermofisher.wd5,thermofishercareers,2026-12-07,speedyapply,1,0
+Thomson Reuters,workday,thomsonreuters.wd5,external_career_site,2026-12-07,speedyapply,1,0
+Thrivent,workday,thrivent.wd5,external,2026-12-07,simplify,1,0
+TIAA,workday,tiaa.wd1,search,2026-12-07,speedyapply,1,0
+Tidal Wave Auto Spa,workday,tidalwaveautospa.wd1,TWAS,2026-12-07,simplify,1,0
+TJX,workday,tjx.wd1,tjx_external,2026-12-07,speedyapply,1,0
+TJX,workday,tjx.wd1,tjx_private_postings,2026-12-07,speedyapply,1,0
+TMX,workday,tmx.wd3,tmx_careers,2026-12-07,speedyapply,1,0
+Tommy Bahama,workday,oxford.wd5,tommybahamaus,2026-12-07,speedyapply,1,0
+Toyota,workday,toyota.wd503,tmna,2026-12-07,simplify,1,0
+Trane Technologies,workday,tranetechnologies.wd12,trane_technologies_careers,2026-12-07,speedyapply,1,0
+Transamerica,workday,transamerica.wd5,us,2026-12-07,speedyapply,1,0
+Travelers,workday,travelers.wd5,External,2026-12-07,simplify,1,0
+TravisMathew,workday,tcbrands.wd1,travismathew-careers,2026-12-07,speedyapply,1,0
+TreeHouse Foods,workday,treehouse.wd1,treehousecareers,2026-12-07,speedyapply,1,0
+TricorBraun,workday,tricorbraun.wd115,careers,2026-12-07,simplify,1,0
+Trinzic,workday,trinzic.wd115,Trinzic_Careers,2026-12-07,simplify,1,0
+TSC,workday,tsc.wd12,TSC-Careers,2026-12-07,simplify,1,0
+Tyson Foods,workday,tysonfoods.wd5,tsn,2026-12-07,speedyapply,1,0
+U-Haul,workday,uhaul.wd1,uhauljobs,2026-12-07,speedyapply,1,0
+U.S. Bank,workday,usbank.wd1,US_Bank_Careers,2026-12-07,simplify,1,0
+Uhaul,workday,uhaul.wd1,UhaulJobs,2026-12-07,simplify,1,0
+Ultra Group,workday,ultra.wd3,ultra-careers,2026-12-07,speedyapply,1,0
+Ultra Intelligence & Communications,workday,ultra.wd3,uiccareers,2026-12-07,speedyapply,1,0
+Uniphar,workday,uniphar.wd3,uniphar_external_careers,2026-12-07,speedyapply,1,0
+Unisys,workday,unisys.wd5,external,2026-12-07,speedyapply,1,0
+United Parcel Service (UPS),workday,hcmportal.wd5,Search,2026-12-07,simplify,1,0
+Unity,workday,unitytech.wd1,unity,2026-12-07,speedyapply,1,0
+Univera Healthcare,workday,lthc.wd1,univerahealthcarecareers,2026-12-07,speedyapply,1,0
+University Health,workday,trumed.wd1,tmc_external_career_site,2026-12-07,speedyapply,1,0
+University of Arkansas,workday,uasys.wd5,uasys,2026-12-07,simplify,1,0
+University of Chicago,workday,uchicago.wd5,External,2026-12-07,simplify,1,0
+University of Miami,workday,umiami.wd1,UMCareerStaff,2026-12-07,simplify,1,0
+University of Texas at Austin,workday,utaustin.wd1,UTstaff,2026-12-07,simplify,1,0
+University of Texas at Austin,workday,utaustin.wd1,utstudent,2026-12-07,simplify,1,0
+University of Virginia,workday,uva.wd1,uvastudentjobs,2026-12-07,simplify,1,0
+Valeo,workday,valeo.wd3,valeo_jobs,2026-12-07,speedyapply,1,0
+Vanguard,workday,vanguard.wd5,vanguard_external,2026-12-07,simplify,1,0
+Vantive,workday,vantive.wd108,vantive,2026-12-07,speedyapply,1,0
+Varian,workday,onehealthineers.wd3,SHSJB,2026-12-07,simplify,1,0
+Varsity Brands,workday,varsitybrands.wd503,externalcareersite,2026-12-07,simplify,1,0
+Verily,workday,verily.wd1,verily_careers,2026-12-07,speedyapply,1,0
+Vermeer,workday,vermeer.wd5,externalcareersite,2026-12-07,speedyapply,1,0
+Viavi Solutions,workday,viavisolutions.wd1,careers,2026-12-07,simplify,1,0
+Vinik Sports Group,workday,vsg.wd1,vsg,2026-12-07,speedyapply,1,0
+Viridien,workday,cgg.wd103,viridiencareers,2026-12-07,simplify,1,0
+Visa,workday,visa.wd5,Visa,2026-12-07,simplify,1,0
+Visa,workday,visa.wd5,visa,2026-12-07,speedyapply,1,0
+Walmart,workday,walmart.wd504,WalmartExternal,2026-12-07,simplify,1,0
+Wash U,workday,wustl.wd1,external,2026-12-07,simplify,1,0
+Watts Water,workday,wattswater.wd5,external,2026-12-07,speedyapply,1,0
+Wells Fargo,workday,wf.wd1,wellsfargojobs,2026-12-07,speedyapply,1,0
+Western Governors University,workday,wgu.wd5,External,2026-12-07,simplify,1,0
+WEX,workday,wexinc.wd5,wexinc,2026-12-07,speedyapply,1,0
+WGU - Western Governors University,workday,wgu.wd5,external,2026-12-07,speedyapply,1,0
+Xfinity,workday,comcast.wd115,comcast_careers,2026-12-07,speedyapply,1,0
+Yokogawa,workday,yokogawa.wd3,yokogawa-career-site,2026-12-07,speedyapply,1,0
+Zalando,workday,zalando.wd3,zalandositewd,2026-12-07,speedyapply,1,0
+Zebra Technologies,workday,zebra.wd501,Zebra_careers,2026-12-07,simplify,1,0
+Zebra Technologies,workday,zebra.wd501,zebra_careers,2026-12-07,speedyapply,1,0
+ZEISS,workday,zeissgroup.wd3,external,2026-12-07,speedyapply,1,0
+ZOLL,workday,zoll.wd5,zollmedicalcorp,2026-12-07,speedyapply,1,0
+Zoom,workday,zoom.wd5,zoom,2026-12-07,simplify,1,0
+ZT Systems,workday,connect.wd1,ztsystemscareers,2026-12-07,simplify,1,0
+Zühlke,workday,zuehlke.wd3,zuhlke-careers,2026-12-07,speedyapply,1,0

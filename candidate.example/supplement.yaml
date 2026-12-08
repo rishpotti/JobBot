@@ -1,0 +1,25 @@
+# Extra experience in the same shape as resume_master.yaml. Every id starts with "sup-".
+roles:
+  - id: sup-ta
+    company: Example State University
+    title: Teaching Assistant, Data Structures
+    location: Springfield, IL
+    start: 2023-09
+    end: 2024-05
+    bullets:
+      - id: sup-ta-1
+        text: "Led weekly labs for 60 students and graded 400 assignments with a Python autograder."
+        tags: [teaching, python, testing]
+        metrics: ["60 students", "400 assignments"]
+projects:
+  - id: sup-hack
+    name: Campus hackathon, flood alert bot
+    start: 2024-11
+    end: 2024-11
+    bullets:
+      - id: sup-hack-1
+        text: "Won second place among 40 teams with an SMS alert bot built on public weather data."
+        tags: [api, python, hackathon]
+        metrics: ["40 teams"]
+skills:
+  - {id: sup-sk-spark, name: Spark, aliases: [pyspark], category: data}

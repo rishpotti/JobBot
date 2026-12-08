@@ -1,0 +1,112 @@
+# Every role, project and skill as tagged bullets. IDs are unique across this file and supplement.yaml.
+# metrics must be exact substrings of the bullet text.
+roles:
+  - id: acme
+    company: Acme Analytics
+    title: Machine Learning Intern
+    location: Chicago, IL
+    start: 2025-06
+    end: 2025-08
+    bullets:
+      - id: acme-1
+        text: "Trained a gradient-boosted churn model on 2M customer records, lifting recall by 12% over the baseline."
+        tags: [ml, python, xgboost, classification]
+        metrics: ["2M customer records", "12%"]
+      - id: acme-2
+        text: "Built a PyTorch text classifier for support tickets that cut manual triage time by 30%."
+        tags: [pytorch, nlp, classification]
+        metrics: ["30%"]
+      - id: acme-3
+        text: "Wrote a FastAPI service and Docker image to serve model predictions at under 80 ms p95 latency."
+        tags: [fastapi, docker, production, api, python]
+        metrics: ["80 ms p95"]
+      - id: acme-4
+        text: "Automated weekly data validation with SQL and pandas, catching schema drift before it reached dashboards."
+        tags: [sql, pandas, data, testing]
+        metrics: []
+  - id: lab
+    company: Example State University AI Lab
+    title: Undergraduate Research Assistant
+    location: Springfield, IL
+    start: 2024-09
+    end: 2025-05
+    bullets:
+      - id: lab-1
+        text: "Fine-tuned a 7B language model with LoRA for scientific abstract summarization, improving ROUGE-L by 4 points."
+        tags: [llm, lora, fine-tuning, nlp, pytorch]
+        metrics: ["7B", "4 points"]
+      - id: lab-2
+        text: "Built an evaluation harness running 15 benchmarks across 3 model sizes, reproducible from a single config file."
+        tags: [evaluation, python, benchmarks, reproducibility]
+        metrics: ["15 benchmarks", "3 model sizes"]
+      - id: lab-3
+        text: "Co-authored a workshop paper on data augmentation for low-resource text classification."
+        tags: [research, nlp, writing]
+        metrics: []
+  - id: devco
+    company: Dev Co
+    title: Software Engineering Intern
+    location: Remote
+    start: 2024-06
+    end: 2024-08
+    bullets:
+      - id: devco-1
+        text: "Shipped 9 features in a React and TypeScript web app used by 5,000 weekly users."
+        tags: [typescript, react, frontend, production, swe]
+        metrics: ["9 features", "5,000 weekly users"]
+      - id: devco-2
+        text: "Reduced CI time from 22 minutes to 9 minutes by caching dependencies and parallelizing tests."
+        tags: [ci, testing, devops, swe]
+        metrics: ["22 minutes to 9 minutes"]
+projects:
+  - id: rag
+    name: DocQA, a retrieval-augmented question answering app
+    link: https://github.com/alex-example/docqa
+    start: 2025-09
+    end: 2025-12
+    bullets:
+      - id: rag-1
+        text: "Built a RAG pipeline with embeddings, a vector index and a reranker, reaching 0.81 answer accuracy on a 500-question test set."
+        tags: [rag, llm, embeddings, retrieval, python]
+        metrics: ["0.81 answer accuracy", "500-question"]
+      - id: rag-2
+        text: "Added a tool-calling agent loop with guardrails and tracing to debug failures end to end."
+        tags: [agents, llm, tool-use, observability]
+        metrics: []
+  - id: rec
+    name: Movie recommender with matrix factorization
+    link: https://github.com/alex-example/recsys
+    start: 2024-01
+    end: 2024-04
+    bullets:
+      - id: rec-1
+        text: "Implemented ALS and a two-tower neural model on 25M ratings, improving NDCG@10 by 9% over popularity baselines."
+        tags: [recsys, ml, pytorch, data]
+        metrics: ["25M ratings", "9%"]
+      - id: rec-2
+        text: "Ran offline A/B style analysis with bootstrap confidence intervals to compare ranking variants."
+        tags: [statistics, experimentation, data-science]
+        metrics: []
+  - id: kv
+    name: Distributed key-value store in Go
+    link: https://github.com/alex-example/kvgo
+    start: 2023-09
+    end: 2023-12
+    bullets:
+      - id: kv-1
+        text: "Built a Raft-replicated key-value store in Go that tolerates the loss of 2 of 5 nodes."
+        tags: [go, distributed-systems, swe, backend]
+        metrics: ["2 of 5 nodes"]
+skills:
+  - {id: sk-python, name: Python, aliases: [py], category: languages}
+  - {id: sk-sql, name: SQL, aliases: [postgres, postgresql], category: languages}
+  - {id: sk-ts, name: TypeScript, aliases: [javascript, js], category: languages}
+  - {id: sk-go, name: Go, aliases: [golang], category: languages}
+  - {id: sk-pytorch, name: PyTorch, aliases: [torch], category: ml}
+  - {id: sk-sklearn, name: scikit-learn, aliases: [sklearn], category: ml}
+  - {id: sk-llm, name: LLM fine-tuning, aliases: [lora, finetuning, fine-tuning], category: ml}
+  - {id: sk-rag, name: RAG, aliases: [retrieval-augmented generation, retrieval], category: ml}
+  - {id: sk-pandas, name: pandas, aliases: [], category: data}
+  - {id: sk-docker, name: Docker, aliases: [containers], category: tools}
+  - {id: sk-fastapi, name: FastAPI, aliases: [], category: tools}
+  - {id: sk-git, name: Git, aliases: [github], category: tools}

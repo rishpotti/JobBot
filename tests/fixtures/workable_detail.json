@@ -1,0 +1,40 @@
+{
+ "id": 6292304,
+ "shortcode": "A7490BC927",
+ "title": "Senior Solutions Engineer",
+ "remote": false,
+ "location": {
+  "city": "New York",
+  "country": "United States",
+  "countryCode": "US",
+  "region": "New York"
+ },
+ "locations": [
+  {
+   "city": "New York",
+   "country": "United States",
+   "countryCode": "US",
+   "hidden": false,
+   "region": "New York"
+  }
+ ],
+ "state": "published",
+ "isInternal": false,
+ "code": "1",
+ "published": "2026-11-25T00:00:00.000Z",
+ "type": "full",
+ "language": "en",
+ "department": [
+  "Customer Success"
+ ],
+ "accountUid": "92a15014-0636-4bb3-9914-facca560500f",
+ "approvalStatus": "approved",
+ "workplace": "on_site",
+ "salary_from": 174000,
+ "salary_to": 188000,
+ "salary_currency_iso_code": "USD",
+ "salary_frequency": "year",
+ "description": "<p><strong>We are Rokt.</strong> We are the global leader in ecommerce, on a mission to make every transaction more relevant. We\u2019ve built our business around the Transaction Moment\u2122, the span from selection to confirmation where customer attention and intent peak, and where more than 90% of a business's ancillary revenue potential sits untapped.</p><p>The Rokt Brain leverages advanced machine learning to determine the next best action for every customer in real time across the Rokt Network, powering 13 billion transactions a year for brands like: Live Nation, Fanatics, Macy's, AMC Theatres, PayPal, Uber, Hulu, Albertsons and more. Since 2012 we've grown from a Sydney startup, to a $3.5B company with 700+ Rokt'stars across eight offices and 15 markets, sustaining a Compound Annual Growth Rate of 40%+ for over a decade.</p><p>At Rokt, we practice transparency in career paths and compensation. We believe in transparency, which is why we have a well-defined career ladder with transparent compensation and clear career paths based on competency and ability. Rokt'stars constantly strive to raise the bar, pushing the envelope of what is possible.</p><p><strong>Target total compensation ranges </strong>from $214,000 - $228,000, including a fixed annual salary of $174,000 - $188,000, an employee equity plan grant, and world-class benefits.</p><p>Equity grants are issued in good faith, subject to company policies, board approval, and individual eligibility.</p><p><strong>We are an AI-fi",
+ "requirements": "<h3>About you</h3><ul><li>4-7+ years of experience in Solutions Engineering, Sales Engineering, Solutions Consulting, Technical Account Management, or a related client-facing technical role, ideally in ecommerce, advertising / measurement, MarTech, payments, or platform environments.</li><li>Demonstrated experience as the technical voice in client-facing conversations: leading scoping calls, running demos, presenting to senior engineering stakeholders, and responding to RFPs and security reviews.</li><li>Strong technical fluency across web SDKs, mobile SDKs (iOS / Android), REST APIs, server-to-server integrations, event / data flows, and tracking and measurement concepts.</li><li>Hands-on familiarity with QA / testing methodologies, troubleshooting approaches, and client-facing integration patterns. You can debug a misfiring SDK, read a network trace, and explain what's happening to both an engineer and a CMO.</li><li>Comfort holding your own in a room with a sophisticated client's engineering team, asking the questions that scope a project correctly, and pushing back constructively when a proposed approach won't work.</li><li>Strong commercial judgment. You understand how technical execution impacts launch velocity, client trust, revenue growth, and long-term account expansion, and you factor that into the technical decisions you make and the recommendations you give clients.</li><li>Proven ability to translate technical complexity into clear business trade-offs for non-tec",
+ "benefits": "<p><strong>About Rokt\u2019stars:</strong></p><p>We move fast and decide with incomplete information, because a good decision this week can lead to a perfect one next quarter. We work as one team, which means the best idea wins regardless of who raised it or what level they are. We hire people who are brilliant and humble and who are obsessed with making the customer successful.</p><p></p><p><strong>About The Benefits:</strong></p><ul><li>Fully funded insurance&nbsp; (Medical, Dental, Vision)&nbsp;</li><li>Dollar-for-dollar 401K matching plan (up to 4% of fixed annual salary) </li><li>Fully funded life, short term, and long term disability insurance&nbsp;</li><li>Equity in a profitable, fast-growing company approaching $1 Billion in revenue</li><li>Every employee has enterprise access to leading AI tools, building AI fluency as a core skill</li><li>Monthly Wellness and Cell Phone Allowances</li><li>Catered lunch every day and a fully stocked pantry</li><li>Dog-friendly offices so you can bring your best friend to work</li><li>Quarterly performance reviews for most roles, so feedback and promotion decisions don't wait</li><li>Extra leave (bonus annual leave, sabbatical leave etc.)</li></ul><p>We believe we\u2019re better together. Most teams are in the office minimum 4 days per week.&nbsp;</p><p>At Rokt, we choose to create a company that is as diverse and inclusive as the world we live in by attracting, growing and keeping the best talent. Equal employment opportunities are available t"
+}

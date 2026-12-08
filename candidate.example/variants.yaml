@@ -1,0 +1,30 @@
+# Four base resumes, each an ordered list of ids from resume_master.yaml / supplement.yaml.
+variants:
+  ml:
+    title: Machine Learning Engineer
+    summary: New grad ML engineer with experience training, evaluating and serving models.
+    sections:
+      experience: [acme-1, acme-2, acme-3, lab-1, lab-2, devco-1]
+      projects: [rag-1, rec-1]
+      skills: [sk-python, sk-pytorch, sk-sklearn, sk-llm, sk-sql, sk-docker]
+  as:
+    title: Applied Scientist
+    summary: New grad applied scientist focused on NLP research, evaluation and measurable gains.
+    sections:
+      experience: [lab-1, lab-2, lab-3, acme-1, acme-2]
+      projects: [rec-1, rec-2, rag-1]
+      skills: [sk-python, sk-pytorch, sk-llm, sk-sklearn, sk-pandas, sk-sql]
+  swe:
+    title: Software Engineer, AI
+    summary: New grad software engineer building production services around machine learning.
+    sections:
+      experience: [acme-3, devco-1, devco-2, acme-2, lab-2]
+      projects: [rag-1, rag-2, kv-1]
+      skills: [sk-python, sk-ts, sk-go, sk-fastapi, sk-docker, sk-git, sk-sql]
+  ds:
+    title: Data Scientist
+    summary: New grad data scientist with statistics, experimentation and SQL depth.
+    sections:
+      experience: [acme-1, acme-4, lab-2, sup-ta-1, devco-1]
+      projects: [rec-1, rec-2, sup-hack-1]
+      skills: [sk-python, sk-sql, sk-pandas, sk-sklearn, sup-sk-spark, sk-git]

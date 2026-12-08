@@ -1,0 +1,60 @@
+\documentclass[10pt]{article}
+\usepackage[letterpaper,margin=0.5in]{geometry}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0pt}
+\titleformat{\section}{\bfseries\large}{}{0pt}{}[\vspace{-6pt}\rule{\linewidth}{0.4pt}]
+\titlespacing*{\section}{0pt}{8pt}{4pt}
+\setlist[itemize]{leftmargin=1.2em,itemsep=0pt,topsep=2pt,parsep=0pt}
+\begin{document}
+\begin{center}
+{\LARGE \textbf{<< name >>}}\\[2pt]
+<< contact_line >>
+\end{center}
+<% if summary %>
+\section*{Summary}
+<< summary >>
+<% endif %>
+<% if education %>
+\section*{Education}
+<% for ed in education %>
+\textbf{<< ed.school >>} \hfill << ed.dates >>\\
+<< ed.degree_line >>
+<% if not loop.last %>\\[2pt]<% endif %>
+<% endfor %>
+<% endif %>
+<% if experience %>
+\section*{Experience}
+<% for e in experience %>
+\textbf{<< e.title >>}, << e.company >> \hfill << e.dates >>
+<% if e.bullets %>
+\begin{itemize}
+<% for b in e.bullets %>
+\item << b >>
+<% endfor %>
+\end{itemize}
+<% endif %>
+<% endfor %>
+<% endif %>
+<% if projects %>
+\section*{Projects}
+<% for p in projects %>
+\textbf{<< p.name >>}<% if p.link %> (<< p.link >>)<% endif %> \hfill << p.dates >>
+<% if p.bullets %>
+\begin{itemize}
+<% for b in p.bullets %>
+\item << b >>
+<% endfor %>
+\end{itemize}
+<% endif %>
+<% endfor %>
+<% endif %>
+<% if skills %>
+\section*{Skills}
+<% for s in skills %>
+\textbf{<< s.category >>:} << s.names >>\\
+<% endfor %>
+<% endif %>
+\end{document}

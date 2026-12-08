@@ -1,25 +1,56 @@
 name: Weekly
 
-# Discover / harvest / archive steps arrive in M2/M3. For now this only keeps
-# the repo active so GitHub does not disable scheduled workflows after 60 days.
+# Harvest boards from the list sources, refresh the YC company list, discover boards for companies
+# without one, then commit the data files plus a heartbeat (so GitHub never disables the schedules).
 on:
   schedule:
     - cron: '0 8 * * 0'
   workflow_dispatch:
 
+# Shares the group with the pollers so nothing reads data/ats_boards.csv mid-commit.
+concurrency:
+  group: jobbot-writer
+  cancel-in-progress: false
+
 jobs:
-  heartbeat:
+  weekly:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 120
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Write heartbeat
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      # The next three steps all rewrite data/ats_boards.csv, so they run in order, never in parallel.
+      - name: Harvest boards from list sources
+        continue-on-error: true
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: python -m scripts.harvest_boards
+      - name: Refresh YC companies
+        continue-on-error: true
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: python -c "from jobbot.sources import yc; print(yc.refresh_companies())"
+      - name: Discover boards (incremental, 30-day cache)
+        continue-on-error: true
+        timeout-minutes: 60
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: python -m scripts.discover_ats --max-companies 600
+      - name: Commit data and heartbeat
+        if: ${{ always() }}
         run: |
           date -u +%Y-%m-%d > .github/heartbeat
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .github/heartbeat
-          git commit -m "Heartbeat $(cat .github/heartbeat)" || exit 0
+          git add .github/heartbeat data/ats_boards.csv data/yc_companies.csv data/discovery_cache.json
+          git commit -m "Weekly: boards, YC list, discovery cache $(cat .github/heartbeat)" || exit 0
+          git pull --rebase
           git push

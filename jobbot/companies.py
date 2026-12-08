@@ -27,6 +27,15 @@ def load_companies(path: Path = config.COMPANIES_FILE) -> list[dict]:
     } for r in rows]
 
 
+def load_yc_companies(path: Path = config.DATA_DIR / "yc_companies.csv") -> list[dict]:
+    """Rows of yc_companies.csv (name, batch, ...); [] if the file hasn't been generated."""
+    if not Path(path).exists():
+        return []
+    with open(path, encoding="utf-8", newline="") as f:
+        return [{k: (v or "").strip() for k, v in r.items()} for r in csv.DictReader(f)
+                if (r.get("name") or "").strip()]
+
+
 class CompanyMatcher:
     """
     Whole-word company matching against the master list, built once.
@@ -38,7 +47,12 @@ class CompanyMatcher:
         ("Capital One" ⊆ "Capital One Financial").
     """
 
-    def __init__(self, rows: list[dict]):
+    def __init__(self, rows: list[dict], yc_rows: list[dict] | None = None):
+        self._yc: dict[str, str] = {}
+        for y in yc_rows or []:
+            n = normalize_company(y.get("name", ""))
+            if n:
+                self._yc.setdefault(n, y.get("batch", "") or "YC")
         self._category: dict[str, str] = {}
         priority = []
         for r in rows:
@@ -77,6 +91,10 @@ class CompanyMatcher:
         m = self._canonical_re.search(norm)
         return m.group(0) if m else norm
 
+    def yc_batch(self, company: str) -> str:
+        """Batch of a YC company ("Winter 2012"), "" if not one. EXACT normalized-name match only."""
+        return self._yc.get(normalize_company(company or ""), "")
+
     def category(self, company: str) -> str:
         return self._category.get(self.canonical(company), "")
 
@@ -86,6 +104,6 @@ class CompanyMatcher:
 
 @lru_cache(maxsize=1)
 def get_matcher() -> CompanyMatcher:
-    m = CompanyMatcher(load_companies())
-    print(f"✅ Company list ready: {m.size} companies.", flush=True)
+    m = CompanyMatcher(load_companies(), load_yc_companies())
+    print(f"✅ Company list ready: {m.size} companies, {len(m._yc)} YC.", flush=True)
     return m

@@ -1,0 +1,154 @@
+{
+ "offset": 0,
+ "limit": 3,
+ "totalFound": 357,
+ "content": [
+  {
+   "id": "744000165834639",
+   "name": "Staff Engineer, Wafer Quality Assurance",
+   "uuid": "acea0563-18df-461c-8b9b-51da4d4636ee",
+   "jobAdId": "25ed0e48-4377-4233-b3ac-185871481cd9",
+   "defaultJobAd": true,
+   "refNumber": "REF34396R",
+   "company": {
+    "identifier": "WesternDigital",
+    "name": "Western Digital"
+   },
+   "releasedDate": "2026-12-07T20:16:52.812Z",
+   "location": {
+    "city": "San Jose",
+    "region": "CA",
+    "country": "us",
+    "remote": false,
+    "hybrid": false,
+    "latitude": "37.33874",
+    "longitude": "-121.8852525",
+    "fullLocation": "San Jose, CA, United States"
+   },
+   "industry": {
+    "id": "computer_hardware",
+    "label": "Computer Hardware"
+   },
+   "department": {
+    "id": "16588828",
+    "label": "Global Operations & Supply Chain"
+   },
+   "function": {
+    "id": "quality_assurance",
+    "label": "Quality Assurance"
+   },
+   "typeOfEmployment": {
+    "id": "permanent",
+    "label": "Full-time"
+   },
+   "experienceLevel": {
+    "id": "mid_senior_level",
+    "label": "Mid-Senior Level"
+   },
+   "visibility": "PUBLIC",
+   "ref": "https://api.smartrecruiters.com/v1/companies/WesternDigital/postings/744000165834639",
+   "language": {
+    "code": "en",
+    "label": "English",
+    "labelNative": "English (US)"
+   }
+  },
+  {
+   "id": "744000165830022",
+   "name": "Equipment Maintenance Technician, Wafer Manufacturing (Night Shift) - Wed-Fri & alternating Sat 5pm-5am",
+   "uuid": "f87670c2-611c-4b01-a361-d1eadc1b6cd7",
+   "jobAdId": "ed964849-b970-43c0-80fd-e5e07c7c88fe",
+   "defaultJobAd": true,
+   "refNumber": "REF35093O",
+   "company": {
+    "identifier": "WesternDigital",
+    "name": "Western Digital"
+   },
+   "releasedDate": "2026-12-07T19:42:28.429Z",
+   "location": {
+    "city": "Fremont",
+    "region": "CA",
+    "country": "us",
+    "remote": false,
+    "hybrid": false,
+    "latitude": "37.5485396",
+    "longitude": "-121.988583",
+    "fullLocation": "Fremont, CA, United States"
+   },
+   "industry": {
+    "id": "computer_hardware",
+    "label": "Computer Hardware"
+   },
+   "department": {
+    "id": "16588828",
+    "label": "Global Operations & Supply Chain"
+   },
+   "function": {
+    "id": "manufacturing",
+    "label": "Manufacturing"
+   },
+   "typeOfEmployment": {
+    "id": "permanent",
+    "label": "Full-time"
+   },
+   "experienceLevel": {
+    "id": "mid_senior_level",
+    "label": "Mid-Senior Level"
+   },
+   "visibility": "PUBLIC",
+   "ref": "https://api.smartrecruiters.com/v1/companies/WesternDigital/postings/744000165830022",
+   "language": {
+    "code": "en",
+    "label": "English",
+    "labelNative": "English (US)"
+   }
+  },
+  {
+   "id": "744000165826245",
+   "name": "Equipment Maintenance Technician, Wafer Manufacturing (Night Shift) - Sun-Tues & alternating Sat 7pm-7:30am",
+   "uuid": "a9bf47f9-fe37-441e-bb83-46140c97424b",
+   "jobAdId": "339d62d8-9697-40c1-9514-80efbf864b4a",
+   "defaultJobAd": true,
+   "refNumber": "REF34695U",
+   "company": {
+    "identifier": "WesternDigital",
+    "name": "Western Digital"
+   },
+   "releasedDate": "2026-12-07T19:37:35.305Z",
+   "location": {
+    "city": "San Jose",
+    "region": "CA",
+    "country": "us",
+    "remote": false,
+    "hybrid": false,
+    "latitude": "37.33874",
+    "longitude": "-121.8852525",
+    "fullLocation": "San Jose, CA, United States"
+   },
+   "industry": {
+    "id": "computer_hardware",
+    "label": "Computer Hardware"
+   },
+   "department": {},
+   "function": {
+    "id": "manufacturing",
+    "label": "Manufacturing"
+   },
+   "typeOfEmployment": {
+    "id": "permanent",
+    "label": "Full-time"
+   },
+   "experienceLevel": {
+    "id": "mid_senior_level",
+    "label": "Mid-Senior Level"
+   },
+   "visibility": "PUBLIC",
+   "ref": "https://api.smartrecruiters.com/v1/companies/WesternDigital/postings/744000165826245",
+   "language": {
+    "code": "en",
+    "label": "English",
+    "labelNative": "English (US)"
+   }
+  }
+ ]
+}

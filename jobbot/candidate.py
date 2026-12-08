@@ -1,0 +1,252 @@
+"""Loaders and validators for the candidate files (profile, master resume, variants, targets).
+
+The directory comes from env JOBBOT_CANDIDATE_DIR (default <repo>/candidate, git-ignored).
+Tests point it at candidate.example/. Every loader raises CandidateError with a clear message.
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+ENV_VAR = "JOBBOT_CANDIDATE_DIR"
+VARIANT_KEYS = ("ml", "as", "swe", "ds")
+
+TARGET_DEFAULTS: dict[str, Any] = {
+    "rate_max_per_day": 60,
+    "tailor_top_n": 25,
+    "apply_max_per_day": 25,
+    "per_company_per_30d": 2,
+    "max_age_days": 21,
+    "coverage_nice_threshold": 0.7,
+    "reword_min_priority": 0.75,
+    "outreach_min_priority": 0.7,
+    "reword_enabled": False,
+    "pay_floor_usd": 110000,
+    "pay_stretch_usd": 200000,
+    "pay_floor_by_currency": {},
+    "regions": ["us", "europe"],
+    "manual_top_n": 5,
+    "auto_submit_ats": [],
+    "blocklist": [],
+    "company_tiers": {},
+    "weights": {"fit": 0.45, "pay": 0.25, "recency": 0.20, "tier": 0.10},
+    "hunter": {"min_confidence": 80, "max_lookups_per_day": 25},
+}
+_NUMERIC = (
+    "rate_max_per_day", "tailor_top_n", "apply_max_per_day", "per_company_per_30d", "max_age_days",
+    "coverage_nice_threshold", "reword_min_priority", "outreach_min_priority", "pay_floor_usd",
+    "pay_stretch_usd", "manual_top_n",
+)
+_LISTS = ("regions", "auto_submit_ats", "blocklist")
+_DICTS = ("pay_floor_by_currency", "company_tiers", "weights", "hunter")
+
+
+class CandidateError(Exception):
+    """A candidate file is missing or invalid."""
+
+
+def candidate_dir() -> Path:
+    raw = os.environ.get(ENV_VAR, "").strip()
+    return Path(raw).expanduser() if raw else ROOT / "candidate"
+
+
+def _path(name: str) -> Path:
+    return candidate_dir() / name
+
+
+def load_text(name: str) -> str:
+    """Contents of a Markdown file (e.g. 'resume_guide.md') in the candidate dir."""
+    path = _path(name)
+    if not path.is_file():
+        raise CandidateError(f"{path} not found")
+    return path.read_text(encoding="utf-8")
+
+
+def _load_yaml(name: str, optional: bool = False) -> dict:
+    path = _path(name)
+    if not path.is_file():
+        if optional:
+            return {}
+        raise CandidateError(f"{path} not found (set {ENV_VAR} or create candidate/)")
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise CandidateError(f"{name}: invalid YAML: {exc}") from exc
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise CandidateError(f"{name}: top level must be a mapping")
+    return data
+
+
+def _require(data: dict, keys: tuple[str, ...], where: str) -> None:
+    missing = [k for k in keys if data.get(k) in (None, "")]
+    if missing:
+        raise CandidateError(f"{where}: missing {', '.join(missing)}")
+
+
+# ── profile ──────────────────────────────────────────────────────────────────
+def load_profile() -> dict:
+    data = _load_yaml("profile.yaml")
+    _require(data, ("name", "email", "location", "education", "work_authorization"), "profile.yaml")
+    if not isinstance(data["education"], list) or not data["education"]:
+        raise CandidateError("profile.yaml: education must be a non-empty list")
+    for i, edu in enumerate(data["education"]):
+        _require(edu, ("school", "degree"), f"profile.yaml education[{i}]")
+    wa = data["work_authorization"]
+    if not isinstance(wa, dict):
+        raise CandidateError("profile.yaml: work_authorization must be a mapping")
+    for region in ("us", "europe"):
+        if not isinstance(wa.get(region), dict):
+            raise CandidateError(f"profile.yaml: work_authorization.{region} is required")
+    data.setdefault("links", {})
+    eeo = data.setdefault("eeo", {})
+    for key in ("gender", "race", "veteran", "disability"):
+        eeo.setdefault(key, "decline")
+    sal = data.setdefault("salary_answer", {"text": ""})
+    if not isinstance(sal, dict) or "text" not in sal:
+        raise CandidateError("profile.yaml: salary_answer needs a text field")
+    return data
+
+
+# ── master resume ────────────────────────────────────────────────────────────
+def _check_bullets(owner: dict, where: str, prefix: str, index: dict, source: str) -> None:
+    bullets = owner.get("bullets") or []
+    if not isinstance(bullets, list):
+        raise CandidateError(f"{where}: bullets must be a list")
+    for b in bullets:
+        _require(b, ("id", "text"), f"{where} bullet")
+        bid = b["id"]
+        _register(index, bid, {"kind": "bullet", "parent": owner["id"], "source": source, **b}, prefix)
+        b.setdefault("tags", [])
+        b.setdefault("metrics", [])
+        for m in b["metrics"]:
+            if m not in b["text"]:
+                raise CandidateError(f"{bid}: metric {m!r} is not an exact substring of the bullet text")
+
+
+def _register(index: dict, item_id: str, entry: dict, prefix: str) -> None:
+    if item_id in index:
+        raise CandidateError(f"duplicate id {item_id!r}")
+    if prefix and not str(item_id).startswith(prefix):
+        raise CandidateError(f"id {item_id!r} must start with {prefix!r}")
+    index[item_id] = entry
+
+
+def _validate_resume_file(data: dict, name: str, prefix: str, index: dict) -> dict:
+    source = "supplement" if prefix else "master"
+    out = {"roles": [], "projects": [], "skills": [], "education": data.get("education", [])}
+    for section, fields in (("roles", ("id", "company", "title")), ("projects", ("id", "name"))):
+        items = data.get(section) or []
+        if not isinstance(items, list):
+            raise CandidateError(f"{name}: {section} must be a list")
+        for item in items:
+            _require(item, fields, f"{name} {section}")
+            _register(index, item["id"], {"kind": section[:-1], "source": source, **item}, prefix)
+            _check_bullets(item, f"{name} {item['id']}", prefix, index, source)
+            out[section].append(item)
+    skills = data.get("skills") or []
+    if not isinstance(skills, list):
+        raise CandidateError(f"{name}: skills must be a list")
+    for sk in skills:
+        _require(sk, ("id", "name"), f"{name} skills")
+        sk.setdefault("aliases", [])
+        sk.setdefault("category", "")
+        _register(index, sk["id"], {"kind": "skill", "source": source, **sk}, prefix)
+        out["skills"].append(sk)
+    return out
+
+
+def load_master() -> dict:
+    """Master + supplement merged: {roles, projects, skills, education, index}.
+
+    index maps every id (role, project, bullet, skill) to its record; bullet records carry
+    kind="bullet", parent, source ("master"|"supplement"). Supplement ids must start with "sup-".
+    """
+    index: dict[str, dict] = {}
+    master = _validate_resume_file(_load_yaml("resume_master.yaml"), "resume_master.yaml", "", index)
+    if not (master["roles"] or master["projects"]):
+        raise CandidateError("resume_master.yaml: needs at least one role or project")
+    sup_data = _load_yaml("supplement.yaml", optional=True)
+    sup = _validate_resume_file(sup_data, "supplement.yaml", "sup-", index)
+    merged = {
+        "roles": master["roles"] + sup["roles"],
+        "projects": master["projects"] + sup["projects"],
+        "skills": master["skills"] + sup["skills"],
+        "education": master["education"],
+        "index": index,
+    }
+    return copy.deepcopy(merged)
+
+
+def load_variants() -> dict:
+    """{ml|as|swe|ds: {title, summary, sections: {experience, projects, skills}}}; ids checked against master."""
+    data = _load_yaml("variants.yaml")
+    variants = data.get("variants")
+    if not isinstance(variants, dict) or not variants:
+        raise CandidateError("variants.yaml: needs a 'variants' mapping")
+    index = load_master()["index"]
+    for key in VARIANT_KEYS:
+        if key not in variants:
+            raise CandidateError(f"variants.yaml: missing variant {key!r}")
+    for key, v in variants.items():
+        _require(v, ("title",), f"variants.yaml {key}")
+        v.setdefault("summary", "")
+        sections = v.setdefault("sections", {})
+        for sec, kind in (("experience", "bullet"), ("projects", "bullet"), ("skills", "skill")):
+            ids = sections.setdefault(sec, [])
+            if not isinstance(ids, list):
+                raise CandidateError(f"variants.yaml {key}.{sec}: must be a list of ids")
+            for item_id in ids:
+                entry = index.get(item_id)
+                if entry is None:
+                    raise CandidateError(f"variants.yaml {key}.{sec}: unknown id {item_id!r}")
+                if entry["kind"] != kind:
+                    raise CandidateError(
+                        f"variants.yaml {key}.{sec}: {item_id!r} is a {entry['kind']}, expected {kind}"
+                    )
+            if len(set(ids)) != len(ids):
+                raise CandidateError(f"variants.yaml {key}.{sec}: duplicate ids")
+    return variants
+
+
+def load_targets() -> dict:
+    """targets.yaml over TARGET_DEFAULTS (nested dicts merged one level), validated."""
+    data = _load_yaml("targets.yaml", optional=True)
+    out = copy.deepcopy(TARGET_DEFAULTS)
+    for key, value in data.items():
+        if isinstance(out.get(key), dict) and isinstance(value, dict):
+            out[key].update(value)
+        else:
+            out[key] = value
+    for key in _NUMERIC:
+        if isinstance(out[key], bool) or not isinstance(out[key], (int, float)):
+            raise CandidateError(f"targets.yaml: {key} must be a number")
+        if out[key] < 0:
+            raise CandidateError(f"targets.yaml: {key} must not be negative")
+    for key in _LISTS:
+        if out[key] is None:
+            out[key] = []
+        if not isinstance(out[key], list):
+            raise CandidateError(f"targets.yaml: {key} must be a list")
+    for key in _DICTS:
+        if out[key] is None:
+            out[key] = {}
+        if not isinstance(out[key], dict):
+            raise CandidateError(f"targets.yaml: {key} must be a mapping")
+    if not isinstance(out["reword_enabled"], bool):
+        raise CandidateError("targets.yaml: reword_enabled must be true or false")
+    bad = [r for r in out["regions"] if r not in ("us", "europe")]
+    if bad:
+        raise CandidateError(f"targets.yaml: unknown regions {bad} (use us, europe)")
+    if out["pay_stretch_usd"] < out["pay_floor_usd"]:
+        raise CandidateError("targets.yaml: pay_stretch_usd must be >= pay_floor_usd")
+    if abs(sum(out["weights"].values()) - 1.0) > 0.01:
+        raise CandidateError("targets.yaml: weights must sum to 1.0")
+    return out

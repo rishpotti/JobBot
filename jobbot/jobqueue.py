@@ -1,0 +1,730 @@
+"""
+Deterministic work on the Google Sheet between pipeline stages (export, ratings import, claim,
+finish, expire, archive, outreach). The CLI lives in scripts/sheet.py.
+
+Every write goes through `Tab.set` + `Tab.flush`: one `batch_update` of exact cell ranges looked up
+by header name, so a stage never rewrites cells it doesn't own.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from urllib.parse import urlparse
+
+from jobbot import filters
+from jobbot.sinks import sheet as sink
+
+ROOT = Path(__file__).resolve().parent.parent
+BATCH = 200
+
+DEFAULTS = {
+    "rate_max_per_day": 60, "apply_max_per_day": 25, "per_company_per_30d": 2, "max_age_days": 21,
+    "outreach_min_priority": 0.7, "pay_floor_usd": 110000, "pay_stretch_usd": 200000,
+    "pay_floor_by_currency": {}, "pay_stretch_by_currency": {}, "regions": ["us", "europe"],
+    "manual_top_n": 5, "blocklist": [], "company_tiers": {},
+    "weights": {"fit": 0.45, "pay": 0.25, "recency": 0.20, "tier": 0.10},
+}
+TIER_NAMES = {"priority": 1.0, "yc": 0.8, "listed": 0.6, "list": 0.6, "size": 0.5, "unlisted": 0.4}
+PREFERRED_ATS = ("greenhouse", "lever", "ashby")
+RATE_STATUSES = {"skip", "rated", "ready"}
+RATABLE_FROM = {"", "new", "rated"}
+RECLAIM_HOURS = 2
+ARCHIVE_DAYS = 30
+CLAIM_POOL = 30
+JD_CAP = 2400
+
+
+# ── helpers ──────────────────────────────────────────────────────────────────
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def iso(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_ts(value) -> datetime | None:
+    s = str(value or "").strip()
+    if not s:
+        return None
+    s = s.replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        try:
+            dt = datetime.fromisoformat(s[:10])
+        except ValueError:
+            return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+def get_targets() -> dict:
+    from jobbot import candidate
+
+    return {**DEFAULTS, **(candidate.load_targets() or {})}
+
+
+def get_guard():
+    from scripts.posting_guard import guard
+
+    return guard
+
+
+def num(value) -> float | None:
+    s = str(value if value is not None else "").replace(",", "").replace("$", "").strip()
+    try:
+        return float(s) if s else None
+    except ValueError:
+        return None
+
+
+def truthy(value) -> bool:
+    return str(value).strip().lower() in ("true", "1", "yes")
+
+
+def join_list(value) -> str:
+    if isinstance(value, (list, tuple)):
+        return "; ".join(str(v) for v in value)
+    return "" if value is None else str(value)
+
+
+class Tab:
+    """Header-addressed view of a worksheet with batched, cell-exact writes."""
+
+    def __init__(self, ws):
+        self.ws = ws
+        values = ws.get_all_values()
+        self.header = [str(h).strip() for h in (values[0] if values else [])]
+        self.index = {h: i for i, h in enumerate(self.header) if h}
+        self.rows: list[dict] = []
+        for n, raw in enumerate(values[1:], start=2):
+            if not any(str(c).strip() for c in raw):
+                continue
+            rec = {h: (raw[i] if i < len(raw) else "") for h, i in self.index.items()}
+            rec["_row"] = n
+            self.rows.append(rec)
+        self.updates: list[dict] = []
+
+    def set(self, row: dict | int, col: str, value) -> None:
+        if col not in self.index:
+            raise KeyError(f"column {col!r} not in tab {self.ws.title!r}")
+        n = row["_row"] if isinstance(row, dict) else row
+        if isinstance(row, dict):
+            row[col] = value
+        self.updates.append({"range": sink._cell(n, self.index[col] + 1), "values": [[value]]})
+
+    def flush(self, dry_run: bool = False) -> int:
+        count = len(self.updates)
+        if count and not dry_run:
+            for i in range(0, count, BATCH):
+                self.ws.batch_update(self.updates[i : i + BATCH], value_input_option="RAW")
+        self.updates = []
+        return count
+
+
+def open_tab(sh, title: str) -> Tab | None:
+    for ws in sh.worksheets():
+        if ws.title == title:
+            return Tab(ws)
+    return None
+
+
+def need_tab(sh, title: str) -> Tab:
+    tab = open_tab(sh, title)
+    if tab is None:
+        raise RuntimeError(f"tab {title} is missing; run the scraper once (ensure_tabs)")
+    return tab
+
+
+def append_rows(sh, title: str, records: list[dict], columns: list[str], dry_run: bool) -> int:
+    """Appends records to a tab by its header names."""
+    if not records or dry_run:
+        return len(records)
+    tab = need_tab(sh, title)
+    header = tab.header or columns
+    rows = [[sink._cell_value(r.get(c)) for c in header] for r in records]
+    for i in range(0, len(rows), BATCH):
+        tab.ws.append_rows(rows[i : i + BATCH], value_input_option="RAW", table_range="A1")
+    return len(rows)
+
+
+# ── scoring ──────────────────────────────────────────────────────────────────
+
+def recency_score(row: dict, at: datetime | None = None) -> float:
+    """1.0 under 24 hours old, then halving every 3 days; unknown date scores 0.5."""
+    ts = parse_ts(row.get("posted_at")) or parse_ts(row.get("scraped_at"))
+    if ts is None:
+        return 0.5
+    hours = max(0.0, ((at or now()) - ts).total_seconds() / 3600)
+    if hours < 24:
+        return 1.0
+    return 0.5 ** ((hours - 24) / 72)
+
+
+def pay_score(row: dict, targets: dict) -> float:
+    """Midpoint scaled between floor and stretch (USD, or a currency with both configured); else 0.5."""
+    lo, hi = num(row.get("salary_min")), num(row.get("salary_max"))
+    points = [v for v in (lo, hi) if v]
+    if not points:
+        return 0.5
+    mid = sum(points) / len(points)
+    cur = (str(row.get("salary_currency") or "USD").strip() or "USD").upper()
+    if cur == "USD":
+        floor, stretch = targets["pay_floor_usd"], targets["pay_stretch_usd"]
+    else:
+        floor = (targets.get("pay_floor_by_currency") or {}).get(cur)
+        stretch = (targets.get("pay_stretch_by_currency") or {}).get(cur)
+        if not floor or not stretch:
+            return 0.5
+    if stretch <= floor:
+        return 0.5
+    return max(0.0, min(1.0, (mid - floor) / (stretch - floor)))
+
+
+def tier_score(row: dict, targets: dict) -> float:
+    over = {str(k).strip().lower(): v for k, v in (targets.get("company_tiers") or {}).items()}
+    val = over.get(str(row.get("company", "")).strip().lower())
+    if val is not None:
+        return float(TIER_NAMES.get(str(val).lower(), val)) if not isinstance(val, (int, float)) else float(val)
+    if truthy(row.get("is_priority")):
+        return 1.0
+    match = str(row.get("match_type", "")).strip().lower()
+    if match == "yc":
+        return 0.8
+    return {"list": 0.6, "size": 0.5}.get(match, 0.4)
+
+
+def priority(fit10: float, row: dict, targets: dict, at: datetime | None = None) -> float:
+    w = {**DEFAULTS["weights"], **(targets.get("weights") or {})}
+    total = (
+        w["fit"] * (fit10 / 10)
+        + w["pay"] * pay_score(row, targets)
+        + w["recency"] * recency_score(row, at)
+        + w["tier"] * tier_score(row, targets)
+    )
+    return round(total, 4)
+
+
+# ── JD trimming ──────────────────────────────────────────────────────────────
+
+WANTED_HEADING = re.compile(
+    r"(requirement|qualification|responsibilit|what you.?ll (do|bring|need|be doing)|what we.?re looking for|"
+    r"you (have|bring|will)|about you|who you are|the role|in this role|skills|experience|basic|preferred|minimum)",
+    re.I,
+)
+
+
+OTHER_HEADING = re.compile(
+    r"^(about|benefits|perks|compensation|salary|why|our |life at|location|equal|diversity|how to apply|"
+    r"the team|company|who we are|what we offer|we offer|overview|summary)", re.I)
+
+
+def _is_heading(line: str) -> bool:
+    s = line.strip()
+    if not s or len(s) > 70 or s[0] in "-*•" or s.endswith((".", ",", ";")):
+        return False
+    return s.endswith(":") or bool(WANTED_HEADING.search(s) or OTHER_HEADING.search(s)) and len(s.split()) <= 7
+
+
+def trim_jd(text: str, cap: int = JD_CAP) -> str:
+    """Keeps requirements/qualifications/responsibilities sections; falls back to the opening."""
+    lines = (text or "").splitlines()
+    keep: list[str] = []
+    active = False
+    found = False
+    for line in lines:
+        if _is_heading(line):
+            active = bool(WANTED_HEADING.search(line))
+            found = found or active
+        if active and line.strip():
+            keep.append(line.strip())
+    out = "\n".join(keep) if found else re.sub(r"\n{2,}", "\n", (text or "").strip())
+    return out[:cap]
+
+
+# ── export-new ───────────────────────────────────────────────────────────────
+
+def _age_days(row: dict, at: datetime) -> float | None:
+    ts = parse_ts(row.get("posted_at")) or parse_ts(row.get("scraped_at"))
+    return None if ts is None else (at - ts).total_seconds() / 86400
+
+
+def applied_counts(sh, at: datetime, days: int = 30) -> dict[str, int]:
+    """Applied rows per company over the last `days`, Jobs and Archive together."""
+    counts: dict[str, int] = {}
+    for title in ("Jobs", "Archive"):
+        tab = open_tab(sh, title)
+        for r in tab.rows if tab else []:
+            if str(r.get("status", "")).strip().lower() != "applied":
+                continue
+            ts = parse_ts(r.get("applied_at"))
+            if ts is not None and (at - ts).days > days:
+                continue
+            key = str(r.get("company", "")).strip().lower()
+            counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def skip_reason(row: dict, targets: dict, at: datetime) -> str | None:
+    company = str(row.get("company", "")).strip().lower()
+    if any(str(b).strip().lower() in company for b in targets["blocklist"] if str(b).strip()):
+        return "blocklist"
+    location = str(row.get("location", ""))
+    region = (str(row.get("region", "")).strip().lower() or filters.location_region(location))
+    allowed = {str(r).lower() for r in targets["regions"]}
+    if not filters._is_target_location(location):
+        return "location outside US/Europe"
+    regs = {r.strip() for r in region.split(",") if r.strip()}
+    if regs and not regs & allowed:
+        return "location outside target regions"
+    age = _age_days(row, at)
+    if age is not None and age > targets["max_age_days"]:
+        return f"older than {targets['max_age_days']} days"
+    cur = (str(row.get("salary_currency") or "USD").strip() or "USD").upper()
+    top = num(row.get("salary_max")) or num(row.get("salary_min"))
+    floor = targets["pay_floor_usd"] if cur == "USD" else (targets.get("pay_floor_by_currency") or {}).get(cur)
+    if top and floor and top < floor:
+        return f"pay {int(top)} {cur} below floor {int(floor)}"
+    return None
+
+
+def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = None, guard=None) -> dict:
+    targets = targets or get_targets()
+    guard = guard or get_guard()
+    at = now()
+    jobs = need_tab(sh, "Jobs")
+    cap = targets["per_company_per_30d"]
+    done = applied_counts(sh, at)
+    cands, skipped, held = [], {}, 0
+    for r in jobs.rows:
+        if str(r.get("status", "")).strip().lower() not in ("", "new"):
+            continue
+        reason = skip_reason(r, targets, at)
+        if not reason and done.get(str(r.get("company", "")).strip().lower(), 0) >= cap:
+            reason = f"company cap {cap}/30d reached"
+        verdict = {}
+        if not reason:
+            verdict = guard(r.get("description", ""), "text")
+            if verdict.get("exit_code") == 2:
+                held += 1  # gate did not run: leave the row new, never export unscreened text
+                continue
+            if verdict.get("exit_code") == 1:
+                reason = "no posting text"
+        if reason:
+            skipped[r["job_key"]] = reason
+            jobs.set(r, "status", "skip")
+            jobs.set(r, "fit_notes", f"skip: {reason}")
+            continue
+        w = {**DEFAULTS["weights"], **targets.get("weights", {})}
+        r["_rank"] = (w["pay"] * pay_score(r, targets) + w["recency"] * recency_score(r, at)
+                      + w["tier"] * tier_score(r, targets))
+        r["_guard"] = verdict
+        cands.append(r)
+    cands.sort(key=lambda r: r["_rank"], reverse=True)
+    chosen, per_co = [], {}
+    for r in cands:
+        co = str(r.get("company", "")).strip().lower()
+        room = cap - done.get(co, 0)
+        if len(chosen) < max_n and per_co.get(co, 0) < room:
+            per_co[co] = per_co.get(co, 0) + 1
+            chosen.append(r)
+        else:
+            why = "over per-company cap" if len(chosen) < max_n else f"not in top {max_n}"
+            skipped[r["job_key"]] = why
+            jobs.set(r, "status", "skip")
+            jobs.set(r, "fit_notes", f"skip: {why}")
+    records = []
+    for r in chosen:
+        g = r["_guard"]
+        if "guard" in jobs.index:
+            jobs.set(r, "guard", g.get("verdict_line", ""))
+        records.append({
+            "job_key": r["job_key"], "company": r["company"], "title": r["title"], "location": r["location"],
+            "url": r["url"], "ats": r["ats"], "posted_at": r["posted_at"], "match_type": r["match_type"],
+            "is_priority": truthy(r["is_priority"]), "salary_min": num(r["salary_min"]),
+            "salary_max": num(r["salary_max"]), "salary_currency": r["salary_currency"], "flags": r["flags"],
+            "guard": g.get("verdict_line", ""), "description": trim_jd(g.get("clean_text", ""), JD_CAP),
+        })
+    if not dry_run:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in records), encoding="utf-8")
+    writes = jobs.flush(dry_run)
+    return {"exported": records, "skipped": skipped, "held_guard_failed": held, "cell_writes": writes}
+
+
+# ── import-ratings ───────────────────────────────────────────────────────────
+
+LIST_FIELDS = ("must_haves", "nice_to_haves", "missing_reqs")
+TEXT_FIELDS = ("fit_notes", "tailor_decision", "coverage", "resume_file", "cover_letter_file")
+
+
+def validate_rating(rec) -> str | None:
+    if not isinstance(rec, dict):
+        return "not an object"
+    if not rec.get("job_key"):
+        return "missing job_key"
+    if rec.get("status", "rated") not in RATE_STATUSES:
+        return f"bad status {rec.get('status')!r}"
+    fit = rec.get("fit_score", rec.get("fit"))
+    if fit is not None and (isinstance(fit, bool) or not isinstance(fit, (int, float)) or not 0 <= fit <= 10):
+        return "fit_score must be a number 0-10"
+    if fit is None and rec.get("status", "rated") != "ready":
+        return "missing fit_score"
+    for f in LIST_FIELDS:
+        if f in rec and not isinstance(rec[f], (list, str)):
+            return f"{f} must be a list"
+    if rec.get("tailor_decision") not in (None, "", "as_is", "swap", "reword"):
+        return "bad tailor_decision"
+    return None
+
+
+def import_ratings(sh, path: Path, dry_run: bool, targets: dict | None = None) -> dict:
+    targets = targets or get_targets()
+    jobs = need_tab(sh, "Jobs")
+    by_key = {r["job_key"]: r for r in jobs.rows}
+    ok, rejected = 0, []
+    for ln, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            rejected.append((ln, "invalid JSON"))
+            continue
+        err = validate_rating(rec)
+        row = by_key.get(rec.get("job_key")) if not err else None
+        if not err and row is None:
+            err = "unknown job_key"
+        if not err and str(row.get("status", "")).strip().lower() not in RATABLE_FROM | {"ready"}:
+            err = f"row status is {row.get('status')!r}"
+        if err:
+            rejected.append((ln, err))
+            continue
+        status = rec.get("status", "rated")
+        fit = rec.get("fit_score", rec.get("fit"))
+        if rec.get("disqualified"):
+            fit = 0
+        if fit is None:
+            fit = num(row.get("fit_score")) or 0
+        for col in LIST_FIELDS:
+            if col in rec:
+                jobs.set(row, col, join_list(rec[col]))
+        for col in TEXT_FIELDS:
+            if col in rec:
+                jobs.set(row, col, join_list(rec[col]))
+        if "notes" in rec and "fit_notes" not in rec:
+            jobs.set(row, "fit_notes", join_list(rec["notes"]))
+        jobs.set(row, "fit_score", fit)
+        jobs.set(row, "pay_score", round(pay_score(row, targets), 3))
+        jobs.set(row, "priority", priority(fit, row, targets))
+        jobs.set(row, "status", "skip" if rec.get("disqualified") and status == "rated" else status)
+        ok += 1
+    writes = jobs.flush(dry_run)
+    return {"rated": ok, "rejected": rejected, "cell_writes": writes}
+
+
+# ── claim / finish / reclaim ─────────────────────────────────────────────────
+
+def _prio(r: dict) -> float:
+    return num(r.get("priority")) or 0.0
+
+
+def pick_claim(rows: list[dict], ats: str | None, counts: dict[str, int], cap: int) -> dict | None:
+    ready = [r for r in rows if str(r.get("status", "")).strip().lower() == "ready"
+             and counts.get(str(r.get("company", "")).strip().lower(), 0) < cap]
+    if ats:
+        pool = [r for r in ready if str(r.get("ats", "")).strip().lower() == ats.lower()]
+        pool.sort(key=_prio, reverse=True)
+        return pool[0] if pool else None
+    ready.sort(key=_prio, reverse=True)
+    top = ready[:CLAIM_POOL]
+    pref = [r for r in top if str(r.get("ats", "")).strip().lower() in PREFERRED_ATS]
+    return (pref or top or [None])[0]
+
+
+def claim(sh, ats: str | None, dry_run: bool, targets: dict | None = None) -> dict | None:
+    targets = targets or get_targets()
+    at = now()
+    jobs = need_tab(sh, "Jobs")  # fresh read just before choosing
+    today = at.date().isoformat()
+    in_flight = sum(
+        1 for r in jobs.rows
+        if str(r.get("status", "")).lower() == "applying"
+        or (str(r.get("status", "")).lower() == "applied" and str(r.get("applied_at", ""))[:10] == today)
+    )
+    if in_flight >= targets["apply_max_per_day"]:
+        return None
+    row = pick_claim(jobs.rows, ats, applied_counts(sh, at), targets["per_company_per_30d"])
+    if row is None:
+        return None
+    stamp = f"claimed:{iso(at)}"
+    jobs.set(row, "status", "applying")
+    jobs.set(row, "apply_notes", stamp)
+    if not dry_run:
+        jobs.flush()
+        check = next((r for r in need_tab(sh, "Jobs").rows if r["job_key"] == row["job_key"]), None)
+        if not check or check.get("status") != "applying" or check.get("apply_notes") != stamp:
+            return None  # someone else changed it; caller can retry
+    return {k: row.get(k, "") for k in
+            ("job_key", "url", "ats", "apply_channel", "resume_file", "cover_letter_file", "fit_notes",
+             "company", "title")}
+
+
+def finish(sh, job_key: str, status: str, reason: str, confirmation: str, record_file: str,
+           notes: str, dry_run: bool) -> dict:
+    if status not in ("applied", "needs_human"):
+        raise ValueError("status must be applied or needs_human")
+    jobs = need_tab(sh, "Jobs")
+    row = next((r for r in jobs.rows if r["job_key"] == job_key), None)
+    if row is None:
+        raise LookupError(f"job_key {job_key} not found")
+    if str(row.get("status", "")).lower() in ("new", "skip", "expired", ""):
+        raise ValueError(f"row is {row.get('status')!r}; it was never claimed")
+    jobs.set(row, "status", status)
+    if status == "applied":
+        jobs.set(row, "applied_at", iso(now()))
+    if reason:
+        jobs.set(row, "needs_human_reason", reason)
+    if confirmation:
+        jobs.set(row, "confirmation", confirmation)
+    if record_file:
+        jobs.set(row, "record_file", record_file)
+    if notes:
+        old = str(row.get("apply_notes", "")).strip()
+        jobs.set(row, "apply_notes", f"{old} | {notes}" if old else notes)
+    return {"job_key": job_key, "status": status, "cell_writes": jobs.flush(dry_run)}
+
+
+def reclaim(sh, dry_run: bool) -> list[str]:
+    at = now()
+    jobs = need_tab(sh, "Jobs")
+    freed = []
+    for r in jobs.rows:
+        if str(r.get("status", "")).lower() != "applying":
+            continue
+        m = re.search(r"claimed:(\S+)", str(r.get("apply_notes", "")))
+        ts = parse_ts(m.group(1)) if m else None
+        if ts is None or at - ts > timedelta(hours=RECLAIM_HOURS):
+            jobs.set(r, "status", "ready")
+            jobs.set(r, "apply_notes", f"reclaimed:{iso(at)}")
+            freed.append(r["job_key"])
+    jobs.flush(dry_run)
+    return freed
+
+
+def reserve_manual(sh, dry_run: bool, targets: dict | None = None) -> dict:
+    """Marks today's top `manual_top_n` ready rows (by priority) manual; a same-day rerun adds nothing."""
+    targets = targets or get_targets()
+    at = now()
+    n = int(targets["manual_top_n"])
+    tag = f"manual:{at.date().isoformat()}"
+    jobs = need_tab(sh, "Jobs")
+    mine = [r for r in jobs.rows if str(r.get("apply_notes", "")).startswith(tag)]
+    room = max(0, n - len(mine))
+    ready = sorted((r for r in jobs.rows if str(r.get("status", "")).lower() == "ready"), key=_prio, reverse=True)
+    picked = ready[:room]
+    for r in picked:
+        jobs.set(r, "status", "manual")
+        jobs.set(r, "apply_notes", tag)
+    jobs.flush(dry_run)
+    return {"reserved": [{k: r.get(k, "") for k in ("job_key", "company", "title", "url", "priority")}
+                         for r in picked], "already_today": len(mine)}
+
+
+# ── questions ────────────────────────────────────────────────────────────────
+
+def add_question(sh, job_key: str, question: str, field_type: str, options: str, dry_run: bool) -> bool:
+    q = need_tab(sh, "Questions")
+    if any(r["job_key"] == job_key and r["question"].strip() == question.strip() for r in q.rows):
+        return False
+    jobs = open_tab(sh, "Jobs")
+    company = next((r["company"] for r in (jobs.rows if jobs else []) if r["job_key"] == job_key), "")
+    rec = {"asked_at": iso(now()), "job_key": job_key, "company": company, "question": question,
+           "field_type": field_type, "options": options, "answer": "", "copied_to_bank": "FALSE"}
+    append_rows(sh, "Questions", [rec], sink.QUESTIONS_COLUMNS, dry_run)
+    return True
+
+
+def bank_sync(sh, bank: Path, dry_run: bool) -> list[str]:
+    q = need_tab(sh, "Questions")
+    text = bank.read_text(encoding="utf-8") if bank.exists() else ""
+    add, copied = [], []
+    for r in q.rows:
+        if not str(r.get("answer", "")).strip() or truthy(r.get("copied_to_bank")):
+            continue
+        if r["question"].strip() not in text:
+            opts = f"\nOptions: {r['options']}" if r.get("options") else ""
+            add.append(f"## {r['question'].strip()}\n\nType: {r.get('field_type', '')}{opts}\n\n"
+                       f"Answer: {r['answer'].strip()}\n")
+        q.set(r, "copied_to_bank", "TRUE")
+        copied.append(r["question"])
+    if add and not dry_run:
+        bank.parent.mkdir(parents=True, exist_ok=True)
+        sep = "" if not text or text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
+        bank.write_text(text + sep + "\n".join(add), encoding="utf-8")
+    q.flush(dry_run)
+    return copied
+
+
+# ── expire ───────────────────────────────────────────────────────────────────
+
+CLOSED_TEXT = re.compile(
+    r"no longer (accepting|available|open)|position (has been|is) (filled|closed)|job (is )?(closed|not found)|"
+    r"this (job|position|posting) (is|has been) (closed|removed|filled)|page not found", re.I)
+
+
+def http_get(url: str) -> tuple[int, str, str]:
+    import requests
+
+    r = requests.get(url, timeout=20, allow_redirects=True, headers={"User-Agent": "Mozilla/5.0 jobbot-expire"})
+    return r.status_code, r.url, r.text[:200000]
+
+
+def _ats_api_url(url: str, ats: str) -> str | None:
+    p = urlparse(url)
+    parts = [x for x in p.path.split("/") if x]
+    if ats == "greenhouse":
+        m = re.search(r"gh_jid=(\d+)", p.query)
+        if "jobs" in parts and len(parts) >= 3:
+            return f"https://boards-api.greenhouse.io/v1/boards/{parts[0]}/jobs/{parts[parts.index('jobs') + 1]}"
+        if m and parts:
+            return None
+    if ats == "lever" and len(parts) >= 2:
+        return f"https://api.lever.co/v0/postings/{parts[0]}/{parts[1]}"
+    return None
+
+
+def is_expired(row: dict, fetch=http_get) -> bool:
+    url = str(row.get("url", "")).strip()
+    ats = str(row.get("ats", "")).strip().lower()
+    if not url:
+        return False
+    api = _ats_api_url(url, ats)
+    try:
+        if api:
+            status, _, _ = fetch(api)
+            return status in (404, 410)
+        if ats == "ashby":
+            parts = [x for x in urlparse(url).path.split("/") if x]
+            if len(parts) >= 2:
+                status, _, body = fetch(f"https://api.ashbyhq.com/posting-api/job-board/{parts[0]}")
+                return status == 200 and parts[1] not in body
+        status, final, body = fetch(url)
+    except Exception:  # network trouble is never proof of expiry
+        return False
+    if status in (404, 410) or CLOSED_TEXT.search(body or ""):
+        return True
+    a, b = urlparse(url), urlparse(final or url)
+    return a.netloc == b.netloc and len(b.path.strip("/")) < len(a.path.strip("/")) and a.path.startswith(b.path)
+
+
+def expire(sh, dry_run: bool, fetch=http_get, limit: int = 0, workers: int = 8) -> list[str]:
+    jobs = need_tab(sh, "Jobs")
+    rows = [r for r in jobs.rows if str(r.get("status", "")).lower() in ("rated", "ready")]
+    if limit:
+        rows = rows[:limit]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        flags = list(pool.map(lambda r: is_expired(r, fetch), rows))
+    dead = [r for r, f in zip(rows, flags, strict=True) if f]
+    for r in dead:
+        jobs.set(r, "status", "expired")
+    jobs.flush(dry_run)
+    return [r["job_key"] for r in dead]
+
+
+# ── archive ──────────────────────────────────────────────────────────────────
+
+def archive(sh, dry_run: bool) -> int:
+    at = now()
+    jobs = need_tab(sh, "Jobs")
+    old = []
+    for r in jobs.rows:
+        st = str(r.get("status", "")).lower()
+        if st not in ("skip", "expired", "applied"):
+            continue
+        ts = (parse_ts(r.get("applied_at")) if st == "applied" else None) or parse_ts(r.get("scraped_at"))
+        if ts is not None and (at - ts).days > ARCHIVE_DAYS:
+            old.append(r)
+    if not old or dry_run:
+        return len(old)
+    append_rows(sh, "Archive", old, sink.JOBS_COLUMNS, False)  # copy first, delete only after
+    nums = sorted((r["_row"] for r in old), reverse=True)
+    start = end = nums[0]
+    spans = []
+    for n in nums[1:]:
+        if n == start - 1:
+            start = n
+        else:
+            spans.append((start, end))
+            start = end = n
+    spans.append((start, end))
+    for s, e in spans:  # bottom-up so earlier row numbers stay valid
+        jobs.ws.delete_rows(s, e)
+    return len(old)
+
+
+# ── outreach ─────────────────────────────────────────────────────────────────
+
+def outreach_export(sh, out: Path, dry_run: bool, targets: dict | None = None) -> list[dict]:
+    targets = targets or get_targets()
+    jobs = need_tab(sh, "Jobs")
+    have = {r["job_key"] for r in (open_tab(sh, "Outreach").rows if open_tab(sh, "Outreach") else [])}
+    todo = [
+        {k: r.get(k, "") for k in ("job_key", "company", "title", "url", "priority", "is_priority", "yc_batch")}
+        for r in sorted(jobs.rows, key=_prio, reverse=True)
+        if str(r.get("status", "")).lower() in ("ready", "manual", "applying", "applied")
+        and _prio(r) >= targets["outreach_min_priority"] and r["job_key"] not in have
+    ]
+    if not dry_run:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in todo), encoding="utf-8")
+    return todo
+
+
+def outreach_import(sh, path: Path, dry_run: bool) -> dict:
+    tab = need_tab(sh, "Outreach")
+    seen = {(r["job_key"], r["profile_url"] or r["name"]) for r in tab.rows}
+    add, rejected = [], []
+    for ln, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            rejected.append((ln, "invalid JSON"))
+            continue
+        if not isinstance(rec, dict) or not rec.get("job_key") or not (rec.get("name") or rec.get("profile_url")):
+            rejected.append((ln, "needs job_key and name or profile_url"))
+            continue
+        if rec.get("channel", "linkedin") not in ("linkedin", "email"):
+            rejected.append((ln, "bad channel"))
+            continue
+        key = (rec["job_key"], rec.get("profile_url") or rec.get("name"))
+        if key in seen:
+            continue
+        seen.add(key)
+        rec = {**rec, "status": rec.get("status") or "drafted", "channel": rec.get("channel", "linkedin")}
+        sent = parse_ts(rec.get("sent_on"))
+        if sent and not rec.get("follow_up_on"):
+            rec["follow_up_on"] = (sent + timedelta(days=7)).date().isoformat()
+        add.append(rec)
+    n = append_rows(sh, "Outreach", add, sink.OUTREACH_COLUMNS, dry_run)
+    return {"added": n, "rejected": rejected}
+
+
+def followups(sh, today: date | None = None) -> list[dict]:
+    today = today or now().date()
+    tab = need_tab(sh, "Outreach")
+    out = []
+    for r in tab.rows:
+        due = parse_ts(r.get("follow_up_on"))
+        if str(r.get("status", "")).lower() == "sent" and due and due.date() <= today:
+            out.append({k: r.get(k, "") for k in
+                        ("job_key", "company", "name", "channel", "email", "sent_on", "follow_up_on",
+                         "draft_followup")})
+    return out

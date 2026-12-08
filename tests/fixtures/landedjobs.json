@@ -1,0 +1,106 @@
+[
+ {
+  "dedupeKey": "job:35326c47-eb61-43bc-8a4d-6dfca017daf9",
+  "companyId": "company_92e9a568311a3a0b5b49d3eb5d8f0748",
+  "company": "Phantom",
+  "companyDomain": "phantom.com",
+  "role": "Junior Brand Designer",
+  "applyUrl": "https://www.landed.jobs/jobs/35326c47-eb61-43bc-8a4d-6dfca017daf9?utm_source=github&utm_medium=referral&utm_campaign=github-new-grad-and-entry-level-tech-jobs&utm_content=job%3A35326c47-eb61-43bc-8a4d-6dfca017daf9",
+  "location": "\ud83c\udf10 Remote (US)",
+  "locations": [
+   "US"
+  ],
+  "remote": "remote",
+  "region": "remote",
+  "family": "design_research",
+  "level": "entry",
+  "skills": [
+   "Figma"
+  ],
+  "posted": "2026-12-01T22:16:30.141Z",
+  "companyTier": "A",
+  "companyBadges": [
+   "$3B valuation",
+   "Series C"
+  ]
+ },
+ {
+  "dedupeKey": "job:62848faa-8fca-40a0-9f2b-895056a91c30",
+  "companyId": "company_48903a64fb9cfbae281779a45706fb68",
+  "company": "Verkada",
+  "companyDomain": "verkada.com",
+  "role": "Embedded Software Engineer - University Graduate 2027",
+  "applyUrl": "https://www.landed.jobs/jobs/62848faa-8fca-40a0-9f2b-895056a91c30?utm_source=github&utm_medium=referral&utm_campaign=github-new-grad-and-entry-level-tech-jobs&utm_content=job%3A62848faa-8fca-40a0-9f2b-895056a91c30",
+  "location": "San Mateo, CA",
+  "locations": [
+   "San Mateo, CA"
+  ],
+  "remote": "",
+  "region": "us",
+  "family": "software_engineering",
+  "level": "entry",
+  "skills": [
+   "Python",
+   "Go",
+   "C++"
+  ],
+  "posted": "2026-12-01T18:04:16.000Z",
+  "companyTier": "A",
+  "companyBadges": [
+   "TrueUp Hardware 50",
+   "$5.8B valuation"
+  ]
+ },
+ {
+  "dedupeKey": "job:fc68d535-2e47-4420-8709-79e0ae1f0a97",
+  "companyId": "company_040bb560ca664e41d60bd1ed477bcc38",
+  "company": "Parallel Web Systems",
+  "companyDomain": "parallel.ai",
+  "role": "Early Career Software Engineer, Developer Experience",
+  "applyUrl": "https://www.landed.jobs/jobs/fc68d535-2e47-4420-8709-79e0ae1f0a97?utm_source=github&utm_medium=referral&utm_campaign=github-new-grad-and-entry-level-tech-jobs&utm_content=job%3Afc68d535-2e47-4420-8709-79e0ae1f0a97",
+  "location": "San Francisco, CA +2",
+  "locations": [
+   "San Francisco, CA",
+   "New York City, NY",
+   "Palo Alto, CA"
+  ],
+  "remote": "",
+  "region": "us",
+  "family": "software_engineering",
+  "level": "entry",
+  "skills": [
+   "AI agents"
+  ],
+  "posted": "2026-11-25T21:58:04.885Z",
+  "companyTier": "A",
+  "companyBadges": [
+   "TrueUp Hot 200",
+   "$2B valuation"
+  ]
+ },
+ {
+  "dedupeKey": "job:7527fc08-a5bf-4227-a40b-b7bab159d630",
+  "companyId": "company_fadb933e10d3fc3dba65bdde4c675c1d",
+  "company": "Cisco",
+  "companyDomain": "cisco.com",
+  "role": "Product Manager, Campus Switching Management Platforms (Remote)",
+  "applyUrl": "https://www.landed.jobs/jobs/7527fc08-a5bf-4227-a40b-b7bab159d630?utm_source=github&utm_medium=referral&utm_campaign=github-new-grad-and-entry-level-tech-jobs&utm_content=job%3A7527fc08-a5bf-4227-a40b-b7bab159d630",
+  "location": "\ud83c\udf10 Remote (US)",
+  "locations": [
+   "San Jose, CA"
+  ],
+  "remote": "remote",
+  "region": "remote",
+  "family": "product_management",
+  "level": "senior",
+  "skills": [
+   "Product Strategy",
+   "go"
+  ],
+  "posted": "2026-12-04T00:00:00.000Z",
+  "companyTier": "B",
+  "companyBadges": [
+   "Public"
+  ]
+ }
+]

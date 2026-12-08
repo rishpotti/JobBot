@@ -1,0 +1,126 @@
+[
+ {
+  "id": 5,
+  "name": "CircuitHub",
+  "slug": "circuithub",
+  "former_names": [],
+  "website": "https://circuithub.com",
+  "all_locations": "London, England, United Kingdom",
+  "one_liner": "On-Demand Electronics Manufacturing",
+  "team_size": 58,
+  "industry": "Industrials",
+  "subindustry": "Industrials -> Manufacturing and Robotics",
+  "launched_at": 1322045523,
+  "tags": [
+   "Hard Tech",
+   "Hardware",
+   "Robotics",
+   "Manufacturing",
+   "Automation"
+  ],
+  "tags_highlighted": [],
+  "top_company": false,
+  "isHiring": true,
+  "nonprofit": false,
+  "batch": "Winter 2012",
+  "status": "Active",
+  "industries": [
+   "Industrials",
+   "Manufacturing and Robotics"
+  ],
+  "regions": [
+   "United Kingdom",
+   "Europe",
+   "Remote",
+   "Partly Remote"
+  ],
+  "stage": "Early",
+  "partners": "Unspecified",
+  "app_video_public": false,
+  "demo_day_video_public": false,
+  "question_answers": false,
+  "url": "https://www.ycombinator.com/companies/circuithub",
+  "api": "https://yc-oss.github.io/api/batches/winter-2012/circuithub.json"
+ },
+ {
+  "id": 827,
+  "name": "Razorpay",
+  "slug": "razorpay",
+  "former_names": [],
+  "website": "https://razorpay.com",
+  "all_locations": "Bengaluru, KA, India",
+  "one_liner": "India's only full-stack financial solutions company for businesses.",
+  "team_size": 2700,
+  "industry": "Fintech",
+  "subindustry": "Fintech -> Payments",
+  "launched_at": 1416309883,
+  "tags": [
+   "Banking as a Service",
+   "Fintech",
+   "Payments",
+   "India"
+  ],
+  "tags_highlighted": [],
+  "top_company": true,
+  "isHiring": true,
+  "nonprofit": false,
+  "batch": "Winter 2015",
+  "status": "Active",
+  "industries": [
+   "Fintech",
+   "Payments"
+  ],
+  "regions": [
+   "India",
+   "South Asia",
+   "Remote",
+   "Partly Remote"
+  ],
+  "stage": "Growth",
+  "partners": "Brad",
+  "app_video_public": false,
+  "demo_day_video_public": false,
+  "question_answers": true,
+  "url": "https://www.ycombinator.com/companies/razorpay",
+  "api": "https://yc-oss.github.io/api/batches/winter-2015/razorpay.json"
+ },
+ {
+  "id": 19,
+  "name": "Rescale",
+  "slug": "rescale",
+  "former_names": [],
+  "website": "https://rescale.com",
+  "all_locations": "San Francisco, CA, USA",
+  "one_liner": "High Performance Computing Built for the Cloud",
+  "team_size": 250,
+  "industry": "B2B",
+  "subindustry": "B2B -> Engineering, Product and Design",
+  "launched_at": 1322045674,
+  "tags": [
+   "Cloud Computing"
+  ],
+  "tags_highlighted": [],
+  "top_company": false,
+  "isHiring": true,
+  "nonprofit": false,
+  "batch": "Winter 2012",
+  "status": "Active",
+  "industries": [
+   "B2B",
+   "Engineering, Product and Design"
+  ],
+  "regions": [
+   "United States of America",
+   "America / Canada",
+   "Remote",
+   "Partly Remote"
+  ],
+  "stage": "Growth",
+  "partners": "Unspecified",
+  "app_video_public": false,
+  "demo_day_video_public": false,
+  "question_answers": true,
+  "url": "https://www.ycombinator.com/companies/rescale",
+  "api": "https://yc-oss.github.io/api/batches/winter-2012/rescale.json"
+ }
+]

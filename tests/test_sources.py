@@ -64,7 +64,7 @@ def test_seed_boards_file_is_valid():
         rows = list(csv.DictReader(f))
     assert len(rows) >= 22
     assert set(common.BOARD_COLUMNS) == set(rows[0])
-    assert {r["ats"] for r in rows} <= {"greenhouse", "lever", "ashby"}
+    assert {r["ats"] for r in rows} <= {"greenhouse", "lever", "ashby", "workday", "smartrecruiters", "workable"}
     assert common.load_boards(ats="greenhouse")
 
 
@@ -75,7 +75,7 @@ def test_greenhouse_fetch(monkeypatch):
     patch_get(monkeypatch, greenhouse, FakeResp(load("greenhouse_list.json")), calls)
     jobs = greenhouse.fetch({"company": "Anthropic", "slug_or_tenant": "anthropic"})
     assert calls[0][0].endswith("/boards/anthropic/jobs")
-    assert calls[0][1]["params"] == {"content": "true"}
+    assert "params" not in calls[0][1]          # light list: no content=true
     raw = load("greenhouse_list.json")["jobs"]
     assert len(jobs) == len(raw)
     j = jobs[0]
@@ -84,8 +84,7 @@ def test_greenhouse_fetch(monkeypatch):
     assert j["company"] == "Anthropic" and j["location"] == raw[0]["location"]["name"]
     assert j["posted_at"] == raw[0]["first_published"][:10]
     assert j["url"] == raw[0]["absolute_url"]
-    assert "<" not in j["description"] and "&lt;" not in j["description"]
-    assert j["description"]
+    assert j["description"] == ""               # filled later by fetch_detail
 
 
 def test_greenhouse_posted_at_falls_back_to_updated():
@@ -100,11 +99,13 @@ def test_greenhouse_posted_at_falls_back_to_updated():
         gh.http_get = orig
 
 
-def test_greenhouse_enrich_pay(monkeypatch):
+def test_greenhouse_fetch_detail(monkeypatch):
     calls = []
     patch_get(monkeypatch, greenhouse, FakeResp(load("greenhouse_detail_pay.json")), calls)
     job = common.make_job(source="greenhouse", board="anthropic", native_key="greenhouse:5471539008")
-    greenhouse.enrich_pay(job)
+    assert greenhouse.fetch_detail(job) is True
+    assert job["description"] and "<" not in job["description"] and "&lt;" not in job["description"]
+    assert job["posted_at"] == "2026-11-04"
     assert calls[0][0].endswith("/boards/anthropic/jobs/5471539008")
     assert calls[0][1]["params"] == {"pay_transparency": "true"}
     assert (job["salary_min"], job["salary_max"]) == (270000, 345000)
@@ -124,17 +125,91 @@ def test_greenhouse_parse_pay_prefers_usd_and_hourly():
     assert greenhouse.parse_pay({"pay_input_ranges": []}) == {}
 
 
-def test_greenhouse_enrich_pay_failure_is_silent(monkeypatch):
+def test_greenhouse_fetch_detail_failure_is_silent(monkeypatch):
     patch_get(monkeypatch, greenhouse, FakeResp(status=404))
     job = common.make_job(board="x", native_key="greenhouse:1")
-    greenhouse.enrich_pay(job)
+    assert greenhouse.fetch_detail(job) is False
     assert job["salary_min"] is None
+    greenhouse.enrich_pay(job)                  # deprecated alias
 
     def boom(*a, **k):
         raise OSError("down")
     monkeypatch.setattr(greenhouse, "http_get", boom)
-    greenhouse.enrich_pay(job)
+    assert greenhouse.fetch_detail(job) is False
     assert job["salary_min"] is None
+    monkeypatch.setattr(greenhouse, "http_get", lambda *a, **k: FakeResp(status=429))
+    with pytest.raises(common.RateLimited):
+        greenhouse.fetch_detail(job)
+
+
+# ── fetch_boards / throttle ──────────────────────────────────────────────────
+
+class _Log:
+    def __init__(self):
+        self.sources, self.errors = {}, []
+
+    def source(self, name, n):
+        self.sources[name] = self.sources.get(name, 0) + n
+
+    def error(self, msg):
+        self.errors.append(msg)
+
+
+class _Mod:
+    def __init__(self, fn):
+        self.fetch = fn
+
+
+def test_fetch_boards_collects_errors_and_counts():
+    def gh(board):
+        if board["slug_or_tenant"] == "bad":
+            raise RuntimeError("boom")
+        return [common.make_job(title=board["slug_or_tenant"])]
+    boards = [{"ats": "greenhouse", "slug_or_tenant": s} for s in ("a", "bad", "c")]
+    boards += [{"ats": "lever", "slug_or_tenant": "l"}, {"ats": "icims", "slug_or_tenant": "z"}]
+    log = _Log()
+    mods = {"greenhouse": _Mod(gh), "lever": _Mod(lambda b: [common.make_job(title="L")])}
+    rows = common.fetch_boards(boards, mods, log)
+    assert [r["title"] for r in rows] == ["a", "c", "L"]       # board order preserved
+    assert log.sources == {"greenhouse": 2, "lever": 1}
+    assert len(log.errors) == 1 and "greenhouse/bad" in log.errors[0] and "boom" in log.errors[0]
+
+
+def test_fetch_boards_empty():
+    log = _Log()
+    assert common.fetch_boards([], {}, log) == []
+    assert log.sources == {}
+
+
+def test_host_throttle_caps_in_flight_and_spaces_requests(monkeypatch):
+    import threading
+    import time
+
+    monkeypatch.setattr(common.config, "HTTP_MIN_INTERVAL", 0.05)
+    common._next_slot.clear()
+    common._host_sems.clear()
+    state = {"now": 0, "peak": 0}
+    stamps = []
+    lock = threading.Lock()
+
+    def fake_request(self, method, url, **kw):
+        with lock:
+            state["now"] += 1
+            state["peak"] = max(state["peak"], state["now"])
+            stamps.append(time.monotonic())
+        time.sleep(0.2)
+        with lock:
+            state["now"] -= 1
+        return object()
+    monkeypatch.setattr(common.requests.Session, "request", fake_request)
+    threads = [threading.Thread(target=common.http_get, args=("https://h.example/x",)) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert state["peak"] == 2
+    stamps.sort()
+    assert all(b - a >= 0.04 for a, b in zip(stamps, stamps[1:], strict=False))
 
 
 # ── lever ────────────────────────────────────────────────────────────────────

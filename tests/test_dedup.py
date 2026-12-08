@@ -38,6 +38,29 @@ def test_canonical_url():
     ("https://acme.wd5.myworkdayjobs.com/en-US/External/job/Austin-TX/ML-Engineer_R-1234-1",
      "workday:acme:R-1234"),
     ("https://acme.wd1.myworkdayjobs.com/Site/job/Remote/Data-Scientist_jr99", "workday:acme:JR99"),
+    # real Workday shapes seen in SimplifyJobs links
+    ("https://fiserv.wd5.myworkdayjobs.com/ext/job/Washington-District-of-Columbia/Data-Science-Analyst_R-10385822",
+     "workday:fiserv:R-10385822"),
+    ("https://q2ebanking.wd5.myworkdayjobs.com/Q2/job/Austin-TX/Associate-Data-Migration-Engineer_REQ-12456",
+     "workday:q2ebanking:REQ-12456"),
+    ("https://globalhr.wd5.myworkdayjobs.com/fr-CA/Private/job/US-IA-CEDAR-RAPIDS/Software-Engineer-II_01830547-1",
+     "workday:globalhr:01830547"),
+    ("https://mmc.wd1.myworkdayjobs.com/en-US/MMC/job/Dublin/Graduate-Analyst_R_345697", "workday:mmc:R_345697"),
+    ("https://wellington.wd5.myworkdayjobs.com/external/job/Technology-Associate-Programme_R92580-2",
+     "workday:wellington:R92580"),
+    ("https://busey.wd503.myworkdayjobs.com/busey/job/Tomahawk/Data-Analyst_JR102185", "workday:busey:JR102185"),
+    ("https://accenture.wd103.myworkdayjobs.com/AccentureCareers/job/Leeds/Data---AI-Engineer_R00355262",
+     "workday:accenture:R00355262"),
+    ("https://wd5.myworkdaysite.com/recruiting/microchiphr/External/job/NY---Hauppauge/Engineer-I_R1632-26",
+     "workday:microchiphr:R1632"),
+    ("https://acme.wd5.myworkdayjobs.com/S/job/L/Foo_REQ-2026-17966", "workday:acme:REQ-2026-17966"),
+    ("https://acme.wd5.myworkdayjobs.com/S/job/L/Foo_R-15991", "workday:acme:R-15991"),
+    ("https://acme.wd5.myworkdayjobs.com/S/job/L/Foo_R0047694-1", "workday:acme:R0047694"),
+    ("https://wd5.myworkdaysite.com/en-US/recruiting/guidewire/external/job/US-Exton-PA/Senior-SWE_JR_14101",
+     "workday:guidewire:JR_14101"),
+    ("https://wd1.myworkdaysite.com/recruiting/wf/WellsFargoJobs/job/CITY-OF-LONDON/Trading-Associate_R-540211",
+     "workday:wf:R-540211"),
+    ("https://acme.wd5.myworkdayjobs.com/External/job/Some-Title-Without-Req", ""),
     ("https://www.linkedin.com/jobs/view/3812345678/?trk=x", "linkedin:3812345678"),
     ("https://www.linkedin.com/jobs/view/ml-engineer-at-acme-3812345678", "linkedin:3812345678"),
     ("https://www.indeed.com/viewjob?jk=abc123def", "indeed:abc123def"),
@@ -52,6 +75,7 @@ def test_detect_ats():
     assert dedup.detect_ats("https://boards.greenhouse.io/a/jobs/1") == "greenhouse"
     assert dedup.detect_ats("https://jobs.lever.co/a/b") == "lever"
     assert dedup.detect_ats("https://a.wd1.myworkdayjobs.com/x") == "workday"
+    assert dedup.detect_ats("https://wd5.myworkdaysite.com/recruiting/t/s/job/x_R1") == "workday"
     assert dedup.detect_ats("https://example.com/x?gh_jid=5") == "greenhouse"
     assert dedup.detect_ats("https://example.com/x") == ""
     assert dedup.detect_ats("") == ""

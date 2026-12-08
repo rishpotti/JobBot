@@ -2,7 +2,8 @@ name: ATS poll
 
 on:
   schedule:
-    - cron: '0 */2 * * *'
+    - cron: '0 */2 * * *'    # fast ATS set
+    - cron: '30 */6 * * *'   # Workday (slow: ~500 tenants, 7 search terms each)
   workflow_dispatch:
 
 concurrency:
@@ -10,9 +11,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ats:
+  ats_fast:
+    if: ${{ github.event.schedule != '30 */6 * * *' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,4 +34,29 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
           JOBS_SHEET_ID:        ${{ secrets.JOBS_SHEET_ID }}
           PYTHONUNBUFFERED:     "1"
-        run: python job_bot.py --mode ats
+        run: python job_bot.py --mode ats --ats greenhouse,lever,ashby,smartrecruiters,workable
+
+  ats_workday:
+    if: ${{ github.event.schedule == '30 */6 * * *' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Poll ATS boards
+        env:
+          EMAIL_USER:           ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS:           ${{ secrets.EMAIL_PASS }}
+          EMAIL_RECEIVER:       ${{ secrets.EMAIL_RECEIVER }}
+          SUPABASE_URL:         ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          GOOGLE_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
+          JOBS_SHEET_ID:        ${{ secrets.JOBS_SHEET_ID }}
+          PYTHONUNBUFFERED:     "1"
+        run: python job_bot.py --mode ats --ats workday

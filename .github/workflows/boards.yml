@@ -48,7 +48,7 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
           JOBS_SHEET_ID:        ${{ secrets.JOBS_SHEET_ID }}
           PYTHONUNBUFFERED:     "1"
-        run: python job_bot.py --mode boards --slot ${{ steps.slot.outputs.slot }}
+        run: python job_bot.py --mode boards,lists --slot ${{ steps.slot.outputs.slot }}
       - name: Morning digest
         if: ${{ always() && steps.slot.outputs.slot == '1' }}
         env:

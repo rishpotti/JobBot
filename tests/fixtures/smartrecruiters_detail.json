@@ -1,0 +1,79 @@
+{
+ "id": "744000165834639",
+ "name": "Staff Engineer, Wafer Quality Assurance",
+ "uuid": "acea0563-18df-461c-8b9b-51da4d4636ee",
+ "jobId": "8ed4fecd-3a8d-4f64-bbed-a9d35435aae8",
+ "jobAdId": "25ed0e48-4377-4233-b3ac-185871481cd9",
+ "defaultJobAd": true,
+ "refNumber": "REF34396R",
+ "company": {
+  "name": "Western Digital",
+  "identifier": "WesternDigital"
+ },
+ "location": {
+  "city": "San Jose",
+  "region": "CA",
+  "country": "us",
+  "remote": false,
+  "hybrid": false,
+  "latitude": "37.33874",
+  "longitude": "-121.8852525",
+  "fullLocation": "San Jose, CA, United States"
+ },
+ "releasedDate": "2026-12-07T20:16:52.812Z",
+ "postingUrl": "https://jobs.smartrecruiters.com/WesternDigital/744000165834639-staff-engineer-wafer-quality-assurance",
+ "applyUrl": "https://jobs.smartrecruiters.com/WesternDigital/744000165834639-staff-engineer-wafer-quality-assurance?oga=true",
+ "jobAd": {
+  "sections": {
+   "companyDescription": {
+    "title": "Company Description",
+    "text": "<p>WD is building the infrastructure behind the AI-driven data economy.</p><p>As AI scales, so does data. Every interaction, every model, every system generates data that must be stored, managed, and made accessible over time. That\u2019s where we come in.</p><p>We combine deep engineering expertise with global-scale manufacturing to deliver the storage systems that make AI possible, powering hyperscale data centers, cloud platforms, and enterprise infrastructure worldwide.</p><p>This isn\u2019t theoretical work. It\u2019s real systems, at real scale, people solving some of the hardest challenges in technolo"
+   },
+   "jobDescription": {
+    "title": "Job Description",
+    "text": "<p><strong>ESSENTIAL DUTIES AND RESPONSIBILITIES</strong></p><ul><li>Perform wafer paper failure analysis (FA) and provide disposition for issues flagged by customers.</li><li>Facilitate wafer manufacturing readiness review (MRR) and process design readiness (PDR) review meetings.</li><li>Drive 8D closure with corrective action and preventive action (CAPA) implementations to prevent reoccurrence&#xa0;</li><li>Failure Mode &amp; Effects Analysis (FMEA): Lead and facilitate FMEA activities across wafer fab to proactively identify, assess, and mitigate potential failure modes and their impact on "
+   },
+   "qualifications": {
+    "title": "Qualifications",
+    "text": "<p><strong>REQUIRED</strong></p><ul><li>Bachelor's degree in Engineering, Material Science, Physics, Data Sciences&#xa0;or a related technical field (Master's preferred)</li><li>3+ years of experience in quality assurance, quality engineering, or a related role within semiconductor or wafer manufacturing</li><li>Wafer Fab Experience a must</li><li>Strong problem-solving and root-cause-analysis skills.</li><li>Ability to analyze datasets and interpret statistical/model-performance results.</li><li>Experience working with AI/ML or generative AI systems a plus.</li><li>Familiarity with FMEA metho"
+   },
+   "additionalInformation": {
+    "title": "Additional Information",
+    "text": "<p>WD is committed to providing equal opportunities to all applicants and employees and will not discriminate against any applicant or employee based on their race, color, ancestry, religion (including religious dress and grooming standards), sex (including pregnancy, childbirth or related medical conditions, breastfeeding or related medical conditions), gender (including a person\u2019s gender identity, gender expression, and gender-related appearance and behavior, whether or not stereotypically associated with the person\u2019s assigned sex at birth), age, national origin, sexual orientation, medical "
+   }
+  }
+ },
+ "compensation": {
+  "min": 102500,
+  "max": 136600,
+  "currency": "USD",
+  "period": "YEARLY"
+ },
+ "active": true,
+ "visibility": "PUBLIC",
+ "industry": {
+  "id": "computer_hardware",
+  "label": "Computer Hardware"
+ },
+ "function": {
+  "id": "quality_assurance",
+  "label": "Quality Assurance"
+ },
+ "department": {
+  "id": 16588828,
+  "label": "Global Operations & Supply Chain"
+ },
+ "experienceLevel": {
+  "id": "mid_senior_level",
+  "label": "Mid-Senior Level"
+ },
+ "typeOfEmployment": {
+  "id": "permanent",
+  "label": "Full-time"
+ },
+ "language": {
+  "code": "en",
+  "label": "English",
+  "labelNative": "English (US)"
+ }
+}

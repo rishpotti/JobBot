@@ -94,6 +94,13 @@ MIN_EMPLOYEES = 1000
 MIN_REVENUE_USD = 1_000_000_000
 LOG_TOP_UNLISTED_COMPANIES = 20
 
+# ── Freshness / digest ───────────────────────────────────────────────────────
+# Rows whose known posting date is older than this are dropped before the
+# Sheet (the rating step skips anything older than max_age_days anyway).
+# Rows with no posting date are kept.
+MAX_POSTING_AGE_DAYS = 30
+DIGEST_MAX_ROWS = 150              # the email shows the best rows; the rest are in the Sheet
+
 # ── History dedup ────────────────────────────────────────────────────────────
 # A posting with a new ID but the same (company, title, first location) as one
 # seen within this many days is treated as the same job from another source.
@@ -107,4 +114,17 @@ SHEET_CHUNK_BYTES = 4_000_000
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 HTTP_TIMEOUT = 20
 HTTP_MIN_INTERVAL = 1.0            # seconds between requests to the same host
-USER_AGENT = "JobBot/2.0 (personal job search; +https://github.com/rishpotti/JobBot)"
+# Hosts that 429 at the default pace (Workable did on 70 of 94 boards at 1 req/s with 2 in flight).
+HOST_MIN_INTERVAL = {"apply.workable.com": 3.0}
+USER_AGENT = "JobBot/2.0 (personal job search)"
+
+# ── Workday ──────────────────────────────────────────────────────────────────
+# Workday's search is per tenant; each term is paged up to the cap below.
+WORKDAY_SEARCH_TERMS = [
+    "machine learning", "data scientist", "software engineer", "artificial intelligence",
+    "data engineer", "research scientist", "quantitative",
+]
+WORKDAY_MAX_PAGES_PER_TERM = 3     # 20 postings per page
+
+# ── Detail pages (new rows only) ─────────────────────────────────────────────
+DETAIL_FETCH_MAX = 800             # ATS detail fetches per run; the rest keep list data

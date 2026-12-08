@@ -1,0 +1,40 @@
+# Placeholder profile for the fictional "Alex Example". Copy to candidate/ and replace.
+name: Alex Example
+email: alex.example@example.com
+phone: "+1 555 010 0199"
+location: Springfield, IL, USA
+links:
+  linkedin: https://www.linkedin.com/in/alex-example
+  github: https://github.com/alex-example
+  website: https://alex-example.example.com
+pronouns: they/them
+education:
+  - school: Example State University
+    degree: B.S.
+    field: Computer Science
+    start: 2022-08
+    end: 2026-05
+    gpa: "3.8"
+start_date: "Available from 2026-07-01"
+relocation:
+  willing: true
+  note: Open to relocating within the US and to Europe.
+remote_preference: hybrid or on-site preferred; remote acceptable
+work_authorization:
+  us:
+    authorized: true
+    needs_sponsorship_now: false
+    needs_sponsorship_later: false
+    citizenship: Example Country
+  europe:
+    authorized: false
+    needs_sponsorship: true
+    note: Will need a work permit for most EU countries.
+eeo:
+  gender: decline
+  race: decline
+  veteran: decline
+  disability: decline
+salary_answer:
+  text: "Open to discussing; my range is based on the role and location."
+  us_min: 120000

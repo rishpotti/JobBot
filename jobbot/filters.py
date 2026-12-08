@@ -298,10 +298,12 @@ def _is_large_company(job: dict) -> bool:
 
 def match_type(job: dict, matcher: CompanyMatcher) -> str | None:
     """
-    "list" (in companies.csv), "yc" (listed with category yc), "size" (unlisted,
-    Indeed says large), "unlisted", or None for an unlisted institution (dropped).
+    "yc" (exact name in yc_companies.csv, or listed with category yc), "list" (in companies.csv),
+    "size" (unlisted, Indeed says large), "unlisted", or None for an unlisted institution (dropped).
     """
     company = job["company"]
+    if matcher.yc_batch(company):
+        return "yc"
     if matcher.matches(company):
         return "yc" if matcher.category(company) == "yc" else "list"
     if INSTITUTION_RE.search(company):

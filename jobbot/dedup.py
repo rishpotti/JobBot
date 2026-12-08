@@ -12,7 +12,7 @@ from .salary import has_salary
 TRACKING_PARAMS = frozenset({
     "s", "src", "gh_src", "ref", "refid", "trackingid", "trk", "lever-source", "source",
 })
-ATS_KEY_PREFIXES = ("greenhouse", "lever", "ashby", "smartrecruiters", "workday", "yc")
+ATS_KEY_PREFIXES = ("greenhouse", "lever", "ashby", "smartrecruiters", "workday", "workable", "yc")
 SOURCE_RANK = {"greenhouse": 0, "lever": 0, "ashby": 0, "indeed": 1, "linkedin": 2, "google": 3}
 
 _UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
@@ -46,7 +46,8 @@ def detect_ats(url: str) -> str:
     if "greenhouse.io" in host or "gh_jid" in q:
         return "greenhouse"
     for needle, name in (
-        ("lever.co", "lever"), ("ashbyhq.com", "ashby"), ("myworkdayjobs.com", "workday"),
+        ("lever.co", "lever"), ("ashbyhq.com", "ashby"),
+        ("myworkdayjobs.com", "workday"), ("myworkdaysite.com", "workday"),
         ("smartrecruiters.com", "smartrecruiters"), ("icims.com", "icims"),
         ("taleo.net", "taleo"), ("jobvite.com", "jobvite"), ("successfactors", "successfactors"),
         ("workable.com", "workable"), ("breezy.hr", "breezy"), ("bamboohr.com", "bamboohr"),
@@ -54,6 +55,31 @@ def detect_ats(url: str) -> str:
         if needle in host:
             return name
     return ""
+
+
+def _workday_key(host: str, path: str) -> str:
+    """
+    workday:<tenant>:<REQ>. Tenant is the host's first label (<tenant>.wd5.myworkdayjobs.com) or,
+    on myworkdaysite.com, the path segment after /recruiting/. The REQ is the part of the last
+    path segment after its first "_" (ids like R_345697 contain one; titles are hyphenated).
+    A trailing "-<1-2 digits>" is the duplicate-posting marker and is dropped only after a
+    digit run of 4+ (so "R-15991" and "REQ-2026-17966" survive).
+    """
+    if "/job/" not in path:
+        return ""
+    if host.endswith("myworkdaysite.com"):
+        m = re.search(r"/recruiting/([^/]+)/", path)
+        tenant = m.group(1).lower() if m else ""
+    else:
+        tenant = host.split(".")[0]
+    last = path.rstrip("/").rsplit("/", 1)[-1]
+    if not tenant or "_" not in last:
+        return ""
+    req = last.split("_", 1)[1]
+    m = re.match(r"^(.*\d{4})-\d{1,2}$", req)
+    if m:
+        req = m.group(1)
+    return f"workday:{tenant}:{req.upper()}" if req else ""
 
 
 def ats_key_from_url(url: str) -> str:
@@ -79,15 +105,11 @@ def ats_key_from_url(url: str) -> str:
     if host.endswith("smartrecruiters.com"):
         m = re.match(r"/[^/]+/(\d+)(?:-|/|$)", path)
         return f"smartrecruiters:{m.group(1)}" if m else ""
-    if host.endswith("myworkdayjobs.com"):
-        tenant = host.split(".")[0]
-        if "/job/" not in path:
-            return ""
-        last = path.rstrip("/").rsplit("/", 1)[-1]
-        if "_" not in last:
-            return ""
-        req = re.sub(r"-\d+$", "", last.rsplit("_", 1)[1])
-        return f"workday:{tenant}:{req.upper()}" if req else ""
+    if host.endswith(("myworkdayjobs.com", "myworkdaysite.com")):
+        return _workday_key(host, path)
+    if host == "apply.workable.com":
+        m = re.match(r"/([^/]+)/j/([0-9A-Za-z]+)(?:/|$)", path)
+        return f"workable:{m.group(1).lower()}:{m.group(2).upper()}" if m else ""
     if host.endswith("linkedin.com"):
         m = re.search(r"/jobs/view/(?:[^/?#]*-)?(\d+)(?:/|$)", path)
         return f"linkedin:{m.group(1)}" if m else ""

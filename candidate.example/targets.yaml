@@ -1,0 +1,20 @@
+# Every threshold the scripts use; tuning never needs a code change.
+rate_max_per_day: 60
+tailor_top_n: 25
+apply_max_per_day: 25
+per_company_per_30d: 2
+max_age_days: 21
+coverage_nice_threshold: 0.7
+reword_min_priority: 0.75
+outreach_min_priority: 0.7
+reword_enabled: false
+manual_top_n: 5
+pay_floor_usd: 110000
+pay_stretch_usd: 200000
+pay_floor_by_currency: {}      # e.g. {EUR: 70000, GBP: 60000}; empty means non-USD pay never skips
+regions: [us, europe]
+auto_submit_ats: []            # e.g. [greenhouse, lever]
+blocklist: []                  # company names to never apply to
+company_tiers: {}              # per-company tier overrides, e.g. {"Example Corp": 1.0}
+weights: {fit: 0.45, pay: 0.25, recency: 0.20, tier: 0.10}
+hunter: {min_confidence: 80, max_lookups_per_day: 25}
