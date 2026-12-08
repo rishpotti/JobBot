@@ -80,6 +80,10 @@ class FakeQuery:
     def select(self, *_):
         return self
 
+    def order(self, col):
+        self.store.setdefault("orders", []).append(col)
+        return self
+
     def range(self, a, b):
         self.store["ranges"].append((a, b))
         self.page = self.store["pages"][len(self.store["ranges"]) - 1]
@@ -111,6 +115,7 @@ def test_load_history_paginates():
     c = FakeClient([full, [{"job_key": "last"}]])
     h = sb.load_history(c, MATCHER)
     assert c.store["ranges"] == [(0, 999), (1000, 1999)]
+    assert c.store["orders"] == ["job_key", "job_key"]  # stable paging
     assert len(h.keys) == 1001
 
 

@@ -40,6 +40,7 @@ $day = Get-Date -Format 'yyyy-MM-dd'
 New-Item -ItemType Directory -Force -Path (Join-Path $Repo 'logs') | Out-Null
 $LogFile = Join-Path $Repo "logs\contacts-$day.log"
 $JsonFile = Join-Path $Repo "logs\contacts-$day.json"
+$ErrFile = Join-Path $Repo "logs\contacts-$day.err.log"
 
 function Write-Log([string]$msg) {
     $line = "{0} {1}" -f (Get-Date -Format 's'), $msg
@@ -66,9 +67,18 @@ if (-not $ClaudePath -or -not (Test-Path $ClaudePath)) {
     $note = 'claude CLI not found'
     Write-Log "ERROR: $note"
 } else {
-    $out = & $ClaudePath -p $prompt --model sonnet --permission-mode default --max-turns 150 `
-        --output-format json --allowedTools $AllowedTools 2>&1
-    $exit = $LASTEXITCODE
+    $out = @()
+    $exit = 1
+    try {
+        $out = & $ClaudePath -p $prompt --model sonnet --permission-mode default --max-turns 150 `
+        --output-format json --allowedTools $AllowedTools 2> $ErrFile
+        $exit = $LASTEXITCODE
+    } catch {
+        Write-Log "claude invocation failed: $($_.Exception.Message)"
+        $exit = 1
+    }
+    if ($null -eq $exit) { $exit = 1 }
+    if ((Test-Path $ErrFile) -and (Get-Item $ErrFile).Length -gt 0) { Write-Log "claude wrote to stderr; see $ErrFile" }
     $text = ($out | ForEach-Object { "$_" }) -join "`n"
     Set-Content -Path $JsonFile -Value $text -Encoding UTF8
     Write-Log "claude exited with $exit; result saved to $JsonFile"
@@ -76,12 +86,14 @@ if (-not $ClaudePath -or -not (Test-Path $ClaudePath)) {
     $turns = $null
     $isError = $false
     $denied = 0
+    $runOk = $false
     try {
         $result = $text | ConvertFrom-Json
         $cost = $result.total_cost_usd
         $turns = $result.num_turns
         $isError = [bool]$result.is_error
-        if ("$($result.result)" -notmatch 'RUN_STATUS: ok\s*$') {
+        $runOk = "$($result.result)" -match 'RUN_STATUS: ok\s*$'
+        if (-not $runOk) {
             $isError = $true
             Write-Log "skill did not finish with 'RUN_STATUS: ok'"
         }
@@ -92,9 +104,10 @@ if (-not $ClaudePath -or -not (Test-Path $ClaudePath)) {
         }
         if ($result.result) { Write-Log ("result: " + (("$($result.result)" -replace '\s+', ' ')).Substring(0, [Math]::Min(300, "$($result.result)".Length))) }
     } catch {
+        $isError = $true
         Write-Log "could not parse claude JSON output: $($_.Exception.Message)"
     }
-    if ($exit -eq 0 -and -not $isError) { $status = 'ok' }
+    if ($exit -eq 0 -and -not $isError -and $runOk) { $status = 'ok' }
     $note = "exit=$exit cost_usd=$cost turns=$turns denied=$denied"
 }
 

@@ -9,6 +9,7 @@ import pytest
 from scripts import apply_tools as at
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "candidate.example"
+GH = at.safe_key("gh:123")
 
 
 @pytest.fixture(autouse=True)
@@ -85,7 +86,7 @@ def test_prepare_writes_packet_and_claim(tmp_path, capsys):
     assert run(tmp_path, "prepare", str(cf), "--allow-example", "--dry-run") == 0
     rep = json.loads(capsys.readouterr().out)
     assert rep["auto_submit"] is False and Path(rep["resume"]).is_absolute() and Path(rep["resume"]).is_file()
-    d = tmp_path / "work" / "apply" / "gh123"
+    d = tmp_path / "work" / "apply" / GH
     assert json.loads((d / "claim.json").read_text(encoding="utf-8"))["job_key"] == "gh:123"
     text = (d / "packet.md").read_text(encoding="utf-8")
     assert "Acme" in text and "First name: Alex" in text and "Last name: Example" in text
@@ -106,8 +107,15 @@ def test_prepare_unknown_region_lists_both_and_auto_submit(tmp_path):
     profile["name"] = "Jo Real"
     rep = at.cmd_prepare(cf, tmp_path / "work", tmp_path, False, False,
                          loaders=(lambda: profile, lambda: "## Q\nA", lambda: {"auto_submit_ats": ["greenhouse"]}))
+    assert rep["auto_submit"] is False  # no live reviews yet: not eligible
+    log = tmp_path / "work" / "apply" / "reviews.jsonl"
+    log.write_text("".join(json.dumps({"job_key": f"g{i}", "ats": "greenhouse", "mode": "live", "fields_total": 5,
+                                       "fields_fixed": [], "critical_errors": [], "checks_pass": True}) + "\n"
+                           for i in range(10)), encoding="utf-8")
+    rep = at.cmd_prepare(cf, tmp_path / "work", tmp_path, False, False,
+                         loaders=(lambda: profile, lambda: "## Q\nA", lambda: {"auto_submit_ats": ["greenhouse"]}))
     assert rep["auto_submit"] is True
-    text = (tmp_path / "work" / "apply" / "gh123" / "packet.md").read_text(encoding="utf-8")
+    text = (tmp_path / "work" / "apply" / GH / "packet.md").read_text(encoding="utf-8")
     assert "Work authorization (us)" in text and "Work authorization (europe)" in text
     # dry never auto-submits
     rep = at.cmd_prepare(cf, tmp_path / "work", tmp_path, True, False,
@@ -139,9 +147,12 @@ def test_prepare_resume_resolution(tmp_path, capsys):
     assert run(tmp_path, *args) == 0  # dry fallback: newest PDF
     assert json.loads(capsys.readouterr().out)["resume"] == str(new.resolve())
     assert old.exists()
-    explicit = make_pdf(tmp_path / "mine.pdf")
+    explicit = make_pdf(tmp_path / "tests" / "fixtures" / "mine.pdf")
     assert run(tmp_path, *args, "--resume", str(explicit)) == 0
     assert json.loads(capsys.readouterr().out)["resume"] == str(explicit.resolve())
+    outside = make_pdf(tmp_path / "elsewhere" / "x.pdf")
+    assert run(tmp_path, *args, "--resume", str(outside)) == 2  # not under resumes/, work/ or tests/ (dry)
+    assert "must be inside" in capsys.readouterr().err
     # a non-pdf is rejected and the row path beats the fallback
     (tmp_path / "resumes").mkdir()
     (tmp_path / "resumes" / "a.pdf").write_text("x", encoding="utf-8")
@@ -168,7 +179,7 @@ def test_prepare_cover_letter_paths(tmp_path, capsys):
     cover.write_text("hello", encoding="utf-8")
     ok = claim_file(tmp_path, cover_letter_file="work/covers/c.txt")
     assert run(tmp_path, "prepare", str(ok), "--allow-example", "--dry-run") == 0
-    assert str(cover.resolve()) in (tmp_path / "work" / "apply" / "gh123" / "packet.md").read_text(encoding="utf-8")
+    assert str(cover.resolve()) in (tmp_path / "work" / "apply" / GH / "packet.md").read_text(encoding="utf-8")
     capsys.readouterr()
     bad = claim_file(tmp_path, cover_letter_file="work/covers/missing.txt")
     assert run(tmp_path, "prepare", str(bad), "--allow-example", "--dry-run") == 2
@@ -182,7 +193,7 @@ def test_check_url_cli(tmp_path, capsys):
     capsys.readouterr()
     assert run(tmp_path, "check-url", "gh:123", "https://boards.greenhouse.io/x") == 0
     assert capsys.readouterr().out.strip() == "allow"
-    d = tmp_path / "work" / "apply" / "gh123"
+    d = tmp_path / "work" / "apply" / GH
     assert run(tmp_path, "check-url", str(d), "https://www.linkedin.com/jobs") == 4
     assert capsys.readouterr().out.startswith("deny: ")
     assert run(tmp_path, "check-url", "nope", "https://x.com") == 2
@@ -210,8 +221,8 @@ def write_result(tmp_path: Path, **kw) -> Path:
 def test_record_writes_markdown(tmp_path, capsys):
     assert run(tmp_path, "record", str(write_result(tmp_path))) == 0
     path = capsys.readouterr().out.strip()
-    text = (tmp_path / "applications" / "gh123.md").read_text(encoding="utf-8")
-    assert path.endswith("applications/gh123.md")
+    text = (tmp_path / "applications" / f"{GH}.md").read_text(encoding="utf-8")
+    assert path.endswith(f"applications/{GH}.md")
     for want in ("- Status: applied", "Thank you for applying", "/r/a.pdf", "Email: a@b.c (profile)",
                  "Why Acme?", "Pronouns?", "Recorded: "):
         assert want in text
@@ -219,7 +230,7 @@ def test_record_writes_markdown(tmp_path, capsys):
 
 def test_record_dry_run_goes_to_applications_dry(tmp_path):
     assert run(tmp_path, "record", str(write_result(tmp_path, status="dry_done", confirmation="")), "--dry-run") == 0
-    assert (tmp_path / "work" / "applications_dry" / "gh123.md").is_file()
+    assert (tmp_path / "work" / "applications_dry" / f"{GH}.md").is_file()
     assert not (tmp_path / "applications").exists()
 
 
@@ -228,9 +239,9 @@ def test_record_never_overwrites_applied_without_force(tmp_path, capsys):
     p = write_result(tmp_path, status="needs_human", reason="captcha", confirmation="")
     assert run(tmp_path, "record", str(p)) == 2
     assert "already records an applied job" in capsys.readouterr().err
-    assert "- Status: applied" in (tmp_path / "applications" / "gh123.md").read_text(encoding="utf-8")
+    assert "- Status: applied" in (tmp_path / "applications" / f"{GH}.md").read_text(encoding="utf-8")
     assert run(tmp_path, "record", str(p), "--force") == 0
-    assert "- Status: needs_human" in (tmp_path / "applications" / "gh123.md").read_text(encoding="utf-8")
+    assert "- Status: needs_human" in (tmp_path / "applications" / f"{GH}.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("kw,msg", [
@@ -270,7 +281,7 @@ def test_presubmit_writes_and_flags_generated(tmp_path, capsys):
     p = write_result(tmp_path, status="awaiting_go", confirmation="")
     assert run(tmp_path, "presubmit", str(p)) == 0
     out = capsys.readouterr().out
-    f = tmp_path / "work" / "apply" / "gh123" / "presubmit.md"
+    f = tmp_path / "work" / "apply" / GH / "presubmit.md"
     assert f.read_text(encoding="utf-8") == out
     assert "! Why us: Because" in out and "Why Acme?" in out and "Because of things." in out
     assert "Cover letter: none" in out and len(out.splitlines()) <= 40
@@ -308,7 +319,7 @@ Yes, within the US.
 
 
 def setup_job(tmp_path: Path, **kw) -> Path:
-    d = tmp_path / "work" / "apply" / "gh123"
+    d = tmp_path / "work" / "apply" / GH
     d.mkdir(parents=True, exist_ok=True)
     (d / "packet.md").write_text(PACKET, encoding="utf-8")
     (d / "claim.json").write_text(json.dumps({"job_key": "gh:123", "ats": "greenhouse"}), encoding="utf-8")
@@ -432,3 +443,131 @@ def test_check_sponsorship_with_two_regions_and_relocation(tmp_path, capsys):
     assert "critical mismatch: Do you need sponsorship?" not in out  # europe row needs it
     assert "critical mismatch: Willing to relocate?" in out
     assert "unverified yes/no: Are you a veteran?" in out
+
+
+# ── strict url_allowed, resolvers, presubmit order ───────────────────────────
+
+@pytest.mark.parametrize("url", [
+    "https://evil.com\\@greenhouse.io/x",
+    "https://evil.com\\.greenhouse.io/",
+    "https://boards.greenhouse.io\\@evil.com/",
+    "https:\\\\boards.greenhouse.io/x",
+    "https://boards.greenhouse.io/\tx",
+    "https://evil.com\t.greenhouse.io/",
+    "https://boards.greenhouse.io/x\n",
+    "https://boards.green\nhouse.io/x",
+    "https://boards.greenhouse.io/ x",
+    "https://boards.greenhouse.io/\x00",
+    "https://boards.greenhouse.io@evil.com/x",
+    "https://user:pw@boards.greenhouse.io/x",
+    "https://boards.greenhouse.io:8443/x",
+    "https://boards.greenhouse.io:22/x",
+    "https://boards.greenhouse.io:abc/x",
+    "https://greenhouse.io.evil.com/x",
+    "https://boards.greenhouse.io.evil.com./x",
+    "https://evil.com./x",
+    "https://GREENHOUSE.IO.EVIL.COM/x",
+    "https://gr\u00e9enhouse.io/x",
+    "https://xn--grenhouse-j1a.io/x",
+    "https://xn--boards-greenhouse.io/x",
+    "data:text/html,<script>1</script>",
+    "javascript:alert(1)",
+    "https://127.0.0.1/x",
+    "https://[::1]/x",
+    "https://2130706433/x",
+    "https://evil.com%2f.greenhouse.io/x",
+    "//boards.greenhouse.io/x",
+    "",
+])
+def test_url_allowed_rejects_tricks(url):
+    assert at.url_allowed(url, JOB, "greenhouse")[0] is False
+
+
+@pytest.mark.parametrize("url", [
+    "https://boards.greenhouse.io/acme",
+    "HTTPS://BOARDS.GREENHOUSE.IO/acme",
+    "https://boards.greenhouse.io./acme",
+    "https://boards.greenhouse.io:443/acme",
+    "http://boards.greenhouse.io:80/acme",
+])
+def test_url_allowed_normalizes_real_hosts(url):
+    assert at.url_allowed(url, JOB, "greenhouse")[0] is True
+
+
+def test_gmail_only_under_mail_path_for_workday():
+    assert at.url_allowed("https://mail.google.com/mail/u/0/", JOB, "workday")[0]
+    assert not at.url_allowed("https://mail.google.com/", JOB, "workday")[0]
+    assert not at.url_allowed("https://mail.google.com/mailer/x", JOB, "workday")[0]
+    assert not at.url_allowed("https://mail.google.com/mail/u/0/", JOB, "greenhouse")[0]
+
+
+def test_safe_key_has_no_collisions_and_is_short():
+    a, b = at.safe_key("workday:acme:R_1"), at.safe_key("workday:acme:R1")
+    assert a != b
+    assert at.safe_key("x" * 500).__len__() <= 49 and at.safe_key("") .startswith("job_")
+    assert at.safe_key("gh:123") == at.safe_key("gh:123")
+
+
+def test_resolve_resume_must_be_pdf_inside_resumes_or_work(tmp_path):
+    work = tmp_path / "work"
+    ok = make_pdf(tmp_path / "resumes" / "a.pdf")
+    assert at.resolve_resume(None, "resumes/a.pdf", False, work, tmp_path) == ok.resolve()
+    inside_work = make_pdf(work / "base" / "b.pdf")
+    assert at.resolve_resume(None, str(inside_work), False, work, tmp_path) == inside_work.resolve()
+    outside = make_pdf(tmp_path / "other" / "c.pdf")
+    for dry in (False, True):
+        with pytest.raises(at.ToolError, match="must be inside"):
+            at.resolve_resume(None, str(outside), dry, work, tmp_path)
+        with pytest.raises(at.ToolError, match="must be inside"):
+            at.resolve_resume(outside, "", dry, work, tmp_path)
+    with pytest.raises(at.ToolError, match="must be inside"):
+        at.resolve_resume(None, "resumes/../other/c.pdf", False, work, tmp_path)
+    fixture = make_pdf(tmp_path / "tests" / "fixtures" / "f.pdf")
+    assert at.resolve_resume(fixture, "", True, work, tmp_path) == fixture.resolve()
+    with pytest.raises(at.ToolError, match="must be inside"):
+        at.resolve_resume(fixture, "", False, work, tmp_path)  # tests/ only in dry mode
+    txt = tmp_path / "resumes" / "a.txt"
+    txt.write_text("x", encoding="utf-8")
+    with pytest.raises(at.ToolError, match="not a .pdf"):
+        at.resolve_resume(None, "resumes/a.txt", False, work, tmp_path)
+
+
+def test_resolve_cover_suffix_and_location(tmp_path):
+    work = tmp_path / "work"
+    (work / "covers").mkdir(parents=True)
+    for name in ("c.txt", "c.pdf", "c.docx"):
+        (work / "covers" / name).write_text("x", encoding="utf-8")
+    assert at.resolve_cover("work/covers/c.txt", tmp_path, work).name == "c.txt"
+    assert at.resolve_cover("work/covers/c.pdf", tmp_path, work).name == "c.pdf"
+    assert at.resolve_cover("", tmp_path, work) is None
+    with pytest.raises(at.ToolError, match=r"\.pdf or \.txt"):
+        at.resolve_cover("work/covers/c.docx", tmp_path, work)
+    (tmp_path / "secret.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(at.ToolError, match="must be inside"):
+        at.resolve_cover("secret.txt", tmp_path, work)
+    with pytest.raises(at.ToolError, match="must be inside"):
+        at.resolve_cover("work/../secret.txt", tmp_path, work)
+
+
+def test_presubmit_truncation_keeps_checks_critical_and_generated():
+    many = [{"question": f"q{i}", "answer": "a"} for i in range(60)]
+    fields = [{"label": "Work authorization", "value": "Yes", "source": "profile"},
+              {"label": "Salary expectation", "value": "100k", "source": "answer_bank"},
+              {"label": "Why us", "value": "Because", "source": "generated"}]
+    checks = {"pass": False, "problems": [f"p{i}" for i in range(5)], "warnings": ["w1"]}
+    text = at.render_presubmit(at.validate_result(result(free_text=many, fields=fields)), checks)
+    lines = text.splitlines()
+    assert len(lines) <= 40 and lines[0] == "CHECKS: fail" and lines[-1].startswith("... ")
+    assert all(f"problem: p{i}" in text for i in range(5)) and "warning: w1" in text
+    assert "Work authorization: Yes" in text and "Salary expectation: 100k" in text and "! Why us: Because" in text
+    assert text.index("CHECKS") < text.index("Work authorization: Yes") < text.index("! Why us") \
+        < text.index("Free-text answers:")
+
+
+def test_prepare_writes_current_json(tmp_path):
+    make_pdf(tmp_path / "resumes" / "a.pdf")
+    cf = claim_file(tmp_path)
+    at.cmd_prepare(cf, tmp_path / "work", tmp_path, True, True)
+    cur = json.loads((tmp_path / "work" / "apply" / "current.json").read_text(encoding="utf-8"))
+    assert cur["dir"] == f"work/apply/{GH}" and cur["mode"] == "dry"
+    assert Path(cur["resume"]).is_absolute() and cur["action_cap"] > 0 and cur["job_url"]

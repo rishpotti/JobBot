@@ -13,7 +13,10 @@ Python does the deterministic work; the model only judges. No Anthropic API call
    `python -m scripts.sheet add-question`, mark the row `needs_human`, move on.
 5. On a CAPTCHA, "verify you're human" or a login wall that isn't a known ATS account: stop that job, mark it
    `needs_human`. Never try to solve or bypass one.
-6. No LinkedIn automation of any kind. No YC account login.
+6. No LinkedIn automation of Rish's account: no logging in, applying (Easy Apply), messaging, connecting or opening
+   linkedin.com in the browser. The one exception is the scraper (`jobbot/sources/jobspy_src.py`, `pipeline.enrich_linkedin`), which
+   reads public job listings without logging in, capped and rate-limited in `config.py`. Outreach uses web-search snippets
+   only. No YC account login.
 7. Never send email. Gmail drafts only.
 8. Respect the caps in `targets.yaml`.
 

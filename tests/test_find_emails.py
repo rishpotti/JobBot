@@ -149,3 +149,24 @@ def test_cli_lookup_writes_in_place_stats_and_missing_key(tmp_path, monkeypatch,
     f.write_text(json.dumps([contact("Jane Smith", "new.org")]), encoding="utf-8")
     assert fe.main(["lookup", str(f)], session=FakeSession({}), sleep=lambda s: None) == 3
     assert fe.main(["lookup", str(tmp_path / "nope.json")]) == 2
+
+
+def test_credits_persisted_when_lookup_raises(tmp_path, monkeypatch):
+    path = tmp_path / "c.json"
+    session = FakeSession({"domain-search": Resp(200, {"data": {"pattern": "{first}.{last}",
+                                                                  "emails": [{"confidence": 95}]}})})
+    calls = {"n": 0}
+    real = fe.lookup_contact
+
+    def boom(*a, **k):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("unexpected")
+        return real(*a, **k)
+
+    monkeypatch.setattr(fe, "lookup_contact", boom)
+    contacts = [{"name": "Ada Lovelace", "domain": "acme.com"}, {"name": "Bob Ross", "domain": "acme.com"}]
+    with pytest.raises(RuntimeError):
+        fe.lookup(contacts, path, TARGETS, key="k", session=session, sleep=lambda s: None, at=AT)
+    assert fe.load_cache(path)["_credits"]["2026-06-10"] == 1
+    assert not list(tmp_path.glob("*.tmp"))

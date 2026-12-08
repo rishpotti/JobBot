@@ -17,15 +17,15 @@ line, and return failure for this job (do not retry more than once).
    `plan_path`, `cover_letter_required` and `posting_excerpt`. Use only that row.
 2. Read `work/resume_guide.md` (copied from the candidate folder by `rating_tools batches`), and `work/candidate_brief.md` for bullet
    IDs and texts. Follow the guide: closest variant, change as little as possible, at most 3 swaps, one page.
-3. Write the plan JSON to `work/plans/<safe job_key>.json` (the row's `plan_path`):
+3. Write the plan JSON to the row's `plan_path` (never build the name yourself):
    `{"job_key", "company", "variant", "swaps": [{"remove": "<id>", "add": "<id>"}], "rewords": [{"id", "text"}],
    "skills_order": [...], "must_haves": [...], "nice_to_haves": [...]}`. Swap `add` IDs must exist in the brief. A
    reword may reuse only wording and numbers already in the source bullet; never add a number or tool.
-4. `python -m scripts.render_resume work/plans/<safe job_key>.json` (when the arguments include `dry`, add
+4. `python -m scripts.render_resume <plan_path>` (when the arguments include `dry`, add
    `--out-dir work/resumes_dry` so rehearsal PDFs never land in `resumes/`). To see a variant's base bullets before
    writing the plan, run the same command with `--dry-run` on a plan with no swaps or rewords. Read the printed JSON report: note any truth-check
    reverts (reworded bullets rejected), page-count trims and missing-text warnings. If rewrites were reverted, accept the
    result; do not retry with looser wording.
 5. Cover letter only if `cover_letter_required` is true. 150-200 words, plain text, facts only from the brief and
-   the row (no invented projects, numbers or motivations). Write to `work/covers/<safe job_key>.txt`.
+   the row (no invented projects, numbers or motivations). Write to the row's `cover_path` (`work/covers/<safe key>.txt`; never build the name yourself).
 6. Report one line: job_key, swaps/rewords applied, reverts, resume file, cover letter file or "none".

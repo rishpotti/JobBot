@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from jobbot import filters
 from jobbot.sinks import sheet as sink
@@ -26,7 +28,7 @@ DEFAULTS = {
     "outreach_min_priority": 0.7, "pay_floor_usd": 110000, "pay_stretch_usd": 200000,
     "pay_floor_by_currency": {}, "pay_stretch_by_currency": {}, "regions": ["us", "europe"],
     "manual_top_n": 5, "blocklist": [], "company_tiers": {}, "action_cap": {"default": 40, "workday": 70},
-    "audit_rate": 0.1,
+    "audit_rate": 0.1, "timezone": "America/New_York",
     "weights": {"fit": 0.45, "pay": 0.25, "recency": 0.20, "tier": 0.10},
 }
 TIER_NAMES = {"priority": 1.0, "yc": 0.8, "listed": 0.6, "list": 0.6, "size": 0.5, "unlisted": 0.4}
@@ -36,6 +38,8 @@ RATABLE_FROM = {"", "new", "rated"}
 RECLAIM_HOURS = 2
 ARCHIVE_DAYS = 30
 CLAIM_POOL = 30
+NO_TEXT_GRACE_DAYS = 5
+POSSIBLE_SUBMIT = "possible submit before crash; check"
 JD_CAP = 2400
 
 
@@ -62,6 +66,19 @@ def parse_ts(value) -> datetime | None:
         except ValueError:
             return None
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+def local_tz(targets: dict | None = None):
+    name = str((targets or {}).get("timezone") or DEFAULTS["timezone"])
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return UTC  # no tz database installed: fall back rather than crash a run
+
+
+def local_date(dt: datetime, targets: dict | None = None) -> date:
+    """The calendar date of `dt` in the configured zone (daily caps reset at local midnight)."""
+    return dt.astimezone(local_tz(targets)).date()
 
 
 def get_targets() -> dict:
@@ -148,7 +165,7 @@ def append_rows(sh, title: str, records: list[dict], columns: list[str], dry_run
         return len(records)
     tab = need_tab(sh, title)
     header = tab.header or columns
-    rows = [[sink._cell_value(r.get(c)) for c in header] for r in records]
+    rows = [[sink._cell_value(r.get(c), keep_float=True) for c in header] for r in records]
     for i in range(0, len(rows), BATCH):
         tab.ws.append_rows(rows[i : i + BATCH], value_input_option="RAW", table_range="A1")
     return len(rows)
@@ -301,7 +318,11 @@ def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = 
     jobs = need_tab(sh, "Jobs")
     cap = targets["per_company_per_30d"]
     done = applied_counts(sh, at)
-    cands, skipped, held, deferred = [], {}, 0, 0
+    today = local_date(at, targets)
+    rated_today = sum(1 for r in jobs.rows
+                      if (ts := parse_ts(r.get("rated_at"))) is not None and local_date(ts, targets) == today)
+    max_n = max(0, min(max_n, int(targets.get("rate_max_per_day", max_n)) - rated_today))
+    cands, skipped, held, deferred, no_text_deferred = [], {}, 0, 0, 0
     for r in jobs.rows:
         if str(r.get("status", "")).strip().lower() not in ("", "new"):
             continue
@@ -315,6 +336,11 @@ def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = 
                 held += 1  # gate did not run: leave the row new, never export unscreened text
                 continue
             if verdict.get("exit_code") == 1:
+                # The scraper leaves descriptions empty after rate limits; give the details fetch time to fill it.
+                scraped = parse_ts(r.get("scraped_at")) or parse_ts(r.get("posted_at"))
+                if scraped is not None and (at - scraped).total_seconds() / 86400 <= NO_TEXT_GRACE_DAYS:
+                    no_text_deferred += 1
+                    continue
                 reason = "no posting text"
         if reason:
             skipped[r["job_key"]] = reason
@@ -354,7 +380,7 @@ def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = 
     out.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in records), encoding="utf-8")
     writes = jobs.flush(dry_run)
     return {"exported": records, "skipped": skipped, "held_guard_failed": held, "deferred": deferred,
-            "cell_writes": writes}
+            "deferred_no_text": no_text_deferred, "export_limit": max_n, "cell_writes": writes}
 
 
 # ── import-ratings ───────────────────────────────────────────────────────────
@@ -423,6 +449,8 @@ def import_ratings(sh, path: Path, dry_run: bool, targets: dict | None = None) -
         jobs.set(row, "fit_score", fit)
         jobs.set(row, "pay_score", round(pay_score(row, targets), 3))
         jobs.set(row, "priority", priority(fit, row, targets))
+        if "rated_at" in jobs.index:
+            jobs.set(row, "rated_at", iso(now()))
         jobs.set(row, "status", "skip" if rec.get("disqualified") and status == "rated" else status)
         ok += 1
     writes = jobs.flush(dry_run)
@@ -467,18 +495,47 @@ CLAIM_FIELDS = ("job_key", "url", "ats", "apply_channel", "resume_file", "cover_
                 "company", "title", "region")
 
 
+NOTE_SEP = " | "
+CLAIM_TS_RE = re.compile(r"^claimed:(\d{4}-\d\d-\d\dT[\d:]+Z)")
+
+
+def _segments(notes) -> list[str]:
+    return [p.strip() for p in str(notes or "").split(NOTE_SEP) if p.strip()]
+
+
+def _drop(notes, *prefixes: str) -> list[str]:
+    """Segments of `notes` that do not start with any of `prefixes` (founder notes and other tags stay)."""
+    return [p for p in _segments(notes) if not p.startswith(prefixes)]
+
+
+def _join(*parts) -> str:
+    return NOTE_SEP.join(p for p in parts if p)
+
+
+def _claim_time(notes) -> datetime | None:
+    for seg in _segments(notes):
+        m = CLAIM_TS_RE.match(seg)
+        if m:
+            return parse_ts(m.group(1))
+    return None
+
+
 def claim(sh, ats: str | None, dry_run: bool, targets: dict | None = None, job_key: str | None = None) -> dict | None:
     """Claims the best ready row (or the row `job_key`). A dry run with job_key returns any non-applied row."""
     targets = targets or get_targets()
     at = now()
     jobs = need_tab(sh, "Jobs")  # fresh read just before choosing
-    today = at.date().isoformat()
+    today = local_date(at, targets)
     forced = bool(job_key) and dry_run  # rehearsal: bypass status and caps, write nothing
-    in_flight = sum(
-        1 for r in jobs.rows
-        if str(r.get("status", "")).lower() == "applying"
-        or (str(r.get("status", "")).lower() == "applied" and str(r.get("applied_at", ""))[:10] == today)
-    )
+    in_flight = 0
+    for r in jobs.rows:
+        st = str(r.get("status", "")).lower()
+        if st == "applying":
+            in_flight += 1
+        elif st == "applied":
+            ts = parse_ts(r.get("applied_at"))
+            if ts is not None and local_date(ts, targets) == today:
+                in_flight += 1
     if in_flight >= targets["apply_max_per_day"] and not forced:
         return None
     if job_key:
@@ -493,13 +550,13 @@ def claim(sh, ats: str | None, dry_run: bool, targets: dict | None = None, job_k
         row = pick_claim(jobs.rows, ats, applied_counts(sh, at), targets["per_company_per_30d"])
     if row is None:
         return None
-    stamp = f"claimed:{iso(at)}"
+    stamp = f"claimed:{iso(at)}:{secrets.token_hex(4)}"
     if not dry_run:
         jobs.set(row, "status", "applying")
-        jobs.set(row, "apply_notes", stamp)
+        jobs.set(row, "apply_notes", _join(stamp, *_drop(row.get("apply_notes"), "claimed:")))
         jobs.flush()
         check = next((r for r in need_tab(sh, "Jobs").rows if r["job_key"] == row["job_key"]), None)
-        if not check or check.get("status") != "applying" or check.get("apply_notes") != stamp:
+        if not check or check.get("status") != "applying" or stamp not in _segments(check.get("apply_notes")):
             return None  # someone else changed it; caller can retry
     return {k: row.get(k, "") for k in CLAIM_FIELDS}
 
@@ -513,22 +570,28 @@ def release(sh, job_key: str, note: str, dry_run: bool) -> dict:
     if str(row.get("status", "")).strip().lower() != "applying":
         raise ValueError(f"row is {row.get('status')!r}; only an applying row can be released")
     stamp = f"released:{iso(now())}" + (f" {note.strip()}" if note.strip() else "")
-    old = str(row.get("apply_notes", "")).strip()
     jobs.set(row, "status", "ready")
-    jobs.set(row, "apply_notes", f"{old} | {stamp}" if old else stamp)
+    # keep the claim stamp as history (the row is no longer applying, so reclaim ignores it)
+    jobs.set(row, "apply_notes", _join(*_segments(row.get("apply_notes")), stamp))
     return {"job_key": job_key, "status": "ready", "cell_writes": jobs.flush(dry_run)}
 
 
+FINISH_FROM = ("applying", "manual", "needs_human", "ready")
+
+
 def finish(sh, job_key: str, status: str, reason: str, confirmation: str, record_file: str,
-           notes: str, dry_run: bool) -> dict:
+           notes: str, dry_run: bool, force: bool = False) -> dict:
     if status not in ("applied", "needs_human"):
         raise ValueError("status must be applied or needs_human")
     jobs = need_tab(sh, "Jobs")
     row = next((r for r in jobs.rows if r["job_key"] == job_key), None)
     if row is None:
         raise LookupError(f"job_key {job_key} not found")
-    if str(row.get("status", "")).lower() in ("new", "skip", "expired", ""):
-        raise ValueError(f"row is {row.get('status')!r}; it was never claimed")
+    current = str(row.get("status", "")).strip().lower()
+    if current == "applied" and not force:
+        raise ValueError(f"row {job_key} is already applied; pass --force to change it")
+    if current not in FINISH_FROM and not (force and current == "applied"):
+        raise ValueError(f"row is {row.get('status')!r}; only {', '.join(FINISH_FROM)} rows can be finished")
     jobs.set(row, "status", status)
     if status == "applied":
         jobs.set(row, "applied_at", iso(now()))
@@ -538,24 +601,42 @@ def finish(sh, job_key: str, status: str, reason: str, confirmation: str, record
         jobs.set(row, "confirmation", confirmation)
     if record_file:
         jobs.set(row, "record_file", record_file)
-    if notes:
-        old = str(row.get("apply_notes", "")).strip()
-        jobs.set(row, "apply_notes", f"{old} | {notes}" if old else notes)
+    kept = _drop(row.get("apply_notes"), "claimed:")  # the claim is over; other notes and tags stay
+    if notes or kept != _segments(row.get("apply_notes")):
+        jobs.set(row, "apply_notes", _join(*kept, notes.strip() if notes else ""))
     return {"job_key": job_key, "status": status, "cell_writes": jobs.flush(dry_run)}
 
 
-def reclaim(sh, dry_run: bool) -> list[str]:
+def apply_result_status(job_key: str, work_dir: Path | None = None) -> str:
+    """Status in work/apply/<safe_key>/result.json, or '' when absent or unreadable."""
+    from scripts.rating_tools import safe_key  # resolved at call time
+
+    base = Path(work_dir) if work_dir is not None else ROOT / "work" / "apply"
+    try:
+        data = json.loads((base / safe_key(job_key) / "result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("status", "")).strip().lower() if isinstance(data, dict) else ""
+
+
+def reclaim(sh, dry_run: bool, work_dir: Path | None = None) -> list[str]:
     at = now()
     jobs = need_tab(sh, "Jobs")
     freed = []
     for r in jobs.rows:
         if str(r.get("status", "")).lower() != "applying":
             continue
-        m = re.search(r"claimed:(\S+)", str(r.get("apply_notes", "")))
-        ts = parse_ts(m.group(1)) if m else None
+        ts = _claim_time(r.get("apply_notes"))
         if ts is None or at - ts > timedelta(hours=RECLAIM_HOURS):
-            jobs.set(r, "status", "ready")
-            jobs.set(r, "apply_notes", f"reclaimed:{iso(at)}")
+            kept = _drop(r.get("apply_notes"), "claimed:")
+            if apply_result_status(r["job_key"], work_dir) in ("applied", "awaiting_go"):
+                # the applier may have submitted before the crash: never hand it back for a second submit
+                jobs.set(r, "status", "needs_human")
+                jobs.set(r, "needs_human_reason", POSSIBLE_SUBMIT)
+                jobs.set(r, "apply_notes", _join(*kept, f"reclaim-held:{iso(at)}"))
+            else:
+                jobs.set(r, "status", "ready")
+                jobs.set(r, "apply_notes", _join(*kept, f"reclaimed:{iso(at)}"))
             freed.append(r["job_key"])
     jobs.flush(dry_run)
     return freed
@@ -566,16 +647,16 @@ def reserve_manual(sh, dry_run: bool, targets: dict | None = None) -> dict:
     targets = targets or get_targets()
     at = now()
     n = int(targets["manual_top_n"])
-    tag = f"manual:{at.date().isoformat()}"
+    tag = f"manual:{local_date(at, targets).isoformat()}"
     jobs = need_tab(sh, "Jobs")
-    mine = [r for r in jobs.rows if tag in str(r.get("apply_notes", ""))]
+    mine = [r for r in jobs.rows if tag in _segments(r.get("apply_notes"))]
     room = max(0, n - len(mine))
     ready = sorted((r for r in jobs.rows if str(r.get("status", "")).lower() == "ready"), key=_prio, reverse=True)
     picked = ready[:room]
     for r in picked:
         jobs.set(r, "status", "manual")
-        old = str(r.get("apply_notes", "")).strip()  # keep e.g. a drafted founder note
-        jobs.set(r, "apply_notes", f"{tag} | {old}" if old else tag)
+        # keep e.g. a drafted founder note; an older day's manual tag is replaced by today's
+        jobs.set(r, "apply_notes", _join(tag, *_drop(r.get("apply_notes"), "manual:")))
     jobs.flush(dry_run)
     return {"reserved": [{k: r.get(k, "") for k in ("job_key", "company", "title", "url", "priority")}
                          for r in picked], "already_today": len(mine)}
@@ -619,15 +700,60 @@ def bank_sync(sh, bank: Path, dry_run: bool) -> list[str]:
 # ── expire ───────────────────────────────────────────────────────────────────
 
 CLOSED_TEXT = re.compile(
-    r"no longer (accepting|available|open)|position (has been|is) (filled|closed)|job (is )?(closed|not found)|"
-    r"this (job|position|posting) (is|has been) (closed|removed|filled)|page not found", re.I)
+    r"no longer accepting (applications|candidates)|"
+    r"(position|job|role|posting|opening) (has been|is|was) (filled|closed|removed)|"
+    r"(position|job|role|posting|opening) is no longer (available|open|accepting)|"
+    r"this (position|job|role|posting|opening) (has expired|is expired)", re.I)
+HTTP_CAP = 200000
+FULL_CAP = 20_000_000
 
 
 def http_get(url: str) -> tuple[int, str, str]:
     import requests
 
     r = requests.get(url, timeout=20, allow_redirects=True, headers={"User-Agent": "Mozilla/5.0 jobbot-expire"})
-    return r.status_code, r.url, r.text[:200000]
+    return r.status_code, r.url, r.text[:HTTP_CAP]
+
+
+def http_get_full(url: str) -> tuple[int, str, str]:
+    """Like http_get but keeps the whole body (JSON board listings can exceed 200 KB)."""
+    import requests
+
+    r = requests.get(url, timeout=30, allow_redirects=True, headers={"User-Agent": "Mozilla/5.0 jobbot-expire"})
+    return r.status_code, r.url, r.text[:FULL_CAP]
+
+
+def visible_text(body: str) -> str:
+    """Text a reader sees: HTML with script/style/noscript/template removed; non-HTML is returned as is."""
+    body = body or ""
+    if "<" not in body:
+        return body
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(body, "html.parser")
+    for tag in soup(["script", "style", "noscript", "template", "head"]):
+        tag.decompose()
+    return soup.get_text(" ", strip=True)
+
+
+def _ashby_job_ids(body: str) -> set[str] | None:
+    """Ids on an Ashby job-board listing, or None when the body is not a complete, usable listing."""
+    try:
+        data = json.loads(body)
+    except (ValueError, TypeError):
+        return None
+    jobs = data.get("jobs") if isinstance(data, dict) else None
+    if not isinstance(jobs, list) or not jobs:
+        return None
+    ids = {str(j.get("id", "")).lower() for j in jobs if isinstance(j, dict)}
+    for j in jobs:
+        if isinstance(j, dict):
+            for key in ("jobUrl", "applyUrl"):
+                m = re.search(r"/([0-9a-fA-F-]{36})(?:/|$|\?)", str(j.get(key) or ""))
+                if m:
+                    ids.add(m.group(1).lower())
+    ids.discard("")
+    return ids or None
 
 
 def _ats_api_url(url: str, ats: str) -> str | None:
@@ -644,11 +770,13 @@ def _ats_api_url(url: str, ats: str) -> str | None:
     return None
 
 
-def is_expired(row: dict, fetch=http_get) -> bool:
+def is_expired(row: dict, fetch=http_get, fetch_full=None) -> bool:
+    """True only on positive evidence. Errors, truncated or unparseable bodies mean 'unknown', i.e. not expired."""
     url = str(row.get("url", "")).strip()
     ats = str(row.get("ats", "")).strip().lower()
     if not url:
         return False
+    full = fetch_full or (http_get_full if fetch is http_get else fetch)
     api = _ats_api_url(url, ats)
     try:
         if api:
@@ -657,12 +785,17 @@ def is_expired(row: dict, fetch=http_get) -> bool:
         if ats == "ashby":
             parts = [x for x in urlparse(url).path.split("/") if x]
             if len(parts) >= 2:
-                status, _, body = fetch(f"https://api.ashbyhq.com/posting-api/job-board/{parts[0]}")
-                return status == 200 and parts[1] not in body
+                status, _, body = full(f"https://api.ashbyhq.com/posting-api/job-board/{parts[0]}")
+                if status != 200 or len(body) >= FULL_CAP:
+                    return False
+                ids = _ashby_job_ids(body)
+                return ids is not None and parts[1].lower() not in ids
         status, final, body = fetch(url)
     except Exception:  # network trouble is never proof of expiry
         return False
-    if status in (404, 410) or CLOSED_TEXT.search(body or ""):
+    if status in (404, 410):
+        return True
+    if status == 200 and CLOSED_TEXT.search(visible_text(body)):
         return True
     a, b = urlparse(url), urlparse(final or url)
     return a.netloc == b.netloc and len(b.path.strip("/")) < len(a.path.strip("/")) and a.path.startswith(b.path)
@@ -762,7 +895,7 @@ def outreach_import(sh, path: Path, dry_run: bool) -> dict:
         rec = {**rec, "status": rec.get("status") or "drafted", "channel": rec.get("channel", "linkedin")}
         sent = parse_ts(rec.get("sent_on"))
         if sent and not rec.get("follow_up_on"):
-            rec["follow_up_on"] = (sent + timedelta(days=7)).date().isoformat()
+            rec["follow_up_on"] = follow_up_date(sent.date()).isoformat()
         add.append(rec)
     n = append_rows(sh, "Outreach", add, sink.OUTREACH_COLUMNS, dry_run)
     return {"added": n, "rejected": rejected}
@@ -792,7 +925,8 @@ def follow_up_date(sent: date) -> date:
 
 
 def outreach_mark(sh, job_key: str, name: str, gmail_draft_id: str | None = None, status: str | None = None,
-                  sent_on: str | None = None, dry_run: bool = False, today: date | None = None) -> dict:
+                  sent_on: str | None = None, dry_run: bool = False, today: date | None = None,
+                  followup_draft_id: str | None = None) -> dict:
     """Updates one Outreach row (found by job_key + name). `sent` sets sent_on and follow_up_on."""
     if status is not None and status not in OUTREACH_STATUSES:
         raise ValueError(f"status must be one of {', '.join(OUTREACH_STATUSES)}")
@@ -804,6 +938,8 @@ def outreach_mark(sh, job_key: str, name: str, gmail_draft_id: str | None = None
     changes: dict[str, str] = {}
     if gmail_draft_id is not None:
         changes["gmail_draft_id"] = gmail_draft_id
+    if followup_draft_id is not None:
+        changes["followup_draft_id"] = followup_draft_id
     sent_dt = None
     if sent_on:
         ts = parse_ts(sent_on)

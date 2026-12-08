@@ -98,7 +98,9 @@ def load_cache(path: Path) -> dict:
 def save_cache(path: Path, cache: dict) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def credits_today(cache: dict, today: str) -> int:
@@ -232,17 +234,19 @@ def lookup(contacts: list[dict], path: Path, targets: dict, key: str = "", sessi
     hunter = Hunter(key, cache, int(cfg["max_lookups_per_day"]), max_lookups, session, sleep,
                     today=at.date().isoformat())
     results, stopped, fresh = [], "", set()
-    for c in contacts:
-        if stopped:
-            results.append({**c, "email": "", "email_confidence": 0, "email_source": "none"})
-            continue
-        try:
-            results.append(lookup_contact(c, hunter, cache, int(cfg["min_confidence"]), at, dry, fresh))
-        except HunterStop as exc:
-            stopped = str(exc)
-            results.append({**c, "email": "", "email_confidence": 0, "email_source": "none"})
-    if not dry:
-        save_cache(path, cache)
+    try:
+        for c in contacts:
+            if stopped:
+                results.append({**c, "email": "", "email_confidence": 0, "email_source": "none"})
+                continue
+            try:
+                results.append(lookup_contact(c, hunter, cache, int(cfg["min_confidence"]), at, dry, fresh))
+            except HunterStop as exc:
+                stopped = str(exc)
+                results.append({**c, "email": "", "email_confidence": 0, "email_source": "none"})
+    finally:  # credits already spent must be recorded even if something unexpected raised
+        if not dry:
+            save_cache(path, cache)
     return {"contacts": results, "stopped": stopped, "credits_used_run": hunter.used_run,
             "credits_today": credits_today(cache, hunter.today)}
 

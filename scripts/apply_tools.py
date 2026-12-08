@@ -24,6 +24,7 @@ work/apply/reviews.jsonl holds Rish's grading (one JSON line per review); scorec
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import math
 import random
@@ -68,9 +69,20 @@ ANSWER_CHARS = 300
 
 # ── URL allow-list ───────────────────────────────────────────────────────────
 
+def _norm_host(host: str) -> str:
+    """Lowercased, trailing-dot-stripped, IDNA-encoded host; "" when it cannot be encoded."""
+    host = (host or "").strip().lower().rstrip(".")
+    if not host:
+        return ""
+    try:
+        return host.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        return ""
+
+
 def _host(url: str) -> str:
     try:
-        return (urlparse(url).hostname or "").lower().rstrip(".")
+        return _norm_host(urlparse(url).hostname or "")
     except ValueError:
         return ""
 
@@ -87,20 +99,48 @@ def _under(host: str, domain: str) -> bool:
     return host == domain or host.endswith("." + domain)
 
 
+HOST_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*")
+
+
 def url_allowed(url: str, job_url: str, ats: str) -> tuple[bool, str]:
+    """Strict: Chrome treats backslash as slash and ignores tabs/newlines, so anything odd is refused outright."""
+    if not isinstance(url, str) or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch == "\\" for ch in url):
+        return False, "URL contains a backslash, whitespace or control character"
     try:
-        scheme = urlparse(url).scheme.lower()
+        parsed = urlparse(url)
+        port = parsed.port
     except ValueError:
         return False, "unparseable URL"
-    host = _host(url)
-    if scheme not in ("http", "https") or not host:
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
         return False, f"scheme {scheme or 'none'!r} not allowed"
+    if "@" in parsed.netloc:
+        return False, "URL with userinfo is not allowed"
+    if port not in (None, 80, 443):
+        return False, f"port {port} is not allowed"
+    raw_host = (parsed.hostname or "").rstrip(".")
+    if not raw_host:
+        return False, "URL has no host"
+    host = _norm_host(raw_host)
+    if not host:
+        return False, "host is not IDNA-encodable"
+    if "[" in parsed.netloc or not HOST_RE.fullmatch(host):
+        return False, "host is not a plain DNS name"
+    try:
+        ipaddress.ip_address(host)
+        return False, "IP-literal hosts are not allowed"
+    except ValueError:
+        pass
+    if host.rsplit(".", 1)[-1].isdigit():
+        return False, "numeric host is not allowed"
     if _under(host, "linkedin.com"):
         return False, "linkedin.com is never allowed"
     if host == GMAIL_HOST:
-        if str(ats).strip().lower() == "workday":
-            return True, "gmail allowed for workday verification codes"
-        return False, "mail.google.com is only allowed for workday"
+        if str(ats).strip().lower() != "workday":
+            return False, "mail.google.com is only allowed for workday"
+        if parsed.path != "/mail" and not parsed.path.startswith("/mail/"):
+            return False, "mail.google.com is only allowed under /mail/"
+        return True, "gmail allowed for workday verification codes"
     job_host = _host(job_url)
     if job_host and registrable(host) == registrable(job_host):
         return True, "same domain as the job posting"
@@ -143,7 +183,13 @@ def _resolve_file(raw: str, root: Path) -> Path:
     return (p if p.is_absolute() else root / p).resolve()
 
 
+def _inside(p: Path, *bases: Path) -> bool:
+    return any(p.is_relative_to(b.resolve()) for b in bases)
+
+
 def resolve_resume(explicit: Path | None, row_value: str, dry: bool, work: Path, root: Path) -> Path:
+    """The resume must be a .pdf inside <root>/resumes or <work> (dry runs may also use <root>/tests)."""
+    allowed = [root / "resumes", work] + ([root / "tests"] if dry and explicit else [])
     tried: list[str] = []
     cands: list[Path] = []
     if explicit:
@@ -152,8 +198,11 @@ def resolve_resume(explicit: Path | None, row_value: str, dry: bool, work: Path,
         cands.append(_resolve_file(str(row_value).strip(), root))
     for p in cands:
         tried.append(str(p))
-        if p.is_file() and p.suffix.lower() == ".pdf":
-            return p
+        if p.suffix.lower() != ".pdf" or not p.is_file():
+            continue
+        if not _inside(p, *allowed):
+            raise ToolError(f"resume {p} must be inside {root / 'resumes'} or {work}")
+        return p
     if dry and not explicit:
         pdfs = [f for d in ("resumes_dry", "base_dry") for f in (work / d).rglob("*.pdf")]
         if pdfs:
@@ -162,11 +211,15 @@ def resolve_resume(explicit: Path | None, row_value: str, dry: bool, work: Path,
     raise ToolError(f"resume not found or not a .pdf (tried: {'; '.join(tried) or 'no resume_file on the row'})")
 
 
-def resolve_cover(row_value: str, root: Path) -> Path | None:
+def resolve_cover(row_value: str, root: Path, work: Path | None = None) -> Path | None:
     raw = str(row_value or "").strip()
     if not raw:
         return None
     p = _resolve_file(raw, root)
+    if p.suffix.lower() not in (".pdf", ".txt"):
+        raise ToolError(f"cover letter must be a .pdf or .txt: {p}")
+    if not _inside(p, root / "resumes", work if work is not None else root / "work"):
+        raise ToolError(f"cover letter {p} must be inside {root / 'resumes'} or {work or root / 'work'}")
     if not p.is_file():
         raise ToolError(f"cover letter not found: {p}")
     return p
@@ -309,10 +362,15 @@ def cmd_prepare(claim_path: Path, work: Path, root: Path, dry: bool, allow_examp
         raise ToolError("candidate files are the committed example (Alex Example). Create candidate/ with your "
                         "own files, or pass --allow-example with --dry-run.")
     resume_path = resolve_resume(resume, claim.get("resume_file", ""), dry, work, root)
-    cover = resolve_cover(claim.get("cover_letter_file", ""), root)
+    cover = resolve_cover(claim.get("cover_letter_file", ""), root, work)
     ats = str(claim.get("ats", "")).strip().lower()
     auto_ats = {str(a).strip().lower() for a in targets.get("auto_submit_ats", [])}
     auto = (not dry) and ats != "workday" and ats in auto_ats  # workday is always supervised
+    if auto:
+        card = scorecard(work, 10, 0.95, list(auto_ats))["ats"]
+        if not any(k.lower() == ats and v.get("eligible") for k, v in card.items()):
+            auto = False
+            print(f"auto-submit not eligible yet for {ats}", file=sys.stderr)
     cap = action_cap(targets, ats)
     tenant_line = ""
     if ats == "workday":
@@ -325,6 +383,10 @@ def cmd_prepare(claim_path: Path, work: Path, root: Path, dry: bool, allow_examp
     packet = out / "packet.md"
     packet.write_text(build_packet(claim, profile, bank, resume_path, cover, dry, auto, cap, tenant_line),
                       encoding="utf-8")
+    current = {"job_key": claim["job_key"], "dir": posix_rel(out, root), "resume": str(Path(resume_path).resolve()),
+               "cover": str(Path(cover).resolve()) if cover else "", "job_url": str(claim.get("url", "")),
+               "ats": ats, "action_cap": cap, "mode": "dry" if dry else "live"}
+    (work / "apply" / "current.json").write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"job_key": claim["job_key"], "packet": posix_rel(packet, root), "resume": str(resume_path),
             "auto_submit": auto, "action_cap": cap, "dir": posix_rel(out, root)}
 
@@ -435,28 +497,36 @@ def cmd_record(result_path: Path, work: Path, apps_dir: Path, dry: bool, force: 
 
 
 def render_presubmit(res: dict, checks: dict | None = None) -> str:
-    L: list[str] = []
+    """Order: CHECKS, critical fields, generated/flagged fields, free text. Free text is truncated first."""
+    head: list[str] = []
     if checks is not None:
-        L.append("CHECKS: " + ("pass" if checks["pass"] else "fail"))
-        L += [f"  problem: {x}" for x in checks["problems"]]
-        L += [f"  warning: {x}" for x in checks["warnings"]]
-    L += [f"Role: {res['title']} at {res['company']}", f"ATS: {res['ats']}  Status: {res['status']}",
-          f"Resume: {res['resume']}", f"Cover letter: {res['cover_letter'] or 'none'}"]
+        head.append("CHECKS: " + ("pass" if checks["pass"] else "fail"))
+        head += [f"  problem: {x}" for x in checks["problems"]]
+        head += [f"  warning: {x}" for x in checks["warnings"]]
+    head += [f"Role: {res['title']} at {res['company']}", f"ATS: {res['ats']}  Status: {res['status']}",
+             f"Resume: {res['resume']}", f"Cover letter: {res['cover_letter'] or 'none'}"]
+    crit = [f for f in res["fields"] if CRITICAL_RE.search(f["label"])]
+    if crit:
+        head.append("Critical fields:")
+        head += [f"  * {one_line(f['label'], 80)}: {one_line(f['value'], ANSWER_CHARS)} ({f['source']})"
+                 for f in crit]
     gen = [f for f in res["fields"] if f["source"] == "generated"]
     if gen:
-        L.append("FLAGGED (source generated, check these):")
-        L += [f"  ! {one_line(f['label'], 80)}: {one_line(f['value'], ANSWER_CHARS)}" for f in gen]
+        head.append("FLAGGED (source generated, check these):")
+        head += [f"  ! {one_line(f['label'], 80)}: {one_line(f['value'], ANSWER_CHARS)}" for f in gen]
     if res["questions_added"]:
-        L.append(f"Questions added for Rish: {len(res['questions_added'])}")
+        head.append(f"Questions added for Rish: {len(res['questions_added'])}")
+    tail: list[str] = []
     if res["free_text"]:
-        L.append("Free-text answers:")
+        tail.append("Free-text answers:")
         for t in res["free_text"]:
-            L.append(f"  Q: {one_line(t['question'], 120)}")
-            L.append(f"  A: {one_line(t['answer'], ANSWER_CHARS)}")
-    if len(L) > PRESUBMIT_MAX_LINES:
-        extra = len(L) - (PRESUBMIT_MAX_LINES - 1)
-        L = L[: PRESUBMIT_MAX_LINES - 1] + [f"... {extra} more lines in the result file"]
-    return "\n".join(L) + "\n"
+            tail.append(f"  Q: {one_line(t['question'], 120)}")
+            tail.append(f"  A: {one_line(t['answer'], ANSWER_CHARS)}")
+    if len(head) + len(tail) <= PRESUBMIT_MAX_LINES:
+        return "\n".join(head + tail) + "\n"
+    room = max(0, PRESUBMIT_MAX_LINES - len(head) - 1)
+    dropped = len(tail) - room
+    return "\n".join(head + tail[:room] + [f"... {dropped} more lines in the result file"]) + "\n"
 
 
 def cmd_presubmit(result_path: Path, work: Path, packet: Path | None = None) -> tuple[Path, str]:

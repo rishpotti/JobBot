@@ -130,7 +130,19 @@ def test_two_greenhouse_reqs_same_title_different_cities_stay_two():
     assert [r["job_key"] for r in out] == ["greenhouse:1", "greenhouse:2"]
 
 
-def test_same_company_title_city_merges():
+def test_same_ats_different_native_ids_both_kept():
     a = J(native_key="greenhouse:1", location="Austin, TX")
     b = J(native_key="greenhouse:2", location="Austin, TX")
+    assert [r["job_key"] for r in dedup.condense([a, b], MATCHER)] == ["greenhouse:1", "greenhouse:2"]
+
+
+def test_cross_source_or_missing_native_id_still_merges():
+    a = J(native_key="greenhouse:1", location="Austin, TX", source="greenhouse")
+    b = J(native_key="lever:" + "a" * 8 + "-aaaa-aaaa-aaaa-" + "a" * 12, location="Austin, TX", source="lever")
     assert len(dedup.condense([a, b], MATCHER)) == 1
+    c = J(native_key="linkedin:99", location="Austin, TX", source="linkedin", url="https://www.linkedin.com/jobs/view/99")
+    d = J(native_key="greenhouse:7", location="Austin, TX")
+    assert len(dedup.condense([c, d], MATCHER)) == 1
+    e = J(native_key="greenhouse:8", location="Austin, TX")
+    # linkedin row merges into one greenhouse req only; the other greenhouse req stays separate
+    assert len(dedup.condense([c, d, e], MATCHER)) == 2

@@ -217,13 +217,13 @@ def test_decide_as_is_swap_gap_and_copies(work, tmp_path):
     dec = {d["job_key"]: d for d in rt.read_jsonl(work / "decisions.jsonl")}
     assert dec["a"]["tailor_decision"] == "as_is" and dec["a"]["coverage"] == "must 2/2, nice 1/1"
     assert dec["a"]["resume_file"].endswith("Alex_Example_Resume_Alpha.pdf")
-    assert (root / "resumes" / "a" / "Alex_Example_Resume_Alpha.pdf").read_bytes() == b"%PDF-fake ml"
+    assert (root / "resumes" / rt.safe_key("a") / "Alex_Example_Resume_Alpha.pdf").read_bytes() == b"%PDF-fake ml"
     assert dec["c"]["missing_reqs"] == ["Rust"]
-    assert (root / "resumes" / "c" / "Alex_Example_Resume_Gamma.pdf").is_file()  # gap ships the base resume
+    assert (root / "resumes" / rt.safe_key("c") / "Alex_Example_Resume_Gamma.pdf").is_file()
     assert not (root / "resumes" / "Alex_Example_Resume_Beta.pdf").exists()
     tt = rt.read_jsonl(work / "to_tailor.jsonl")
     assert [t["job_key"] for t in tt] == ["b"] and tt[0]["swap_ids"] == ["acme-1"]
-    assert tt[0]["variant"] == "swe" and tt[0]["plan_path"] == "work/plans/b.json"
+    assert tt[0]["variant"] == "swe" and tt[0]["plan_path"] == f"work/plans/{rt.safe_key('b')}.json"
     assert tt[0]["must_haves"] == ["Python", "Kubernetes"] and tt[0]["cover_letter_required"] is False
 
 
@@ -246,16 +246,17 @@ def test_collect_marks_ready_only_with_files(work, tmp_path):
     assert {r["job_key"] for r in rt.read_jsonl(work2 / "ready.jsonl")} == {"a", "c"}
     assert res["not_ready"][0]["job_key"] == "b"
     # tailor-resume for b renders its PDF + diff, and writes a cover letter
-    (root / "resumes" / "b").mkdir(parents=True, exist_ok=True)
-    (root / "resumes" / "b" / "Alex_Example_Resume_Beta.pdf").write_bytes(b"%PDF")
+    (root / "resumes" / rt.safe_key("b")).mkdir(parents=True, exist_ok=True)
+    (root / "resumes" / rt.safe_key("b") / "Alex_Example_Resume_Beta.pdf").write_bytes(b"%PDF")
     (work2 / "diffs").mkdir()
-    (work2 / "diffs" / "b.txt").write_text("diff")
+    (work2 / "diffs" / f"{rt.safe_key('b')}.txt").write_text("diff")
     (work2 / "covers").mkdir()
-    (work2 / "covers" / "b.txt").write_text("Dear team")
+    (work2 / "covers" / f"{rt.safe_key('b')}.txt").write_text("Dear team")
     rt.cmd_collect(work2)
     ready = {r["job_key"]: r for r in rt.read_jsonl(work2 / "ready.jsonl")}
     assert set(ready) == {"a", "b", "c"}
-    assert ready["b"]["cover_letter_file"] == "work/covers/b.txt" and ready["a"]["cover_letter_file"] == ""
+    assert ready["b"]["cover_letter_file"] == f"work/covers/{rt.safe_key('b')}.txt"
+    assert ready["a"]["cover_letter_file"] == ""
     assert ready["b"]["status"] == "ready" and ready["b"]["tailor_decision"] == "swap"
     assert ready["c"]["tailor_decision"] == "gap" and ready["c"]["missing_reqs"] == ["Rust"]
     for rec in ready.values():

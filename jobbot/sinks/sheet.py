@@ -16,7 +16,7 @@ JOBS_COLUMNS = [
     "must_haves", "nice_to_haves", "missing_reqs", "tailor_decision", "coverage",
     "resume_file", "cover_letter_file", "guard", "contact_plan", "applied_at",
     "apply_notes", "needs_human_reason", "confirmation", "record_file", "outcome",
-    "outcome_date", "my_notes",
+    "outcome_date", "my_notes", "rated_at",
 ]
 SCRAPER_COLUMNS = JOBS_COLUMNS[: JOBS_COLUMNS.index("description") + 1]
 
@@ -24,7 +24,7 @@ OUTREACH_COLUMNS = [
     "job_key", "company", "name", "role", "profile_url", "tie", "channel", "email",
     "email_confidence", "email_source", "draft_note", "draft_followup", "status",
     "sent_on", "follow_up_on", "priority", "email_subject", "linkedin_message", "connection_note",
-    "gmail_draft_id", "drafted_on",
+    "gmail_draft_id", "drafted_on", "followup_draft_id",
 ]
 QUESTIONS_COLUMNS = [
     "asked_at", "job_key", "company", "question", "field_type", "options", "answer",
@@ -123,13 +123,16 @@ def existing_keys(sh) -> set[str]:
     return keys
 
 
-def _cell_value(value):
+def _cell_value(value, keep_float: bool = False):
+    """Scalar for a Sheet cell. Floats are rounded to whole numbers (salaries) unless `keep_float`."""
     if value is None:
         return ""
     if isinstance(value, bool):
         return "TRUE" if value else "FALSE"
     if isinstance(value, float):
-        return "" if math.isnan(value) else round(value)
+        if math.isnan(value):
+            return ""
+        return value if keep_float else round(value)
     if isinstance(value, (list, tuple, set)):
         return ", ".join(str(v) for v in value)
     if isinstance(value, (int, str)):

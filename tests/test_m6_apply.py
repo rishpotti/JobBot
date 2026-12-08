@@ -19,6 +19,16 @@ def run(tmp_path: Path, *argv: str) -> int:
     return at.main(["--work-dir", str(tmp_path / "work"), "--apps-dir", str(tmp_path / "applications"), *argv])
 
 
+def make_eligible(tmp_path, ats="greenhouse", n=10, start=0):
+    log = tmp_path / "work" / "apply" / "reviews.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a", encoding="utf-8") as fh:
+        for i in range(start, start + n):
+            fh.write(json.dumps({"job_key": f"{ats}:{i}", "ats": ats, "mode": "live", "verdict": "go",
+                                 "fields_total": 10, "fields_fixed": [], "critical_errors": [],
+                                 "checks_pass": True}) + "\n")
+
+
 def prepare(tmp_path, targets, **claim_kw):
     from jobbot import candidate
 
@@ -58,8 +68,20 @@ def test_workday_never_auto_submits_even_if_configured(tmp_path):
     rep, text = prepare(tmp_path, {"auto_submit_ats": ["workday", "greenhouse"]}, ats="workday", job_key="wd:2",
                         url="https://acme.wd5.myworkdayjobs.com/x")
     assert rep["auto_submit"] is False and "auto_submit: false" in text
+    make_eligible(tmp_path, "workday")
+    make_eligible(tmp_path, "greenhouse")
     rep, _ = prepare(tmp_path, {"auto_submit_ats": ["workday", "greenhouse"]})
     assert rep["auto_submit"] is True
+
+
+def test_auto_submit_requires_scorecard_eligibility(tmp_path, capsys):
+    rep, text = prepare(tmp_path, {"auto_submit_ats": ["greenhouse"]})
+    assert rep["auto_submit"] is False and "auto_submit: false" in text
+    assert "auto-submit not eligible yet for greenhouse" in capsys.readouterr().err
+    make_eligible(tmp_path, "greenhouse", n=9)  # one short of min_n
+    assert prepare(tmp_path, {"auto_submit_ats": ["greenhouse"]})[0]["auto_submit"] is False
+    make_eligible(tmp_path, "greenhouse", n=1, start=9)
+    assert prepare(tmp_path, {"auto_submit_ats": ["greenhouse"]})[0]["auto_submit"] is True
 
 
 @pytest.mark.parametrize("url,tenant", [
@@ -115,7 +137,7 @@ def test_auto_submitted_validated_and_recorded():
 
 def make_auto(tmp_path, n, ats="greenhouse", **kw):
     for i in range(n):
-        d = tmp_path / "work" / "apply" / f"k{i}"
+        d = tmp_path / "work" / "apply" / at.safe_key(f"k{i}")
         d.mkdir(parents=True, exist_ok=True)
         res = {"job_key": f"k{i}", "status": "applied", "confirmation": "ok", "ats": ats, "company": f"Co{i}",
                "title": "Eng", "auto_submitted": True, "actions": 10,
@@ -149,7 +171,7 @@ def test_audit_minimum_one_and_nothing_to_audit(tmp_path, capsys):
     make_auto(tmp_path, 3)
     assert run(tmp_path, "audit", "--rate", "0.01", "--seed", "3") == 0
     assert "Sampled 1 of 3" in capsys.readouterr().out
-    (tmp_path / "work" / "apply" / "k0" / "result.json").unlink()  # supervised results are never sampled
+    (tmp_path / "work" / "apply" / at.safe_key("k0") / "result.json").unlink()  # supervised results are never sampled
     make_auto(tmp_path, 1, auto_submitted=False)
     run(tmp_path, "audit", "--rate", "1")
     assert "of 2 auto" in capsys.readouterr().out

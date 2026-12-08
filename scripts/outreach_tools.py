@@ -191,6 +191,50 @@ def check_row(rec: dict, schools: list[str], brief_nums: set[str], status: str |
     return probs
 
 
+TWO_LEVEL = {"co", "com", "org", "net", "ac", "gov", "edu"}
+ATS_HOSTS = ("greenhouse.io", "lever.co", "ashbyhq.com", "myworkdayjobs.com", "myworkdaysite.com",
+             "smartrecruiters.com", "workable.com", "icims.com", "jobvite.com", "ycombinator.com",
+             "workatastartup.com", "linkedin.com", "indeed.com", "breezy.hr", "bamboohr.com", "taleo.net")
+
+
+def registrable(host: str) -> str:
+    """Registrable domain of a host or email domain: acme.com, acme.co.uk (a small heuristic, no PSL)."""
+    h = str(host or "").strip().lower().rstrip(".").split("@")[-1].split(":")[0]
+    labels = [x for x in h.split(".") if x]
+    if len(labels) >= 3 and labels[-2] in TWO_LEVEL and len(labels[-1]) == 2:
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:])
+
+
+def company_domains(job_key: str, todo: dict[str, dict], rec: dict) -> set[str]:
+    """Registrable domains this contact's email may use: todo.json `domain`, the draft's own `domain`, and the
+    job URL host unless that is an ATS/job-board host (which says nothing about the company's mail domain)."""
+    row = todo.get(job_key) or {}
+    out = {registrable(d) for d in (row.get("domain"), rec.get("domain")) if str(d or "").strip()}
+    host = (urlparse(str(row.get("url") or "")).hostname or "").lower()
+    if host and not any(host == a or host.endswith("." + a) for a in ATS_HOSTS):
+        out.add(registrable(host))
+    out.discard("")
+    return out
+
+
+def load_todo(work: Path) -> dict[str, dict]:
+    try:
+        data = json.loads((out_dir(work) / "todo.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(r.get("job_key")): r for r in data if isinstance(r, dict)} if isinstance(data, list) else {}
+
+
+def existing_company_counts(sh) -> dict[str, int]:
+    tab = q.open_tab(sh, "Outreach")
+    counts: dict[str, int] = {}
+    for r in tab.rows if tab else []:
+        co = str(r.get("company", "")).strip().lower()
+        counts[co] = counts.get(co, 0) + 1
+    return counts
+
+
 def month_used_from_sheet(sh, today: date) -> int:
     tab = q.open_tab(sh, "Outreach")
     month = today.strftime("%Y-%m")
@@ -214,19 +258,28 @@ def cmd_validate(src: Path, work: Path, month_used: int = 0, sh=None, out: Path 
     if sh is not None:
         month_used = month_used_from_sheet(sh, today)
     statuses = job_statuses(sh) if sh is not None else {}
+    existing = existing_company_counts(sh) if sh is not None else {}
+    todo = load_todo(work)
     recs = read_jsonl(src)
     problems: dict[int, list[str]] = {}
     for i, rec in enumerate(recs, 1):
         status = statuses.get(str(rec.get("job_key"))) if sh is not None else None
         probs = check_row(rec, schools, brief_nums, status)
+        email = str(rec.get("email") or "").strip() if isinstance(rec, dict) else ""
+        if not probs and email:
+            allowed = company_domains(str(rec.get("job_key")), todo, rec)
+            if allowed and registrable(email) not in allowed:
+                probs.append("email domain not company")
         if probs:
             problems[i] = probs
     per_co: dict[str, int] = {}
     for i, rec in enumerate(recs, 1):
         co = str(rec.get("company", "")).strip().lower()
         per_co[co] = per_co.get(co, 0) + 1
-        if per_co[co] > MAX_PER_COMPANY:
-            problems.setdefault(i, []).append(f"more than {MAX_PER_COMPANY} contacts for {rec.get('company')}")
+        if per_co[co] + existing.get(co, 0) > MAX_PER_COMPANY:
+            problems.setdefault(i, []).append(
+                f"more than {MAX_PER_COMPANY} contacts for {rec.get('company')} "
+                f"({existing.get(co, 0)} already in the Outreach tab)")
     if len(per_co) > MAX_COMPANIES:
         problems.setdefault(len(recs), []).append(f"more than {MAX_COMPANIES} companies in the file")
     slots = max(0, NOTE_MONTHLY - month_used)
@@ -255,7 +308,9 @@ def pending_drafts(sh, today: date | None = None) -> list[dict]:
         if status == "drafted" and not str(r.get("gmail_draft_id", "")).strip():
             out.append({"job_key": r["job_key"], "name": r.get("name", ""), "email": email,
                         "subject": r.get("email_subject", ""), "body": r.get("draft_note", ""), "kind": "initial"})
-        elif (r["job_key"], str(r.get("name", "")).strip().lower()) in due and str(r.get("draft_followup", "")).strip():
+        elif ((r["job_key"], str(r.get("name", "")).strip().lower()) in due
+              and str(r.get("draft_followup", "")).strip()
+              and not str(r.get("followup_draft_id", "")).strip()):
             subject = str(r.get("email_subject", "")).strip()
             out.append({"job_key": r["job_key"], "name": r.get("name", ""), "email": email,
                         "subject": f"Re: {subject}" if subject else "Following up",

@@ -75,7 +75,7 @@ def test_faithful_reword_is_kept():
 def test_swap_builds_and_logs(tmp_path):
     r = run(tmp_path, {"swaps": [{"remove": "acme-3", "add": "sup-1"}, {"remove": "nope", "add": "sup-1"}]})
     assert r["pages"] == 1 and r["shipped"] == "tailored"
-    diff = (tmp_path / "work" / "diffs" / "acme123.txt").read_text()
+    diff = (tmp_path / "work" / "diffs" / f"{rr.job_subdir('acme/123')}.txt").read_text()
     assert "-[acme-3]" in diff and "+[sup-1]" in diff
     assert any("not on the resume" in x for x in r["log"])
 

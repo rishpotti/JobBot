@@ -25,6 +25,7 @@ PDFs into resumes/. Everything else only ever writes inside work/.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -75,9 +76,13 @@ def write_jsonl(path: Path, rows: list[dict]) -> None:
 
 
 def safe_key(job_key: str) -> str:
+    """Short filesystem-safe name: sanitized prefix (<= 40 chars) + "_" + 8 hex of sha1(job_key). Collision-free in
+    practice ('workday:acme:R_1' and 'workday:acme:R1' differ). The one source of truth for per-job paths."""
     from scripts.render_resume import safe_part
 
-    return safe_part(str(job_key or "job"), "-_.") or "job"
+    raw = str(job_key or "job")
+    prefix = safe_part(raw, "-_.")[:40].strip(".") or "job"
+    return f"{prefix}_{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:8]}"
 
 
 def chunks(items: list, size: int) -> list[list]:
@@ -482,6 +487,7 @@ def cmd_decide(work: Path, judgments_path: Path, dry_run: bool, targets: dict | 
                 "reword_requirements": res["reword_requirements"], "missing_reqs": res["missing_reqs"],
                 "must_haves": r["must_haves"], "nice_to_haves": r["nice_to_haves"],
                 "plan_path": f"work/plans/{safe_key(key)}.json",
+                "cover_path": f"work/covers/{safe_key(key)}.txt",
                 "cover_letter_required": bool(COVER_RE.search(desc)), "posting_excerpt": desc[:1500],
             })
     write_jsonl(work / "decisions.jsonl", decisions)

@@ -387,7 +387,9 @@ def safe_part(s: str, keep: str = "") -> str:
 
 def job_subdir(job_key: str) -> str:
     """Per-job folder under resumes/, so two jobs at one company never overwrite each other."""
-    return safe_part(str(job_key or ""), "-") or "job"
+    from scripts.rating_tools import safe_key
+
+    return safe_key(job_key)
 
 
 def pdf_filename(profile: dict, company: str) -> str:
@@ -406,7 +408,8 @@ def render(plan: dict, profile: dict, master_data: dict, variants: dict, *, out_
     must = list(plan.get("must_haves") or [])
     nice = list(plan.get("nice_to_haves") or [])
     vdef = variants.get("variants", variants)[plan["variant"]]
-    job_key = safe_part(str(plan.get("job_key") or "job"), "-_.") or "job"
+    raw_key = str(plan.get("job_key") or "job")
+    job_key = job_subdir(raw_key)  # same name rating_tools.safe_key gives work/diffs and work/plans files
     report: dict = {"job_key": plan.get("job_key"), "variant": plan["variant"], "log": log, "pdf": None, "tex": None,
                     "pages": None, "shipped": None, "skipped_pdf": False}
 
@@ -465,7 +468,7 @@ def render(plan: dict, profile: dict, master_data: dict, variants: dict, *, out_
         report["error"] = "text-layer check failed: " + "; ".join(problems)
         return report
 
-    dest = out_dir / job_subdir(job_key) / pdf_filename(profile, str(plan.get("company") or ""))
+    dest = out_dir / job_key / pdf_filename(profile, str(plan.get("company") or ""))
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(pdf, dest)
     _write_diff(work_dir, job_key, master, base, res)

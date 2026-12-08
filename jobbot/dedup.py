@@ -192,13 +192,39 @@ def _group(rows: list[dict], keyfn) -> list[dict]:
     return [g[0] if len(g) == 1 else _merge_group(g) for g in order]
 
 
+def native_ats(key: str) -> str:
+    """The ATS family of a job_key that carries an ATS-native id (greenhouse:123), else ''."""
+    prefix = (key or "").split(":", 1)[0]
+    return prefix if prefix in ATS_KEY_PREFIXES and ":" in (key or "") else ""
+
+
+def same_req_possible(key_a: str, key_b: str) -> bool:
+    """
+    Two postings with the same (company, title, city) may be one job posted twice, unless both carry
+    ATS-native ids from the same ATS: then distinct ids are distinct requisitions and both must stay.
+    """
+    fa, fb = native_ats(key_a), native_ats(key_b)
+    return not fa or not fb or fa != fb
+
+
 def condense(jobs: list[dict], matcher) -> list[dict]:
     for j in jobs:
         j["job_key"] = job_key(j)
     rows = _group(jobs, lambda j: j["job_key"])
 
-    def mk(j):
-        key = merge_key(j, matcher)
-        return key if key[0] and key[1] else None
-
-    return _group(rows, mk)
+    buckets: dict[tuple, list[list[dict]]] = {}
+    order: list[list[dict]] = []
+    for r in rows:
+        key = merge_key(r, matcher)
+        if not (key[0] and key[1]):  # unmergeable: keep alone
+            order.append([r])
+            continue
+        for cluster in buckets.setdefault(key, []):
+            if all(same_req_possible(c["job_key"], r["job_key"]) for c in cluster):
+                cluster.append(r)
+                break
+        else:
+            cluster = [r]
+            buckets[key].append(cluster)
+            order.append(cluster)
+    return [c[0] if len(c) == 1 else _merge_group(c) for c in order]

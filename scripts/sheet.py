@@ -5,11 +5,12 @@ Deterministic Sheet operations between pipeline stages. Every subcommand takes -
     python -m scripts.sheet import-ratings work/ratings.jsonl
     python -m scripts.sheet claim [--ats workday] [--job-key KEY] [--out PATH]
     python -m scripts.sheet release JOB_KEY [--note "..."]
-    python -m scripts.sheet finish JOB_KEY --status applied --confirmation "..."
+    python -m scripts.sheet finish JOB_KEY --status applied --confirmation "..." [--force]
     python -m scripts.sheet add-question JOB_KEY --question "..." --type text
     python -m scripts.sheet bank-sync | expire | reclaim | reserve-manual | archive
     python -m scripts.sheet outreach-export | outreach-import FILE | followups
-    python -m scripts.sheet outreach-mark JOB_KEY NAME [--gmail-draft-id ID] [--status S] [--sent-on DATE]
+    python -m scripts.sheet outreach-mark JOB_KEY NAME [--gmail-draft-id ID] [--followup-draft-id ID]
+                                       [--status S] [--sent-on DATE]
     python -m scripts.sheet log-run --mode rating --status ok|error --note "..."
 """
 
@@ -56,6 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--confirmation", default="")
     sp.add_argument("--record-file", default="")
     sp.add_argument("--notes", default="")
+    sp.add_argument("--force", action="store_true", help="allow changing a row that is already applied")
     sp = add("add-question")
     sp.add_argument("job_key")
     sp.add_argument("--question", required=True)
@@ -77,6 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("job_key")
     sp.add_argument("name")
     sp.add_argument("--gmail-draft-id", default=None)
+    sp.add_argument("--followup-draft-id", default=None, help="Gmail draft id of the follow-up (kept apart)")
     sp.add_argument("--status", choices=list(q.OUTREACH_STATUSES), default=None)
     sp.add_argument("--sent-on", default=None, help="YYYY-MM-DD; status sent without it uses today")
     sp = add("log-run")
@@ -127,8 +130,13 @@ def run(args, sh) -> int:
     elif cmd == "release":
         _emit(q.release(sh, args.job_key, args.note, dry))
     elif cmd == "finish":
-        _emit(q.finish(sh, args.job_key, args.status, args.reason, args.confirmation, args.record_file,
-                       args.notes, dry))
+        try:
+            res = q.finish(sh, args.job_key, args.status, args.reason, args.confirmation, args.record_file,
+                           args.notes, dry, args.force)
+        except (LookupError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+        _emit(res)
     elif cmd == "add-question":
         added = q.add_question(sh, args.job_key, args.question, args.type, args.options, dry)
         print(f"{tag}{'added' if added else 'already present'}")
@@ -163,7 +171,8 @@ def run(args, sh) -> int:
         _emit(q.followups(sh))
     elif cmd == "outreach-mark":
         try:
-            res = q.outreach_mark(sh, args.job_key, args.name, args.gmail_draft_id, args.status, args.sent_on, dry)
+            res = q.outreach_mark(sh, args.job_key, args.name, args.gmail_draft_id, args.status, args.sent_on, dry,
+                                followup_draft_id=args.followup_draft_id)
         except (LookupError, ValueError, RuntimeError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2

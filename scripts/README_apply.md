@@ -87,3 +87,14 @@ tenant is recorded in `work/apply/workday_accounts.jsonl` (tenant and date only)
 (`from:myworkday newer_than:1h`), reads the newest message's code or link and closes it. If Chrome does not offer to save
 the password, or sign-in needs a password it cannot autofill, the row stops `needs_human` ("workday sign-in"); sign in
 yourself once and re-run it.
+
+## Applier guard hook
+`.claude/agents/applier.md` runs `python -m scripts.applier_guard` as a PreToolUse hook while the applier is active.
+`apply_tools prepare` writes `work/apply/current.json` (job dir, resume/cover paths, job URL, ATS, action cap). The guard
+fails closed (exit 2) and enforces: only single `apply_tools` (check-url, presubmit, check, workday-account) or
+`sheet add-question` commands with no chaining or redirection; Read/Write/Edit only inside the current job dir;
+browser URLs through `url_allowed`; `file_upload` only of the packet's resume/cover; the action cap (counted in
+`<job dir>/actions.count`); every other tool (Gmail, WebFetch, ...) blocked. Decisions are logged to `guard.log`.
+It cannot see what a click does: clicking a link to another site, or clicking Submit early, is not caught. Also restrict
+the Claude in Chrome extension's site permissions to the job and ATS domains. Run from the repo root so `-m` resolves
+(a failed import exits 1, which does not block).

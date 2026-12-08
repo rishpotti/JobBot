@@ -121,3 +121,11 @@ def test_contacts_script_matches_skill_tools():
     assert "WebSearch" in text and "mcp__claude_ai_Gmail__create_draft" in text
     assert "WebFetch" not in text and "send_message" not in text
     assert "JobBot Contacts" in (ROOT / "scripts" / "install_tasks.ps1").read_text(encoding="utf-8")
+
+
+def test_applier_has_guard_hook():
+    fm = frontmatter(ROOT / ".claude" / "agents" / "applier.md")
+    entries = fm["hooks"]["PreToolUse"]
+    cmds = [h["command"] for e in entries for h in e["hooks"] if h["type"] == "command"]
+    assert "python -m scripts.applier_guard" in cmds
+    assert (ROOT / "scripts" / "applier_guard.py").exists()

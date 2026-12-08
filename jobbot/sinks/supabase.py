@@ -42,6 +42,8 @@ class History:
     keys: set[str] = field(default_factory=set)
     urls: set[str] = field(default_factory=set)
     merge_seen: dict[tuple, date] = field(default_factory=dict)
+    # merge_key -> ATS families (greenhouse, lever, ...) of the native ids seen under it; "" = no native id
+    merge_ats: dict[tuple, set[str]] = field(default_factory=dict)
 
     def add_row(self, row: dict, matcher) -> None:
         if row.get("job_key"):
@@ -55,6 +57,7 @@ class History:
                  "location": row.get("location") or ""}, matcher)
             if seen > self.merge_seen.get(mk, date.min):
                 self.merge_seen[mk] = seen
+            self.merge_ats.setdefault(mk, set()).add(dedup.native_ats(row.get("job_key") or ""))
 
     def is_seen(self, job: dict, matcher, today: date | None = None) -> bool:
         today = today or date.today()
@@ -63,8 +66,16 @@ class History:
         for field_name in ("url", "url_direct"):
             if job.get(field_name) and dedup.canonical_url(job[field_name]) in self.urls:
                 return True
-        seen = self.merge_seen.get(dedup.merge_key(job, matcher))
-        return bool(seen and (today - seen).days <= config.MERGE_WINDOW_DAYS)
+        mk = dedup.merge_key(job, matcher)
+        seen = self.merge_seen.get(mk)
+        if not (seen and (today - seen).days <= config.MERGE_WINDOW_DAYS):
+            return False
+        # same company/title/city is only "the same job" when an ATS-native id can't tell them apart: a new
+        # native id from an ATS already seen under this key is a different requisition (its key isn't in
+        # `keys`, or we'd have returned above).
+        fam = dedup.native_ats(job.get("job_key") or "")
+        fams = self.merge_ats.get(mk, {""})
+        return not (fam and fam in fams)
 
 
 def load_history(client, matcher) -> History:
@@ -75,6 +86,7 @@ def load_history(client, matcher) -> History:
         res = (
             client.table(TABLE)
             .select("job_key, company, title, location, job_url, scraped_date")
+            .order("job_key")
             .range(start, start + PAGE - 1)
             .execute()
         )

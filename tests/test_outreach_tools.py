@@ -163,8 +163,8 @@ def test_pending_drafts_initial_and_followups(tmp_path, capsys):
 def test_outreach_columns_appended_at_end():
     from jobbot.sinks import sheet as sink
 
-    assert sink.OUTREACH_COLUMNS[-6:] == ["priority", "email_subject", "linkedin_message", "connection_note",
-                                          "gmail_draft_id", "drafted_on"]
+    assert sink.OUTREACH_COLUMNS[-7:] == ["priority", "email_subject", "linkedin_message", "connection_note",
+                                          "gmail_draft_id", "drafted_on", "followup_draft_id"]
     assert sink.OUTREACH_COLUMNS[:2] == ["job_key", "company"] and "follow_up_on" in sink.OUTREACH_COLUMNS[:15]
 
 

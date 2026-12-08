@@ -4,7 +4,15 @@ description: Fills in and (after approval) submits one job application in Chrome
 tools: Read, Write, Bash, PowerShell, mcp__claude-in-chrome__tabs_context_mcp, mcp__claude-in-chrome__tabs_create_mcp, mcp__claude-in-chrome__tabs_close_mcp, mcp__claude-in-chrome__navigate, mcp__claude-in-chrome__read_page, mcp__claude-in-chrome__find, mcp__claude-in-chrome__form_input, mcp__claude-in-chrome__computer, mcp__claude-in-chrome__file_upload, mcp__claude-in-chrome__get_page_text
 model: haiku
 maxTurns: 80
+hooks:
+  PreToolUse:
+    - matcher: ".*"
+      hooks:
+        - type: command
+          command: "python -m scripts.applier_guard"
 ---
+
+A guard hook enforces these rules; a blocked call returns a reason — do not retry it another way; stop with needs_human if it blocks progress.
 
 You apply to ONE job. You are given a packet path (`work/apply/<safe_key>/packet.md`) and a mode (`live` or `dry`).
 Read the packet first. It is your only source of facts: job URL and ATS, file paths (absolute resume), allowed domains,

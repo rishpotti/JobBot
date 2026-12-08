@@ -43,8 +43,8 @@ with `;`, `&&`, `|`, `if (...)` or `cd`: unattended runs pre-approve single comm
 8. Skip when dry. If the Gmail connector tool `mcp__claude_ai_Gmail__create_draft` is available:
    `python -m scripts.outreach_tools pending-drafts` (writes `work/outreach/gmail_todo.json`); read it, create one
    Gmail draft per entry (to, subject, body only), then for each
-   `python -m scripts.sheet outreach-mark KEY "NAME" --gmail-draft-id ID` (for `kind: followup` entries add
-   `--status followup_drafted`). If the tool is unavailable, say the drafts are pending for `/outreach-drafts`.
+   `python -m scripts.sheet outreach-mark KEY "NAME" --gmail-draft-id ID` (for `kind: followup` entries use
+   `--followup-draft-id ID --status followup_drafted` instead). If the tool is unavailable, say the drafts are pending for `/outreach-drafts`.
 9. Print a summary of at most 10 lines: companies searched, contacts found, emails found, drafts valid, Gmail drafts
    created, problems. On success run `python -m scripts.sheet log-run --mode contacts --status ok --note "<summary>"`
    (skip when dry).

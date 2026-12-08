@@ -1,0 +1,227 @@
+"""PreToolUse guard for the `applier` subagent. Fails CLOSED: exit 2 blocks, exit 0 allows.
+
+Reads work/apply/current.json (written by `apply_tools prepare`) and enforces the applier's hard rules on every
+tool call: command shape, file paths, URLs, uploads and the browser action cap. Set JOBBOT_GUARD_WORK to point at
+another work directory (tests). Never logs typed form values.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CHROME = "mcp__claude-in-chrome__"
+FREE_CHROME = {"tabs_context_mcp", "read_page", "find", "get_page_text"}
+COUNTED_CHROME = {"navigate", "form_input", "file_upload", "computer", "tabs_create_mcp", "tabs_close_mcp"}
+READONLY_COMPUTER = {"screenshot", "zoom"}
+APPLY_SUBS = {"check-url", "presubmit", "check", "workday-account"}
+CMD_RE = re.compile(
+    r"^python -m scripts\.(apply_tools (?P<sub>[a-z][a-z-]*)|sheet (?P<sheet>add-question))(?P<rest>(?: .*)?)$", re.S)
+BAD_CHARS = set(";&|><`\n\r")
+BAD_SUBSTR = ("${", "$(", "cd ")
+PATH_LIKE = re.compile(r"^(?:[A-Za-z]:[\\/]|[\\/]|~)|[\\/].*\.\w{1,6}$")
+
+
+def work_dir() -> Path:
+    env = os.environ.get("JOBBOT_GUARD_WORK", "").strip()
+    return Path(env) if env else ROOT / "work"
+
+
+def _norm(p: Path | str) -> str:
+    return os.path.normcase(os.path.normpath(str(p)))
+
+
+def _inside(p: Path | str, base: Path) -> bool:
+    np_, nb = _norm(p), _norm(base)
+    return np_ == nb or np_.startswith(nb.rstrip("\\/") + os.sep)
+
+
+def _resolve(raw: str, root: Path) -> Path:
+    p = Path(os.path.expanduser(raw))
+    if not p.is_absolute():
+        p = root / p
+    return p.resolve()
+
+
+def load_current(work: Path) -> dict:
+    f = work / "apply" / "current.json"
+    if not f.is_file():
+        raise ValueError("no current job: work/apply/current.json is missing (run apply_tools prepare)")
+    cur = json.loads(f.read_text(encoding="utf-8"))
+    if not isinstance(cur, dict) or not all(k in cur for k in ("job_key", "dir", "resume", "job_url", "action_cap")):
+        raise ValueError("current.json is malformed")
+    return cur
+
+
+def job_dir(cur: dict, work: Path) -> Path:
+    d = (work.parent / str(cur["dir"])).resolve()
+    if not _inside(d, (work / "apply").resolve()) or _norm(d) == _norm((work / "apply").resolve()):
+        raise ValueError("current.json dir is outside work/apply")
+    return d
+
+
+def _strings(obj):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            yield from _strings(v)
+    elif isinstance(obj, (list, tuple)):
+        for v in obj:
+            yield from _strings(v)
+
+
+def check_command(cmd: str, cur: dict, jdir: Path, root: Path) -> tuple[bool, str]:
+    from scripts.rating_tools import safe_key
+
+    cmd = cmd.strip()
+    if any(c in BAD_CHARS for c in cmd) or any(s in cmd for s in BAD_SUBSTR) or re.search(r"\$[A-Za-z_]", cmd):
+        return False, "command contains a chaining, redirection, substitution or cd construct"
+    m = CMD_RE.match(cmd)
+    if not m:
+        return False, ("only `python -m scripts.apply_tools <sub> ...` and "
+                       "`python -m scripts.sheet add-question ...` are allowed")
+    sub = m.group("sub")
+    if sub is not None and sub not in APPLY_SUBS:
+        return False, f"apply_tools {sub} is not allowed for the applier"
+    try:
+        tokens = [t.strip("\"'") for t in shlex.split(m.group("rest"), posix=False)]
+    except ValueError:
+        return False, "unparseable command"
+    if any(t.split("=", 1)[0] in ("--work-dir", "--apps-dir") for t in tokens):
+        return False, "--work-dir/--apps-dir are not allowed"
+    if sub is not None:
+        positional = [t for t in tokens if not t.startswith("--")]
+        if sub == "check-url":
+            positional = positional[:1]
+            if positional and positional[0] not in (jdir.name, safe_key(cur["job_key"])) \
+                    and not _inside(_resolve(positional[0], root), jdir):
+                return False, "check-url target is not the current job"
+        else:
+            for t in positional:
+                if sub == "workday-account" and not PATH_LIKE.search(t):
+                    continue
+                if (PATH_LIKE.search(t) or t.endswith((".json", ".md"))) and not _inside(_resolve(t, root), jdir):
+                    return False, f"path {t!r} is outside the job dir"
+    for t in tokens:
+        if ".." in t.replace("\\", "/").split("/"):
+            return False, "path traversal is not allowed"
+        if re.search(r"work[\\/]+apply", t, re.I) and not _inside(_resolve(t, root), jdir):
+            return False, f"path {t!r} is outside the job dir"
+    for hit in re.findall(r"work[\\/]+apply[^\s\"']*", cmd, re.I):
+        if not _inside(_resolve(hit, root), jdir):
+            return False, f"path {hit!r} is outside the job dir"
+    return True, "command allowed"
+
+
+def _count_action(jdir: Path, cap: int) -> tuple[bool, str]:
+    f = jdir / "actions.count"
+    try:
+        n = int(f.read_text(encoding="utf-8").strip() or 0)
+    except (OSError, ValueError):
+        n = 0
+    if n + 1 > cap:
+        return False, "action cap reached: stop and return needs_human"
+    f.write_text(str(n + 1), encoding="utf-8")
+    return True, f"action {n + 1}/{cap}"
+
+
+def check_upload(inp: dict, cur: dict) -> tuple[bool, str]:
+    allowed = {_norm(cur["resume"])}
+    if cur.get("cover"):
+        allowed.add(_norm(cur["cover"]))
+    found = [s for s in _strings(inp) if PATH_LIKE.search(s)]
+    if not found:
+        return False, "file_upload without a verifiable file path"
+    for s in found:
+        if _norm(s) not in allowed:
+            return False, "file_upload path is not the current resume or cover letter"
+    return True, "upload of packet file"
+
+
+def check_chrome(tool: str, inp: dict, cur: dict, jdir: Path) -> tuple[bool, str]:
+    from scripts.apply_tools import url_allowed
+
+    name = tool[len(CHROME):]
+    if name in FREE_CHROME:
+        return True, "read-only browser tool"
+    if name not in COUNTED_CHROME:
+        return False, f"browser tool {name} is not allowed"
+    if name == "computer" and str(inp.get("action", "")).lower() in READONLY_COMPUTER:
+        return True, "screenshot"
+    url = inp.get("url")
+    if url is not None and not (name == "navigate" and str(url).strip().lower() in ("back", "forward")):
+        ok, why = url_allowed(str(url), str(cur["job_url"]), str(cur.get("ats", "")))
+        if not ok:
+            return False, f"url denied: {why}"
+    if name == "file_upload":
+        ok, why = check_upload(inp, cur)
+        if not ok:
+            return False, why
+    return _count_action(jdir, int(cur["action_cap"]))
+
+
+def decide(payload: dict, work: Path | None = None) -> tuple[bool, str]:
+    """Returns (allow, reason). Raises on anything unexpected (caller fails closed)."""
+    work = (work or work_dir()).resolve()
+    root = work.parent
+    tool = payload.get("tool_name")
+    inp = payload.get("tool_input")
+    if not isinstance(tool, str) or not isinstance(inp, dict):
+        raise ValueError("malformed hook payload")
+    cur = load_current(work)
+    jdir = job_dir(cur, work)
+    if tool in ("Bash", "PowerShell"):
+        return check_command(str(inp.get("command", "")), cur, jdir, root)
+    if tool in ("Write", "Edit", "Read"):
+        raw = inp.get("file_path")
+        if not isinstance(raw, str) or not raw:
+            return False, f"{tool} without file_path"
+        if _inside(_resolve(raw, root), jdir):
+            return True, f"{tool} inside job dir"
+        return False, f"{tool} outside the current job dir is not allowed"
+    if tool.startswith(CHROME):
+        return check_chrome(tool, inp, cur, jdir)
+    return False, f"tool {tool} is not allowed for the applier"
+
+
+def _log(work: Path, tool: str, allow: bool, reason: str) -> None:
+    try:
+        cur = load_current(work)
+        d = job_dir(cur, work)
+        line = {"ts": datetime.now(UTC).isoformat(timespec="seconds"), "tool": tool,
+                "decision": "allow" if allow else "deny", "reason": reason[:300]}
+        with (d / "guard.log").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(line, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001 - logging must never change the decision
+        pass
+
+
+def main() -> int:
+    try:
+        sys.path.insert(0, str(ROOT))
+        payload = json.loads(sys.stdin.read())
+        if not isinstance(payload, dict):
+            raise ValueError("payload is not an object")
+        work = work_dir().resolve()
+        allow, reason = decide(payload, work)
+        _log(work, str(payload.get("tool_name")), allow, reason)
+        if allow:
+            return 0
+        print(f"applier_guard: blocked: {reason}", file=sys.stderr)
+        return 2
+    except BaseException as exc:  # noqa: BLE001 - fail closed
+        try:
+            print(f"applier_guard error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        except Exception:  # noqa: BLE001
+            pass
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -292,12 +292,17 @@ def test_finish_and_notes_preserved():
     q.finish(sh, "a", "applied", "", "conf-123", "applications/a.md", "ok", False)
     a = sh.jobs()["a"]
     assert a["status"] == "applied" and a["confirmation"] == "conf-123" and a["applied_at"].startswith("2026-06-10")
-    assert a["apply_notes"] == "claimed:x | ok" and a["record_file"] == "applications/a.md"
+    assert a["apply_notes"] == "ok" and a["record_file"] == "applications/a.md"
     sh.add("Jobs", **job("n"))
     with pytest.raises(ValueError):
         q.finish(sh, "n", "applied", "", "", "", "", False)
-    q.finish(sh, "a", "needs_human", "captcha", "", "", "", False)
+    with pytest.raises(ValueError, match="already applied"):
+        q.finish(sh, "a", "needs_human", "captcha", "", "", "", False)
+    q.finish(sh, "a", "needs_human", "captcha", "", "", "", False, force=True)
     assert sh.jobs()["a"]["needs_human_reason"] == "captcha"
+    sh.add("Jobs", **job("e", status="expired"))
+    with pytest.raises(ValueError):
+        q.finish(sh, "e", "applied", "", "", "", "", False)
 
 
 def test_reclaim_only_stale():
