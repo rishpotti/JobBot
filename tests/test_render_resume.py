@@ -140,3 +140,91 @@ def test_pdf_filename_uses_profile_name():
 def test_real_engine_one_page(tmp_path):
     r = run(tmp_path, {}, compiler=rr.compile_pdf, engine=rr.find_engine())
     assert r["pages"] == 1 and "error" not in r
+
+
+# ── skill operations ─────────────────────────────────────────────────────────
+
+MASTER_SK = copy.deepcopy(MASTER)
+MASTER_SK["skills"] += [
+    {"id": "sk-go", "name": "Go", "aliases": [], "category": "Languages"},
+    {"id": "sup-sk-cpp", "name": "C++", "aliases": [], "category": "Languages"},
+    {"id": "sk-nocat", "name": "Misc", "aliases": [], "category": ""},
+]
+
+
+def skill_names(res, master):
+    return [master.skills[s]["name"] for s in res["skills"]]
+
+
+def test_skill_add_drop_and_order_within_category():
+    m = rr.Master(MASTER_SK)
+    log: list[str] = []
+    plan = {"variant": "ml", "skills_add": ["sup-sk-cpp", "sk-go"], "skills_drop": ["sk-sql"],
+            "skills_order": ["sup-sk-cpp"]}
+    res = rr.build_resume(m, VARIANTS, plan, log)
+    assert skill_names(res, m) == ["C++", "Python", "PyTorch", "Kubernetes", "Docker", "Go"]
+    assert res["skills_added"] == ["sup-sk-cpp", "sk-go"]
+    lines = rr.skill_lines(m, res["skills"])
+    assert lines[0] == {"category": "Languages", "names": "C++, Python, Go"}  # keyword skill first in its category
+    assert {x["category"] for x in lines} == {"Languages", "ML", "Tools"}
+    assert any("skill added: sup-sk-cpp" in x for x in log) and any("skill dropped: sk-sql" in x for x in log)
+    assert rr.supplement_used(m, res)["skills"] == ["sup-sk-cpp"]
+
+
+@pytest.mark.parametrize("plan", [
+    {"skills_add": ["sk-nope"]}, {"skills_drop": ["sk-nope"]}, {"skills_add": ["Go"]},   # unknown id / name
+    {"skills_add": ["sk-nocat"]},                                                       # no category: no line to join
+    {"skills_drop": ["sk-torch"]},                                                      # would empty the ML category
+    {"skills_add": "sk-go"},
+])
+def test_invalid_skill_ops_are_validation_errors(plan):
+    with pytest.raises(ValueError):
+        rr.build_resume(rr.Master(MASTER_SK), VARIANTS, {"variant": "ml", **plan}, [])
+
+
+def test_skill_add_already_present_is_noop():
+    m = rr.Master(MASTER_SK)
+    res = rr.build_resume(m, VARIANTS, {"variant": "ml", "skills_add": ["sk-py"]}, [])
+    assert res["skills_added"] == [] and skill_names(res, m).count("Python") == 1
+
+
+def test_render_reports_supplement_skills_and_bullets(tmp_path):
+    plan = {"job_key": "acme/123", "company": "Acme", "variant": "ml", "skills_add": ["sup-sk-cpp"],
+            "swaps": [{"remove": "acme-3", "add": "sup-1"}]}
+    r = rr.render(plan, PROFILE, copy.deepcopy(MASTER_SK), VARIANTS, out_dir=tmp_path / "r", work_dir=tmp_path / "w",
+                  engine="fake", compiler=fake_compile())
+    assert r["supplement_used"] == {"bullets": ["sup-1"], "skills": ["sup-sk-cpp"]}
+    assert "C++" in rr.pdf_text(r["pdf"])
+
+
+def test_page_overflow_reverts_added_skills_before_cutting_bullets(tmp_path):
+    def compile_(tex_path, engine):  # a page only fits while C++ is absent from the skills line
+        tex = tex_path.read_text(encoding="utf-8")
+        pages = [["Alex Example", "alex@example.com", "(555) 010-0100"]]
+        if "C++" in tex:
+            pages.append(["overflow"])
+        pdf = tex_path.with_suffix(".pdf")
+        pdf.write_bytes(make_pdf(pages))
+        return pdf
+
+    plan = {"job_key": "k", "company": "Acme", "variant": "ml", "skills_add": ["sup-sk-cpp"]}
+    r = rr.render(plan, PROFILE, copy.deepcopy(MASTER_SK), VARIANTS, out_dir=tmp_path / "r", work_dir=tmp_path / "w",
+                  engine="fake", compiler=compile_)
+    assert r["pages"] == 1 and any("skill additions reverted" in x for x in r["log"])
+    assert not any("one-page cut" in x for x in r["log"]) and r["supplement_used"]["skills"] == []
+
+
+def test_base_variant_shipped_drops_skill_ops(tmp_path):
+    plan = {"job_key": "k", "company": "Acme", "variant": "ml", "skills_add": ["sk-go"],
+            "swaps": [{"remove": "acme-1", "add": "sup-1"}], "must_haves": ["LLM evaluation"]}
+    r = rr.render(plan, PROFILE, copy.deepcopy(MASTER_SK), VARIANTS, out_dir=tmp_path / "r", work_dir=tmp_path / "w",
+                  engine="fake", compiler=fake_compile())
+    assert r["shipped"] == "base" and "Go" not in rr.pdf_text(r["pdf"])
+
+
+def test_cli_unknown_skill_id_exits_nonzero(tmp_path, monkeypatch, capsys):
+    plan = tmp_path / "plan.json"
+    plan.write_text('{"job_key": "k", "company": "A", "variant": "ml", "skills_add": ["sk-not-a-skill"]}')
+    monkeypatch.setattr(rr, "_load_candidate", lambda: (PROFILE, MASTER_SK, VARIANTS, {}))
+    assert rr.main([str(plan), "--out-dir", str(tmp_path / "r"), "--work-dir", str(tmp_path / "w")]) == 1
+    assert "sk-not-a-skill" in capsys.readouterr().err

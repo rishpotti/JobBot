@@ -124,3 +124,55 @@ def test_experience():
     assert filters.passes_experience(job(description="1-3 years of experience with Python"))
     assert filters.passes_experience(job(description="No requirement stated"))
     assert filters.passes_experience(job(description="Must be at least 18 years of age"))
+
+
+GOOD_TITLES = [
+    "AI Engineer", "Research Engineer, Live Experiment Analysis",
+    "Forward Deployed Solution Engineer \u2013 Applied AI FDE", "Software Engineer - Trading Applications",
+    "Machine Learning Engineer I - Semantics", "Full Stack Software Engineer, Evaluation Tools",
+    "Founding AI Engineer", "Software Development Engineer", "2027 University Graduate - Research Scientist/Engineer",
+    "Software Engineer I - AV Labs - Platform", "Data and Applied Scientist", "Backend Engineer",
+]
+BAD_TITLES = [
+    "Counsel - Cyber, SCRM & AI", "Commercial Counsel, AI Content Acquisition",
+    "Platform Security Engineering \u2013 Robotics Security Researcher", "AI Data Trainer & Reviewer",
+    "Semiconductor Research Engineer, Wet Etch and Cleans", "Hardware Design Engineer, AI for Chip Design",
+    "Wireless Software Engineer", "Product Designer, Design AI", "Computational Chemist \u2013 AI Chemistry Platform",
+    "Former Founder, AI", "Cybersecurity, Privacy and Forensics - Agentic AI Engineer", "Software Engineering AMTS",
+    "Software Engineering PMTS", "Mgr, Software Engineer", "Senio Software Engineer", "Incubation Software Engineer",
+    "Home Energy Software Engineer", "Machine Learning Systems Engineer, Networking",
+    "Software Engineer, Infrastructure Security", "Design Engineer, Design AI",
+]
+
+
+@pytest.mark.parametrize("title", GOOD_TITLES)
+def test_good_titles_pass_title_filter(title):
+    assert filters.title_reject_reason(title) is None
+    out, _ = run([job(title=title)])
+    assert len(out) == 1
+
+
+@pytest.mark.parametrize("title", BAD_TITLES)
+def test_bad_titles_fail_title_filter(title):
+    assert filters.title_reject_reason(title) is not None
+    out, _ = run([job(title=title)])
+    assert out == []
+
+
+def test_title_reject_reasons_and_role_noun():
+    assert filters.title_reject_reason("Machine Learning Researcher") == "no_role_noun"
+    assert filters.title_reject_reason("Accountant") == "off_domain_title"
+    assert filters.title_reject_reason("Senior Software Engineer") == "excluded_title"
+    assert filters.title_reject_reason("Machine Learning Engineering Lead") == "excluded_title"
+    assert filters.title_reject_reason("ML Engineer, iOS") == "excluded_title"
+    assert filters.title_reject_reason("Software Engineer, Android") == "excluded_title"
+    assert filters.title_reject_reason("AI Engineer, Wireless") == "excluded_title"
+    assert filters.title_reject_reason("Software Engineer II") is None  # level II stays allowed
+
+
+def test_experience_limit_is_two_years():
+    assert filters.MAX_YEARS_EXPERIENCE == 2
+    assert not filters.passes_experience(job(description="3+ years of experience"))
+    assert not filters.passes_experience(job(description="Minimum of 3 years of experience in Python"))
+    assert filters.passes_experience(job(description="2+ years of experience with Python"))
+    assert filters.passes_experience(job(description="0-2 years of experience"))

@@ -41,7 +41,7 @@ def test_example_loads(monkeypatch):
     v = candidate.load_variants()
     assert set(v) == {"ml", "as", "swe", "ds"}
     t = candidate.load_targets()
-    assert t["manual_top_n"] == 5 and t["weights"]["fit"] == 0.45
+    assert t["manual_top_n"] == 5 and t["weights"]["fit"] == 0.50 and t["min_fit_ready"] == 6
     for name in ("resume_guide.md", "answer_bank.md", "outreach_guide.md"):
         assert candidate.load_text(name).strip()
 
@@ -55,7 +55,7 @@ def test_missing_dir(monkeypatch, tmp_path):
 
 
 def test_targets_defaults_filled(cdir):
-    (cdir / "targets.yaml").write_text("pay_floor_usd: 90000\nweights: {fit: 0.5}\n", encoding="utf-8")
+    (cdir / "targets.yaml").write_text("pay_floor_usd: 90000\nweights: {fit: 0.6}\n", encoding="utf-8")
     with pytest.raises(CandidateError, match="weights"):
         candidate.load_targets()
     (cdir / "targets.yaml").write_text("pay_floor_usd: 90000\n", encoding="utf-8")
@@ -136,3 +136,11 @@ def test_invalid_yaml(cdir):
     (cdir / "profile.yaml").write_text("a: [unclosed", encoding="utf-8")
     with pytest.raises(CandidateError, match="invalid YAML"):
         candidate.load_profile()
+
+
+def test_min_fit_ready_validated(cdir):
+    (cdir / "targets.yaml").write_text("min_fit_ready: 11\n", encoding="utf-8")
+    with pytest.raises(CandidateError, match="min_fit_ready"):
+        candidate.load_targets()
+    (cdir / "targets.yaml").write_text("min_fit_ready: 4\n", encoding="utf-8")
+    assert candidate.load_targets()["min_fit_ready"] == 4

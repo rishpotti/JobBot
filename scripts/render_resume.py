@@ -6,13 +6,19 @@ Render a tailored one-page resume from a plan JSON.
 plan.json: {"job_key": "...", "company": "Acme", "variant": "ml|as|swe|ds",
             "swaps": [{"remove": "<bullet id>", "add": "<bullet id>"}],
             "rewords": [{"id": "<bullet id>", "text": "..."}],
-            "skills_order": ["<skill id or name>", ...],
+            "skills_order": ["<skill id or name>", ...],      (job-keyword skills first within their category)
+            "skills_add": ["<skill id>", ...],                (must exist in resume_master.yaml or supplement.yaml)
+            "skills_drop": ["<skill id>", ...],
             "must_haves": [...], "nice_to_haves": [...]}        (the last two drive cutting and coverage)
 
 Steps: build from variants + master + supplement, truth-check rewords (revert on any new number or tool), render
 Jinja -> LaTeX -> PDF, enforce one page (drop the least relevant bullet and rebuild), check the text layer
 (name/email/phone, keyword coverage vs the base variant), write work/diffs/<job_key>.txt and
 resumes/<job>/<Name>_Resume_<Company>.pdf. If no LaTeX engine is installed, only the .tex is written.
+Skill operations (skills_add / skills_drop) take skill ids only; an unknown id, an added skill without a category, or a
+drop that would empty one of the skills-line categories is a validation error (exit 1). If the page overflows, added
+skills are reverted before any bullet is cut; if the base variant ships instead, every skill operation is reverted too.
+The report lists supplement ("sup-") bullets and skills used under "supplement_used".
 Prints a JSON report. No LLM calls.
 """
 
@@ -150,6 +156,9 @@ def build_resume(master: Master, variants: dict, plan: dict, log: list[str]) -> 
     for kind in ("experience", "projects"):
         res[kind] = {eid: ids for eid, ids in res[kind].items() if ids}
 
+    res["skills"] = [s for s in res["skills"] if s in master.skills]
+    res["skills_added"] = _skill_ops(master, res, plan, log)
+
     order = plan.get("skills_order") or []
     if order:
         by_name = {norm(s["name"]): sid for sid, s in master.skills.items()}
@@ -167,6 +176,45 @@ def build_resume(master: Master, variants: dict, plan: dict, log: list[str]) -> 
         else:
             log.append(f"reword of {rw['id']} reverted: {why}")
     return res
+
+
+def _id_list(plan: dict, key: str) -> list[str]:
+    raw = plan.get(key) or []
+    if not isinstance(raw, list) or not all(isinstance(x, str) and x.strip() for x in raw):
+        raise ValueError(f"{key} must be a list of skill ids")
+    return [x.strip() for x in raw]
+
+
+def _skill_ops(master: Master, res: dict, plan: dict, log: list[str]) -> list[str]:
+    """Applies plan skills_drop then skills_add to res["skills"]; returns the ids actually added.
+    Any id that is not a skill in the master/supplement, an added skill with no category, or a drop that empties a
+    category of the skills line raises ValueError (the caller exits non-zero)."""
+    drops, adds = _id_list(plan, "skills_drop"), _id_list(plan, "skills_add")
+    for sid in [*drops, *adds]:
+        if sid not in master.skills:
+            raise ValueError(f"skill id {sid!r} is not in resume_master.yaml or supplement.yaml")
+    cats_before = {master.skills[x].get("category") for x in res["skills"]}
+    for sid in drops:
+        if sid in res["skills"]:
+            res["skills"].remove(sid)
+            log.append(f"skill dropped: {sid}")
+        else:
+            log.append(f"skill drop {sid} is not on the resume; skipped")
+    added = []
+    for sid in adds:
+        if not master.skills[sid].get("category"):
+            raise ValueError(f"skill {sid!r} has no category; it cannot go on the skills line")
+        if sid in res["skills"]:
+            log.append(f"skill add {sid} is already on the resume; skipped")
+            continue
+        res["skills"].append(sid)
+        added.append(sid)
+        log.append(f"skill added: {sid}")
+    emptied = cats_before - {master.skills[x].get("category") for x in res["skills"]}
+    if emptied:
+        raise ValueError(f"skills_drop would empty the skills-line categor{'ies' if len(emptied) > 1 else 'y'} "
+                         f"{', '.join(sorted(map(str, emptied)))}")
+    return added
 
 
 def _add_bullet(master: Master, res: dict, bid: str) -> None:
@@ -503,6 +551,7 @@ def render(plan: dict, profile: dict, master_data: dict, variants: dict, *, out_
     res = build_resume(master, variants, plan, log)
     if dry_run:
         report["lines"] = plan_lines(master, res)
+        report["supplement_used"] = supplement_used(master, res)
         return report
 
     env = make_env()
@@ -523,8 +572,14 @@ def render(plan: dict, profile: dict, master_data: dict, variants: dict, *, out_
         report["skipped_pdf"] = True
         log.append("no LaTeX engine (tectonic/lualatex) found: wrote .tex only; PDF steps skipped")
         _write_diff(work_dir, job_key, master, base, res)
+        report["supplement_used"] = supplement_used(master, res)
         return report
 
+    if pages and pages > 1 and res["skills_added"]:
+        log.append(f"page overflow: skill additions reverted ({', '.join(res['skills_added'])})")
+        res["skills"] = [x for x in res["skills"] if x not in res["skills_added"]]
+        res["skills_added"] = []
+        pdf, pages, tex_path = build_pdf(res, "")
     cuts = 0
     while pages and pages > 1 and cuts < MAX_CUTS:
         if not cut_lowest(master, res, must, groups, log):
@@ -557,8 +612,15 @@ def render(plan: dict, profile: dict, master_data: dict, variants: dict, *, out_
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(pdf, dest)
     _write_diff(work_dir, job_key, master, base, res)
-    report.update(pdf=str(dest), shipped=shipped, pages=1)
+    report.update(pdf=str(dest), shipped=shipped, pages=1, supplement_used=supplement_used(master, res))
     return report
+
+
+def supplement_used(master: Master, res: dict) -> dict:
+    """Supplement ("sup-") bullets and skills on the final resume, so Rish can see what came from outside the master."""
+    bullets = [b for kind in ("experience", "projects") for ids in res[kind].values() for b in ids
+               if b.startswith("sup-")]
+    return {"bullets": bullets, "skills": [s for s in res["skills"] if s.startswith("sup-")]}
 
 
 def _write_diff(work_dir: Path, job_key: str, master: Master, base: dict, res: dict) -> None:
@@ -587,8 +649,12 @@ def main(argv: list[str] | None = None) -> int:
     plan = json.loads(Path(args.plan).read_text(encoding="utf-8"))
     profile, master, variants, targets = _load_candidate()
     engine = find_engine(args.engine or targets.get("latex_engine") or "tectonic")
-    report = render(copy.deepcopy(plan), profile, master, variants, out_dir=Path(args.out_dir),
-                    work_dir=Path(args.work_dir), engine=engine, dry_run=args.dry_run)
+    try:
+        report = render(copy.deepcopy(plan), profile, master, variants, out_dir=Path(args.out_dir),
+                        work_dir=Path(args.work_dir), engine=engine, dry_run=args.dry_run)
+    except ValueError as exc:  # bad plan (unknown variant or skill id): one line, non-zero exit
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     print(json.dumps(report, indent=2))
     if report.get("skipped_pdf"):
         print("NOTE: PDF steps skipped (no LaTeX engine installed); .tex written.", file=sys.stderr)

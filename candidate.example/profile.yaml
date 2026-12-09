@@ -59,3 +59,8 @@ eeo:
 salary_answer:
   text: "Open to discussing; my range is based on the role and location."
   us_min: 120000
+scoring_facts:     # emitted into work/candidate_brief.md for the job-scorer
+  - "New grad / early career: 0-2 years of professional experience (B.S. CS, graduating 2026; one internship)."
+  - "Placeholder: list topics that are coursework only (never used in practice) so the scorer does not count them."
+  - "Placeholder: publication record, e.g. no first-author publications at top ML venues (NeurIPS, ICML, ICLR, ACL, EMNLP, CVPR, etc.)."
+  - "Placeholder: summarize the areas of real, hands-on experience."

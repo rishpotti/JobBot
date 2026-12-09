@@ -10,7 +10,7 @@ from jobbot.sinks import sheet as sink
 from scripts import sheet as cli
 
 NOW = datetime(2026, 6, 10, 12, 0, tzinfo=UTC)
-TARGETS = {**q.DEFAULTS, "blocklist": ["Evilcorp"]}
+TARGETS = {**q.DEFAULTS, "blocklist": ["Evilcorp"], "prescore_terms": q.DEFAULT_PRESCORE_TERMS}
 
 
 @pytest.fixture(autouse=True)
@@ -77,7 +77,8 @@ def job(key, **kw):
     base = {"job_key": key, "scraped_at": "2026-06-10T08:00:00Z", "posted_at": "2026-06-10",
             "company": f"Co{key}", "title": "ML Engineer", "location": "San Francisco, CA",
             "url": f"https://boards.greenhouse.io/co{key}/jobs/{key}", "ats": "greenhouse",
-            "match_type": "unlisted", "is_priority": "FALSE", "status": "new", "description": "Build things."}
+            "match_type": "unlisted", "is_priority": "FALSE", "status": "new",
+            "description": "Build Python and LLM things."}
     return {**base, **kw}
 
 
@@ -113,14 +114,14 @@ def test_pay_score_usd_and_other_currencies():
 
 def test_tier_and_priority_formula():
     t = TARGETS
-    assert q.tier_score({"is_priority": "TRUE"}, t) == 1.0
-    assert q.tier_score({"match_type": "yc"}, t) == 0.8
+    assert q.tier_score({"is_priority": "TRUE"}, t) == 0.8
+    assert q.tier_score({"match_type": "yc"}, t) == 0.7
     assert q.tier_score({"match_type": "list"}, t) == 0.6
     assert q.tier_score({"match_type": "size"}, t) == 0.5
     assert q.tier_score({"match_type": "unlisted"}, t) == 0.4
     assert q.tier_score({"company": "Acme", "match_type": "unlisted"}, {**t, "company_tiers": {"acme": 1.0}}) == 1.0
     row = {"posted_at": "2026-06-10T10:00:00Z", "is_priority": "TRUE"}
-    assert q.priority(8, row, t, NOW) == pytest.approx(0.45 * 0.8 + 0.25 * 0.5 + 0.2 + 0.1)
+    assert q.priority(8, row, t, NOW) == pytest.approx(0.50 * 0.8 + 0.25 * 0.8 + 0.15 * 0.5 + 0.10)
 
 
 def test_trim_jd_keeps_requirement_sections():
@@ -589,3 +590,96 @@ def test_finish_applied_from_manual():
     sh.add("Jobs", **job("m", status="manual"))
     q.finish(sh, "m", "applied", "", "mine", "", "", False)
     assert sh.jobs()["m"]["status"] == "applied"
+
+
+# ── company tiers ────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("company,expected", [
+    ("Google", 1.0), ("Google LLC", 1.0), ("Amazon.com Services LLC", 1.0), ("Amazon Web Services (AWS)", 1.0),
+    ("Microsoft Corporation", 1.0), ("NVIDIA", 1.0), ("OpenAI", 1.0), ("Scale AI", 1.0), ("Character.AI", 1.0),
+    ("xAI", 1.0), ("Hugging Face", 1.0), ("Meta", 1.0), ("Meta Platforms, Inc.", 1.0), ("Meta, Inc.", 1.0),
+    ("Block, Inc.", 1.0), ("Block", 1.0), ("Snap Inc.", 1.0), ("Ramp", 1.0), ("Plaid Inc", 1.0),
+    ("Notion Labs, Inc.", 1.0), ("Figma", 1.0), ("Apple Inc.", 1.0), ("Intel Corporation", 1.0),
+    ("Accenture Federal Services", 0.3), ("PwC", 0.3), ("Ernst & Young LLP", 0.3), ("Tata Consultancy Services", 0.3),
+    ("Booz Allen Hamilton", 0.3), ("Deloitte", 0.3), ("EY", 0.3), ("HCL Technologies", 0.3),
+    # false positives that must not match
+    ("Metabase", None), ("Meta Financial Group", None), ("Block Financial Group", None), ("Snapchat Dating", None),
+    ("Ramp Business Systems", None), ("Notion Capital", None), ("Figma Consulting", None),
+    ("Apple Hospitality REIT", None), ("Applebee's", None), ("Plaid Cymru", None), ("Cohere Health", None),
+    ("Cruise Planners", None), ("Intelligence Co", None), ("Googleplex Dental", None), ("Acme", None), ("", None),
+    ("X Corp", None),
+])
+def test_builtin_tier_matcher(company, expected):
+    assert q.builtin_tier(company) == expected
+
+
+def test_tier_order_override_then_builtin_then_flags():
+    t = TARGETS
+    assert q.tier_score({"company": "Google", "match_type": "unlisted"}, t) == 1.0
+    assert q.tier_score({"company": "Accenture", "is_priority": "TRUE"}, t) == 0.3  # services beats is_priority
+    assert q.tier_score({"company": "Google"}, {**t, "company_tiers": {"google": 0.2}}) == 0.2  # override first
+    assert q.tier_score({"company": "Acme", "is_priority": "TRUE"}, t) == 0.8
+    assert q.tier_score({"company": "Acme", "match_type": "yc"}, t) == 0.7
+
+
+def test_new_default_weights_and_fit_floor_default():
+    assert q.DEFAULTS["weights"] == {"fit": 0.50, "tier": 0.25, "pay": 0.15, "recency": 0.10}
+    assert q.DEFAULTS["min_fit_ready"] == 6
+    big, small = {**job("x"), "company": "Google"}, job("y")
+    assert q.priority(6, big, TARGETS, NOW) > q.priority(7, small, TARGETS, NOW)  # tier can outweigh a fit point
+
+
+# ── fit floor ────────────────────────────────────────────────────────────────
+
+def _ratings(tmp_path, rows):
+    f = tmp_path / "r.jsonl"
+    f.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    return f
+
+
+def test_import_ratings_fit_below_floor_is_never_ready_or_referral(tmp_path):
+    sh = FakeSheet()
+    sh.add("Jobs", **job("lo", company="Microsoft"))
+    sh.add("Jobs", **job("hi", company="Microsoft"))
+    sh.add("Jobs", **job("keep"))
+    t = {**TARGETS, "manual_companies": ["Microsoft"]}
+    f = _ratings(tmp_path, [{"job_key": "lo", "fit_score": 5, "status": "ready"},
+                            {"job_key": "hi", "fit_score": 6, "status": "ready"},
+                            {"job_key": "keep", "status": "ready"}])  # no fit given and none stored: 0
+    q.import_ratings(sh, f, False, targets=t)
+    j = sh.jobs()
+    assert j["lo"]["status"] == "rated" and not j["lo"]["apply_notes"]
+    assert j["hi"]["status"] == "manual" and j["hi"]["apply_notes"] == "referral:2026-06-10"
+    assert j["keep"]["status"] == "rated"
+    q.import_ratings(sh, _ratings(tmp_path, [{"job_key": "lo", "fit_score": 5, "status": "ready"}]), False,
+                     targets={**t, "min_fit_ready": 5})
+    assert sh.jobs()["lo"]["status"] == "manual"  # the floor is configurable
+
+
+def test_reserve_manual_ignores_rows_below_floor_and_demotes_them():
+    sh = FakeSheet()
+    sh.add("Jobs", **job("lo", status="ready", fit_score="4", priority="0.99", company="IBM"))
+    sh.add("Jobs", **job("hi", status="ready", fit_score="7", priority="0.5"))
+    sh.add("Jobs", **job("lo2", status="ready", fit_score="5", priority="0.9"))
+    res = q.reserve_manual(sh, False, targets={**MANUAL, "manual_top_n": 5})
+    assert [r["job_key"] for r in res["reserved"]] == ["hi"] and res["referral"] == []
+    assert res["demoted_low_fit"] == 2
+    j = sh.jobs()
+    assert j["lo"]["status"] == "rated" and j["lo"]["apply_notes"] == "" and j["lo2"]["status"] == "rated"
+
+
+# ── title filter on Sheet rows ───────────────────────────────────────────────
+
+def test_export_new_applies_title_filter_to_new_and_rated_rows(tmp_path):
+    sh = FakeSheet()
+    sh.add("Jobs", **job("1", title="Counsel - Cyber, SCRM & AI"))
+    sh.add("Jobs", **job("2", title="Software Engineering PMTS"))
+    sh.add("Jobs", **job("3", title="Backend Engineer"))
+    sh.add("Jobs", **job("4", title="Wireless Software Engineer", status="rated"))
+    sh.add("Jobs", **job("5", title="Wireless Software Engineer", status="ready"))  # in flight: left alone
+    res = q.export_new(sh, 10, tmp_path / "to_rate.jsonl", False, targets=TARGETS, guard=fake_guard)
+    j = sh.jobs()
+    assert [r["job_key"] for r in res["exported"]] == ["3"]
+    assert j["1"]["status"] == "skip" and j["1"]["fit_notes"] == "skip: filter:no_role_noun"
+    assert j["2"]["fit_notes"] == "skip: filter:excluded_title"
+    assert j["4"]["status"] == "skip" and j["5"]["status"] == "ready" and j["3"]["status"] == "new"

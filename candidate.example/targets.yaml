@@ -9,6 +9,12 @@ reword_min_priority: 0.75
 outreach_min_priority: 0.7
 reword_enabled: false
 manual_top_n: 5
+min_fit_ready: 6               # fit below this stays `rated`: never ready, manual top-N, tailored or referral-tagged
+prescore_min: 0.15             # keyword pre-score (0..1) below this skips a row with a description ("low keyword match")
+prescore_terms: []             # empty = your skill names and aliases from resume_master/supplement (else built-in list)
+fresh_max_per_run: 10          # cap for a `/rate-jobs fresh` run (rows posted in the last 24h)
+hot_min_fit: 7                 # fit at or above this, posted within hot_max_age_hours: marked hot (claimed first, phone push)
+hot_max_age_hours: 48
 # Referral companies: applied by hand with a referral. When one becomes ready it is marked manual
 # (apply_notes tag referral:<date>), does not count toward manual_top_n, and is never claimed.
 # Whole-word match on name or aliases ("Intel" does not match "Intelligence"). AWS also matches Amazon postings titled AWS.
@@ -23,7 +29,7 @@ regions: [us]                   # add europe only after re-enabling it in jobbot
 auto_submit_ats: []            # e.g. [greenhouse, lever]
 blocklist: []                  # company names to never apply to
 company_tiers: {}              # per-company tier overrides, e.g. {"Example Corp": 1.0}
-weights: {fit: 0.45, pay: 0.25, recency: 0.20, tier: 0.10}
+weights: {fit: 0.50, tier: 0.25, pay: 0.15, recency: 0.10}
 audit_rate: 0.1                # share of auto-submitted applications sampled by `apply_tools audit`
 action_cap: {default: 40, workday: 70}   # browser actions per application, by ATS
 hunter: {min_confidence: 80, max_lookups_per_day: 25}

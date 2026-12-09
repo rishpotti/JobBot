@@ -101,4 +101,23 @@ the Claude in Chrome extension's site permissions to the job and ATS domains. Ru
 
 ## Referral companies
 
-Companies listed under `manual_companies` in `targets.yaml` (matched by whole-word name or alias) are applied to by hand with a referral. When rating makes such a row ready, `reserve-manual` and `import-ratings` set it to `manual` and add the `referral:<date>` tag to `apply_notes`. These rows do not count toward the daily `manual_top_n` picks, and `claim` never takes them.
+Companies listed under `manual_companies` in `targets.yaml` (matched by whole-word name or alias) are applied to by hand with a referral. When rating makes such a row ready, `reserve-manual` and `import-ratings` set it to `manual` and add the `referral:<date>` tag to `apply_notes`. These rows do not count toward the daily `manual_top_n` picks, and `claim` never takes them. Only rows with fit >= `min_fit_ready` (default 6) are ever ready: lower-fit rows stay `rated`, so they are never referral-tagged, picked as manual, tailored or claimed.
+
+## Hot jobs and phone push
+
+A rated job with fit >= `hot_min_fit` (default 7) that is not disqualified and was posted within `hot_max_age_hours`
+(default 48) is marked hot (the `hot` column holds the time). Hot rows are claimed first by `/apply-batch`
+and ahead of the others in the manual top-N; `python -m scripts.sheet hot --json` lists the ones not yet applied.
+
+`/rate-jobs fresh` (scheduled every 2 hours, 08:00-22:00 as "JobBot Fresh Rating", `run_rating.ps1 -Fresh`) rates only
+postings from the last 24 hours (at most `fresh_max_per_run`, default 10) and tailors only hot rows. Every rating run ends with
+`python -m scripts.notify hot`, which pushes each new hot row to your phone once (recorded in `hot_notified`).
+
+Setup:
+1. Install the ntfy app and subscribe to a long random topic (for example 30 random characters).
+2. Put `NTFY_TOPIC=<that topic>` in `.env` (git-ignored; never commit it or paste it in logs).
+3. Check it: `python -m scripts.notify test`.
+
+Only "<Company> - <Title> (fit N)" and the job URL (the tap target) go through ntfy.sh: no description, no candidate
+information. Without `NTFY_TOPIC` the push is skipped with a warning. The Sheet's `hot` and `hot_notified` columns are
+added by the next scraper run (or by `notify hot` itself).

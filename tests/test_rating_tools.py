@@ -303,3 +303,36 @@ def test_batches_refuses_example_candidate_unless_allowed(work):
         rt.cmd_batches(work, 10)
     rt.cmd_batches(work, 10, allow_example=True)
     assert (work / "resume_guide.md").read_text(encoding="utf-8").strip()
+
+
+# ── fit floor, scoring facts ─────────────────────────────────────────────────
+
+def test_brief_includes_scoring_facts_from_profile(work):
+    put(work, "to_rate.jsonl", [job("1")])
+    rt.cmd_batches(work, 10, allow_example=True)
+    brief = (work / "candidate_brief.md").read_text(encoding="utf-8")
+    assert "scoring facts" in brief and "0-2 years of professional experience" in brief
+    assert "coursework only" in brief
+
+
+def test_tailor_plan_skips_rows_below_min_fit_ready(work, tmp_path):
+    put(work, "to_rate.jsonl", [job("lo"), job("edge"), job("hi")])
+    put(work, "ratings_pass1.jsonl", [score("lo", 5), score("edge", 6), score("hi", 9)])
+    rt.cmd_finalize(work, TARGETS)
+    fake = FakeRender()
+    res = rt.cmd_tailor_plan(work, 10, False, TARGETS, base_root=tmp_path / "repo", renderer=fake, text_fn=fake_text)
+    assert res["rows"] == 2 and res["min_fit_ready"] == 6
+    assert {p["job_key"] for p in rt.read_jsonl(work / "tailor_plan.jsonl")} == {"edge", "hi"}
+    res = rt.cmd_tailor_plan(work, 10, False, {**TARGETS, "min_fit_ready": 3}, base_root=tmp_path / "repo",
+                             renderer=fake, text_fn=fake_text)
+    assert res["rows"] == 3
+
+
+def test_decide_ignores_stale_plan_rows_below_floor(work, tmp_path):
+    seed(work)
+    rt.cmd_tailor_plan(work, 10, False, {**TARGETS, "min_fit_ready": 0}, base_root=tmp_path,
+                       renderer=FakeRender(), text_fn=fake_text)  # plan made under a lower floor: a, b, c
+    res = rt.cmd_decide(work, work / "judgments.json", True, {**TARGETS, "min_fit_ready": 9},
+                        resumes_dir=tmp_path / "resumes", profile=candidate.load_profile(),
+                        variants=candidate.load_variants(), text_fn=fake_text)
+    assert res["decided"] == 1 and [d["job_key"] for d in rt.read_jsonl(work / "decisions.jsonl")] == ["a"]

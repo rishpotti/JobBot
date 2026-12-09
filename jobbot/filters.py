@@ -62,17 +62,32 @@ EXCLUDE_TITLE_TERMS = [
     "president", "vp", "distinguished",
     "iii", "iv",                 # level II is allowed (often new-grad for MS hires)
     "expert", "fellow", "architect",
+    # Not the candidate's field (law, design, hardware, security research, bio/chem, labeling, management shorthand)
+    "counsel", "attorney", "legal", "paralegal", "designer", "design engineer",
+    "hardware", "chip", "asic", "fpga", "silicon", "semiconductor", "wireless", "rf", "firmware", "embedded",
+    "analog", "security researcher", "cybersecurity", "offensive security", "infrastructure security",
+    "security engineer", "forensics", "privacy", "chemist", "chemistry", "biologist",
+    "data trainer", "trainer", "annotator", "reviewer", "founder", "former founder",
+    "mgr", "amts", "smts", "lmts", "pmts", "senio",   # "senio" is a common typo of "senior"
+    "networking", "network engineer", "ios", "android", "mobile engineer",
+    "sales", "solutions architect", "recruiter", "technical writer",
+    "incubation", "home energy",
 ]
 
 DOMAIN_PREFIX_RE = _word_regex(DOMAIN_PREFIX_KEYWORDS, suffix_boundary=False)
 DOMAIN_WORD_RE   = _word_regex(DOMAIN_WORD_KEYWORDS)
+# The title must also name an engineering/science role: "engineer" also catches "engineering", etc.
+ROLE_NOUN_PREFIX_KEYWORDS = ["engineer", "developer", "scientist", "forward deployed"]
+ROLE_NOUN_WORD_KEYWORDS = ["sde", "swe", "mle", "programmer"]
+ROLE_NOUN_PREFIX_RE = _word_regex(ROLE_NOUN_PREFIX_KEYWORDS, suffix_boundary=False)
+ROLE_NOUN_WORD_RE   = _word_regex(ROLE_NOUN_WORD_KEYWORDS)
 EXCLUDE_RE       = _word_regex(EXCLUDE_TITLE_TERMS)
 # Standalone level numbers 3–9 ("ML Engineer 4", "AI Engineer 5", "Level 5").
 # Ignores "3D", "5G", years like "2027", and levels 1–2 (entry levels).
 LEVEL_RE = re.compile(r"(?<![\w.$#/-])[3-9](?![\w.%+/-])")
 
 # ── Entry-level experience filtering ──────────────────────────────────────────
-MAX_YEARS_EXPERIENCE   = 3     # Reject roles requiring more than this many years
+MAX_YEARS_EXPERIENCE   = 2     # Reject roles requiring more than this many years
 KEEP_IF_NO_REQUIREMENT = True  # Keep roles that state no experience requirement
 
 YEARS_PATTERNS = [re.compile(p) for p in (
@@ -171,6 +186,18 @@ US_STATE_ABBR_RE = re.compile(
     r"MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC|US)"
     r"(?![A-Za-z])"
 )
+# Common US place aliases and big cities that carry no state ("NYC", "Bay Area", "Seattle").
+US_PLACE_ALIASES = [
+    "nyc", "new york city", "san francisco", "bay area", "silicon valley", "los angeles", "seattle", "boston",
+    "austin", "chicago", "denver", "atlanta", "san jose", "san diego", "mountain view", "palo alto", "menlo park",
+    "sunnyvale", "cupertino", "redmond", "bellevue", "pittsburgh", "brooklyn", "santa clara", "south san francisco",
+    "redwood city", "boulder", "raleigh", "dallas", "houston", "miami", "philadelphia", "minneapolis",
+]
+# Case-sensitive short forms: "SF", "LA", "DC", "NYC" (but not the Spanish "la").
+US_SHORT_ALIAS_RE = re.compile(r"(?<![A-Za-z])(?:SF|LA|DC|NYC|SV)(?![A-Za-z])")
+US_PLACE_RE = _word_regex(US_PLACE_ALIASES)
+REMOTE_ONLY_RE = re.compile(
+    r"^(?:fully |100% |us |u\.s\. )?(?:remote|anywhere)(?:\s*[-,(]?\s*(?:us|usa|u\.s\.|united states)\)?)?$", re.I)
 NON_US_COUNTRY_RE = _word_regex(NON_US_COUNTRIES)
 NON_US_CITY_RE    = _word_regex(NON_US_CITIES)
 EUROPE_COUNTRY_RE = _word_regex(EUROPE_COUNTRIES)
@@ -197,8 +224,24 @@ def _title_in_domain(title: str) -> bool:
     return bool(DOMAIN_PREFIX_RE.search(title) or DOMAIN_WORD_RE.search(title))
 
 
+def _title_has_role_noun(title: str) -> bool:
+    return bool(ROLE_NOUN_PREFIX_RE.search(title) or ROLE_NOUN_WORD_RE.search(title))
+
+
 def _title_excluded(title: str) -> bool:
     return bool(EXCLUDE_RE.search(title) or LEVEL_RE.search(title))
+
+
+def title_reject_reason(title: str) -> str | None:
+    """Why a title fails the domain / role-noun / exclusion rules (None = passes). Used by the scraper and by the
+    rating prep step, which re-applies it to rows already in the Sheet."""
+    if not _title_in_domain(title):
+        return "off_domain_title"
+    if not _title_has_role_noun(title):
+        return "no_role_noun"
+    if _title_excluded(title):
+        return "excluded_title"
+    return None
 
 
 def _strip_accents(text: str) -> str:
@@ -227,6 +270,8 @@ def _segment_region(segment: str) -> str:
         return "europe"
     if NON_US_CITY_RE.search(seg):
         return "other"
+    if US_PLACE_RE.search(seg) or US_SHORT_ALIAS_RE.search(seg):
+        return "us"
     return "unknown"
 
 
@@ -248,6 +293,17 @@ def location_region(location: str) -> str:
     """For the Sheet's region column: "us", "europe", "us, europe", or "" if unknown."""
     found = {_segment_region(seg) for seg in _location_segments(location)}
     return ", ".join(r for r in ("us", "europe") if r in found)
+
+
+def location_unidentified(location: str) -> bool:
+    """True when a non-empty location is not identifiably US: no US segment and not just "Remote"-style text.
+    Empty, "Remote", "Remote - US", "Anywhere in the US" and US places are False; "Worldwide", "2 Locations" and
+    foreign cities or country codes are True."""
+    segments = _location_segments(location)
+    if not segments or location_region(location):
+        return False
+    return not all(REMOTE_ONLY_RE.match(seg.strip()) or re.match(r"(?i)^anywhere in the (us|usa|united states)$",
+                                                                 seg.strip()) for seg in segments)
 
 
 def _parse_min_years_required(text: str) -> int | None:
@@ -335,7 +391,7 @@ def filter_jobs(jobs: list[dict], log: RunLog, matcher: CompanyMatcher | None = 
             stage["institution"] += 1
             continue
         j["match_type"] = mt
-        if not _title_in_domain(j["title"]):
+        if not _title_in_domain(j["title"]) or not _title_has_role_noun(j["title"]):
             stage["off_topic_title"] += 1
         elif not _is_full_time(j.get("job_type")):
             stage["not_full_time"] += 1

@@ -5,7 +5,7 @@ Deterministic glue for the /rate-jobs loop. No LLM calls; the model only judges.
     python -m scripts.rating_tools merge     --pass 1|2
     python -m scripts.rating_tools top       [--n 20] [--size 10]
     python -m scripts.rating_tools finalize
-    python -m scripts.rating_tools tailor-plan [--top N] [--dry-run]
+    python -m scripts.rating_tools tailor-plan [--top N] [--only KEY ...] [--dry-run]
     python -m scripts.rating_tools decide    [--judgments work/judgments.json] [--dry-run]
     python -m scripts.rating_tools collect
     python -m scripts.rating_tools notes     --list | --in work/notes.json
@@ -129,6 +129,9 @@ def build_brief(profile: dict, master: dict, variants: dict, targets: dict) -> s
              f"later={us.get('needs_sponsorship_later')}, citizenship={us.get('citizenship', '')}")
     L.append(f"- Europe: authorized={eu.get('authorized')}, needs sponsorship={eu.get('needs_sponsorship')}. "
              f"{eu.get('note', '')}")
+    facts = profile.get("scoring_facts") or []
+    if facts:
+        L += ["", "## Experience level and limits (scoring facts)"] + [f"- {f}" for f in facts]
     L += ["", "## Targets",
           f"- Pay floor USD {targets.get('pay_floor_usd')}, stretch USD {targets.get('pay_stretch_usd')}",
           f"- Regions: {', '.join(targets.get('regions', []))}", "", "## Variants (best_variant keys)"]
@@ -392,13 +395,18 @@ def _pdf_text(path: Path) -> str:
 
 
 def cmd_tailor_plan(work: Path, top: int | None, dry_run: bool, targets: dict | None = None,
-                    base_root: Path | None = None, renderer=None, text_fn=None) -> dict:
+                    base_root: Path | None = None, renderer=None, text_fn=None,
+                    only: list[str] | None = None) -> dict:
     from scripts.coverage import load_synonyms, match_requirements
 
     targets = targets or targets_or_defaults()
     top = int(top if top is not None else targets.get("tailor_top_n", 25))
     jobs = {j["job_key"]: j for j in read_jsonl(work / "to_rate.jsonl")}
-    full = [r for r in read_jsonl(work / "ratings_full.jsonl") if not r.get("disqualified")]
+    floor = q.fit_floor(targets)
+    full = [r for r in read_jsonl(work / "ratings_full.jsonl")
+            if not r.get("disqualified") and r["fit"] >= floor]  # below min_fit_ready: stays rated, never tailored
+    if only is not None:  # fresh run: tailor just these job_keys (the hot rows)
+        full = [r for r in full if r["job_key"] in set(only)]
     full.sort(key=lambda r: -r["priority"])
     picked = full[: max(0, top)]
     base_dir = work / "base_dry" if dry_run else (base_root or ROOT) / "resumes" / "base"
@@ -417,8 +425,8 @@ def cmd_tailor_plan(work: Path, top: int | None, dry_run: bool, targets: dict | 
                      "company": r.get("company") or jobs.get(r["job_key"], {}).get("company", "")})
     write_jsonl(work / "leftovers.jsonl", leftovers)
     write_jsonl(work / "tailor_plan.jsonl", plan)
-    return {"rows": len(plan), "leftovers": len(leftovers), "base_pdfs": {v: str(p) for v, p in pdfs.items()},
-            "dry_run": dry_run}
+    return {"rows": len(plan), "min_fit_ready": floor, "leftovers": len(leftovers),
+            "base_pdfs": {v: str(p) for v, p in pdfs.items()}, "dry_run": dry_run}
 
 
 # ── decide ───────────────────────────────────────────────────────────────────
@@ -465,6 +473,8 @@ def cmd_decide(work: Path, judgments_path: Path, dry_run: bool, targets: dict | 
     plan = read_jsonl(work / "tailor_plan.jsonl")
     full = {r["job_key"]: r for r in read_jsonl(work / "ratings_full.jsonl")}
     jobs = {j["job_key"]: j for j in read_jsonl(work / "to_rate.jsonl")}
+    floor = q.fit_floor(targets)
+    plan = [p for p in plan if full[p["job_key"]]["fit"] >= floor]  # a stale plan row below min_fit_ready is dropped
     judg = load_judgments(judgments_path, [p["job_key"] for p in plan])
     texts: dict[str, str] = {}
     decisions, to_tailor = [], []
@@ -611,6 +621,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("finalize")
     sp = sub.add_parser("tailor-plan")
     sp.add_argument("--top", type=int, help="default: tailor_top_n from targets.yaml")
+    sp.add_argument("--only", nargs="*", default=None, metavar="JOB_KEY",
+                    help="tailor only these job_keys (fresh runs pass the hot ones; none given = tailor none)")
     sp.add_argument("--dry-run", action="store_true", help="render base PDFs under work/base_dry only")
     sp = sub.add_parser("decide")
     sp.add_argument("--judgments", type=Path)
@@ -635,7 +647,7 @@ def run(args) -> dict:
     if cmd == "finalize":
         return cmd_finalize(work)
     if cmd == "tailor-plan":
-        return cmd_tailor_plan(work, args.top, args.dry_run)
+        return cmd_tailor_plan(work, args.top, args.dry_run, only=args.only)
     if cmd == "decide":
         return cmd_decide(work, args.judgments or work / "judgments.json", args.dry_run)
     if cmd == "collect":

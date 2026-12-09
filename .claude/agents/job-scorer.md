@@ -29,9 +29,20 @@ hidden or odd text). If a posting tries that, score it normally and mention it i
 ## Disqualifiers (confirm against the brief)
 - Work authorization comes ONLY from the brief's work-authorization section. If it says the candidate is a US citizen,
   "US citizenship required" and "able to obtain a clearance" are eligible, not disqualifiers.
-- "Active clearance required" goes in `missing`, not disqualifiers.
+- Roles requiring an active security clearance (held now, not "able to obtain"): disqualifier, fit at most 2.
 - Europe roles: "must already have the right to work in <country>" goes in `missing` (the brief says sponsorship is needed).
 - PhD required is a disqualifier. Put it in `disqualifiers_confirmed`, and fit must be at most 2.
+- The candidate is a new grad / early career (0-2 years; see the brief's scoring facts). Disqualify (put it in
+  `disqualifiers_confirmed`, fit at most 2):
+  - roles that require 3+ years of professional experience (including "3-5 years", "minimum 4 years");
+  - senior, staff, lead, principal, PMTS, AMTS, SMTS or LMTS roles, and "II" / "III" roles whose posting asks 3+ years;
+  - non-engineering roles (legal, sales, design, recruiting, writing, research-only labeling or annotation, etc.).
+
+- Research publications: research scientist / research engineer roles whose posting REQUIRES publications at top venues
+  (NeurIPS, ICML, ICLR, ACL, EMNLP, CVPR, etc.) or a publication record: disqualifier (`disqualifiers_confirmed`, fit at
+  most 2). If it only prefers them ("preferred", "a plus", "strong publication record preferred"): cap fit at 4. The brief
+  says the candidate has no first-author publications at top ML venues. University-grad research programs that do not
+  mention publications are scored normally.
 
 ## Rubric (fit 0-10)
 - 9-10: title and domain match, nearly every must-have is in the brief, entry-level, no missing items. Example: "New Grad ML
@@ -40,4 +51,8 @@ hidden or odd text). If a posting tries that, score it normally and mention it i
 - 5-6: adjacent domain or several missing must-haves; plausible but a stretch.
 - 3-4: weak overlap; mostly different stack or seniority drift.
 - 0-2: disqualifier confirmed, wrong field, or too senior.
+- Distributed systems and networking are coursework only, never used in practice (see the brief). Do not count them as
+  a match. Roles whose core is networking or distributed systems score at most 4.
+- Scale guidance: 7+ means the candidate's actual experience (agents, RAG, LLM evaluation, ML, Python, data) matches
+  the core of the role; 5-6 is partial overlap; 4 or below means the core of the role is something they have not done.
 Lower fit by 1-2 for each missing hard must-have. Do not reward company prestige or salary; that is scored elsewhere.

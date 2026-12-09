@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from jobbot import filters
+from jobbot import config, filters
 from jobbot.sinks import sheet as sink
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,11 +29,14 @@ DEFAULTS = {
     "outreach_min_priority": 0.7, "pay_floor_usd": 110000, "pay_stretch_usd": 200000,
     "pay_floor_by_currency": {}, "pay_stretch_by_currency": {}, "regions": ["us"],
     "manual_top_n": 5, "manual_companies": [], "consulting_penalty": 0.15, "blocklist": [], "company_tiers": {},
+    "min_fit_ready": 6, "prescore_min": 0.15, "prescore_terms": [],
+    "fresh_max_per_run": 10, "hot_min_fit": 7, "hot_max_age_hours": 48,
     "action_cap": {"default": 40, "workday": 70},
     "audit_rate": 0.1, "timezone": "America/New_York",
-    "weights": {"fit": 0.45, "pay": 0.25, "recency": 0.20, "tier": 0.10},
+    "weights": {"fit": 0.50, "tier": 0.25, "pay": 0.15, "recency": 0.10},
 }
-TIER_NAMES = {"priority": 1.0, "yc": 0.8, "listed": 0.6, "list": 0.6, "size": 0.5, "unlisted": 0.4}
+TIER_NAMES = {"big_tech": 1.0, "priority": 0.8, "yc": 0.7, "services": 0.3, "listed": 0.6, "list": 0.6,
+              "size": 0.5, "unlisted": 0.4}
 PREFERRED_ATS = ("greenhouse", "lever", "ashby")
 RATE_STATUSES = {"skip", "rated", "ready"}
 RATABLE_FROM = {"", "new", "rated"}
@@ -41,6 +44,12 @@ RECLAIM_HOURS = 2
 ARCHIVE_DAYS = 30
 CLAIM_POOL = 30
 NO_TEXT_GRACE_DAYS = 5
+DEFAULT_PRESCORE_TERMS = [
+    "llm", "large language model", "agent", "agentic", "rag", "retrieval", "python", "machine learning", "ml",
+    "nlp", "evaluation", "evals", "pytorch", "langchain", "data pipeline", "sql", "generative ai", "genai",
+    "transformer", "fine-tuning", "prompt",
+]
+PRESCORE_SATURATION = 8.0
 POSSIBLE_SUBMIT = "possible submit before crash; check"
 JD_CAP = 2400
 
@@ -206,16 +215,58 @@ def pay_score(row: dict, targets: dict) -> float:
     return max(0.0, min(1.0, (mid - floor) / (stretch - floor)))
 
 
+def _norm_words(text) -> str:
+    """Lowercase, accents stripped, every non-alphanumeric run becomes one space, padded for whole-word matching."""
+    t = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().lower()
+    return " " + " ".join(re.sub(r"[^a-z0-9]+", " ", t).split()) + " "
+
+
+_STRICT = {_norm_words(n).strip() for n in config.STRICT_TIER_NAMES}
+_SUFFIX = {_norm_words(n).strip() for n in config.CORPORATE_SUFFIXES}
+
+
+def _company_in(company: str, names) -> bool:
+    """Whole-word match of any of `names` on the normalized `company` (padded, from _norm_words). Names listed in
+    STRICT_TIER_NAMES must be the whole company name, optionally followed only by corporate-suffix words."""
+    tokens = company.split()
+    for name in names:
+        n = _norm_words(name)
+        word = n.strip()
+        if not word:
+            continue
+        if word in _STRICT:
+            if tokens[:1] == [word] and all(t in _SUFFIX for t in tokens[1:]):
+                return True
+        elif n in company:
+            return True
+    return False
+
+
+def builtin_tier(company) -> float | None:
+    """1.0 for big tech / product companies, 0.3 for IT-services giants, else None. Whole-word, company field only."""
+    norm = _norm_words(company)
+    if _company_in(norm, config.BIG_TECH):
+        return 1.0
+    if _company_in(norm, config.SERVICES):
+        return 0.3
+    return None
+
+
 def tier_score(row: dict, targets: dict) -> float:
+    """targets `company_tiers` override, then built-in big tech 1.0 / services 0.3, then is_priority 0.8,
+    yc 0.7, list 0.6, size 0.5, else 0.4."""
     over = {str(k).strip().lower(): v for k, v in (targets.get("company_tiers") or {}).items()}
     val = over.get(str(row.get("company", "")).strip().lower())
     if val is not None:
         return float(TIER_NAMES.get(str(val).lower(), val)) if not isinstance(val, (int, float)) else float(val)
+    built = builtin_tier(row.get("company"))
+    if built is not None:
+        return built
     if truthy(row.get("is_priority")):
-        return 1.0
+        return 0.8
     match = str(row.get("match_type", "")).strip().lower()
     if match == "yc":
-        return 0.8
+        return 0.7
     return {"list": 0.6, "size": 0.5}.get(match, 0.4)
 
 
@@ -251,13 +302,55 @@ def priority(fit10: float, row: dict, targets: dict, at: datetime | None = None)
     return round(max(total, 0.0), 4)
 
 
+NOISY_TERMS = {"rest", "api", "git", "containers", "temporal", "probing", "citations", "grounding", "react",
+               "clip", "tf", "s3", "ec2", "cdc", "iam", "kms"}
+
+
+def prescore_terms(targets: dict) -> list[str]:
+    """targets `prescore_terms` if set; else the built-in list plus the candidate's skill names and aliases
+    (resume_master + supplement; very short or generic ones dropped). Built-ins alone without candidate files."""
+    terms = [str(t) for t in (targets.get("prescore_terms") or []) if str(t).strip()]
+    if terms:
+        return terms
+    found = list(DEFAULT_PRESCORE_TERMS)
+    try:
+        from jobbot import candidate
+
+        for sk in candidate.load_master().get("skills", []):
+            found += [sk.get("name", ""), *(sk.get("aliases") or [])]
+    except Exception:  # noqa: BLE001 - no candidate files (tests, fresh checkout): built-ins only
+        pass
+    clean = (str(x).strip() for x in found)
+    keep = set(DEFAULT_PRESCORE_TERMS)
+    return [t for t in dict.fromkeys(clean) if t in keep or (len(t) > 2 and t.lower() not in NOISY_TERMS)]
+
+
+def keyword_score(row: dict, terms) -> float:
+    """0..1: distinct `terms` found as whole words (case-insensitive) in title + description, title hits double,
+    divided by 8 and capped at 1. No model involved."""
+    title, body = _norm_words(row.get("title")), _norm_words(row.get("description"))
+    total = 0
+    for term in dict.fromkeys(_norm_words(t) for t in terms):
+        if not term.strip():
+            continue
+        if term in title:
+            total += 2
+        elif term in body:
+            total += 1
+    return min(1.0, total / PRESCORE_SATURATION)
+
+
+def fit_floor(targets: dict) -> float:
+    return float(targets.get("min_fit_ready", DEFAULTS["min_fit_ready"]) or 0)
+
+
+def meets_fit_floor(row: dict, targets: dict) -> bool:
+    """True when the row's fit_score is at least `min_fit_ready`; a row with no fit_score is not judged here."""
+    fit = num(row.get("fit_score"))
+    return fit is None or fit >= fit_floor(targets)
+
+
 # ── referral companies (applied by hand) ─────────────────────────────────────
-
-def _norm_words(text) -> str:
-    """Lowercase, accents stripped, every non-alphanumeric run becomes one space, padded for whole-word matching."""
-    t = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().lower()
-    return " " + " ".join(re.sub(r"[^a-z0-9]+", " ", t).split()) + " "
-
 
 def is_manual_company(row: dict, targets: dict) -> bool:
     """True when the row's company matches a `manual_companies` entry (name or alias) as whole words.
@@ -343,15 +436,25 @@ def applied_counts(sh, at: datetime, days: int = 30) -> dict[str, int]:
     return counts
 
 
+def title_skip_reason(row: dict) -> str | None:
+    """`filter:<why>` when the title fails the scraper's title filter (the same rules, re-applied to Sheet rows)."""
+    why = filters.title_reject_reason(str(row.get("title", "")))
+    return f"filter:{why}" if why else None
+
+
 def skip_reason(row: dict, targets: dict, at: datetime) -> str | None:
     company = str(row.get("company", "")).strip().lower()
     if any(str(b).strip().lower() in company for b in targets["blocklist"] if str(b).strip()):
         return "blocklist"
+    if title_reason := title_skip_reason(row):
+        return title_reason
     location = str(row.get("location", ""))
     region = (str(row.get("region", "")).strip().lower() or filters.location_region(location))
     allowed = {str(r).lower() for r in targets["regions"]}
     if not filters._is_target_location(location):
         return "location outside US/Europe"
+    if not region and filters.location_unidentified(location):
+        return "location not identifiably US"
     regs = {r.strip() for r in region.split(",") if r.strip()}
     if regs and not regs & allowed:
         return "location outside target regions"
@@ -366,7 +469,8 @@ def skip_reason(row: dict, targets: dict, at: datetime) -> str | None:
     return None
 
 
-def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = None, guard=None) -> dict:
+def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = None, guard=None,
+               fresh_hours: float | None = None) -> dict:
     targets = targets or get_targets()
     guard = guard or get_guard()
     at = now()
@@ -377,10 +481,23 @@ def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = 
     rated_today = sum(1 for r in jobs.rows
                       if (ts := parse_ts(r.get("rated_at"))) is not None and local_date(ts, targets) == today)
     max_n = max(0, min(max_n, int(targets.get("rate_max_per_day", max_n)) - rated_today))
+    if fresh_hours:  # fresh run: its own, smaller per-run cap on top of the daily one
+        max_n = min(max_n, int(targets.get("fresh_max_per_run", DEFAULTS["fresh_max_per_run"])))
+    terms = prescore_terms(targets)
+    prescore_min = float(targets.get("prescore_min", DEFAULTS["prescore_min"]) or 0)
     cands, skipped, held, deferred, no_text_deferred = [], {}, 0, 0, 0
+    for r in jobs.rows:  # rows rated before the title filter existed: clean up the ones that fail it now
+        if str(r.get("status", "")).strip().lower() == "rated" and (reason := title_skip_reason(r)):
+            skipped[r["job_key"]] = reason
+            jobs.set(r, "status", "skip")
+            jobs.set(r, "fit_notes", f"skip: {reason}")
     for r in jobs.rows:
         if str(r.get("status", "")).strip().lower() not in ("", "new"):
             continue
+        if fresh_hours:  # only rows posted (else scraped) within the window; the rest stay new for the daily run
+            age = _age_days(r, at)
+            if age is None or age * 24 > fresh_hours:
+                continue
         reason = skip_reason(r, targets, at)
         if not reason and done.get(str(r.get("company", "")).strip().lower(), 0) >= cap:
             reason = f"company cap {cap}/30d reached"
@@ -397,14 +514,16 @@ def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = 
                     no_text_deferred += 1
                     continue
                 reason = "no posting text"
+            elif keyword_score(r, terms) < prescore_min:
+                reason = "low keyword match"
         if reason:
             skipped[r["job_key"]] = reason
             jobs.set(r, "status", "skip")
             jobs.set(r, "fit_notes", f"skip: {reason}")
             continue
-        w = {**DEFAULTS["weights"], **targets.get("weights", {})}
-        r["_rank"] = (w["pay"] * pay_score(r, targets) + w["recency"] * recency_score(r, at)
-                      + w["tier"] * tier_score(r, targets))
+        r["_kw"] = keyword_score(r, terms)
+        r["_rank"] = (0.45 * r["_kw"] + 0.25 * tier_score(r, targets) + 0.20 * recency_score(r, at)
+                      + 0.10 * pay_score(r, targets))
         r["_guard"] = verdict
         cands.append(r)
     cands.sort(key=lambda r: r["_rank"], reverse=True)
@@ -428,7 +547,8 @@ def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = 
             "is_priority": truthy(r["is_priority"]), "apply_channel": r.get("apply_channel", ""),
             "salary_min": num(r["salary_min"]),
             "salary_max": num(r["salary_max"]), "salary_currency": r["salary_currency"], "flags": r["flags"],
-            "guard": g.get("verdict_line", ""), "description": trim_jd(g.get("clean_text", ""), JD_CAP),
+            "guard": g.get("verdict_line", ""), "keyword_score": round(r["_kw"], 3),
+            "description": trim_jd(g.get("clean_text", ""), JD_CAP),
         })
     # The file is local scratch, so a dry run writes it too; only Sheet writes are suppressed.
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -463,6 +583,19 @@ def validate_rating(rec) -> str | None:
     if rec.get("tailor_decision") not in (None, "", "as_is", "swap", "reword", "gap"):
         return "bad tailor_decision"
     return None
+
+
+def _becomes_hot(row: dict, fit, status: str, disqualified: bool, targets: dict) -> bool:
+    """Hot: fit >= hot_min_fit (and the ready floor), not disqualified, rated/ready/manual (a rated row is hot ahead
+    of tailoring so a fresh run tailors it first), posted within hot_max_age_hours. Already-hot rows keep their
+    stamp."""
+    if disqualified or str(row.get("hot", "")).strip() or status not in ("rated", "ready", "manual"):
+        return False
+    if fit < max(float(targets.get("hot_min_fit", DEFAULTS["hot_min_fit"])), fit_floor(targets)):
+        return False
+    ts = parse_ts(row.get("posted_at")) or parse_ts(row.get("scraped_at"))
+    max_h = float(targets.get("hot_max_age_hours", DEFAULTS["hot_max_age_hours"]))
+    return ts is not None and (now() - ts).total_seconds() / 3600 <= max_h
 
 
 def import_ratings(sh, path: Path, dry_run: bool, targets: dict | None = None) -> dict:
@@ -506,9 +639,14 @@ def import_ratings(sh, path: Path, dry_run: bool, targets: dict | None = None) -
         jobs.set(row, "priority", priority(fit, row, targets))
         if "rated_at" in jobs.index:
             jobs.set(row, "rated_at", iso(now()))
+        if status == "ready" and fit < fit_floor(targets):
+            status = "rated"  # below min_fit_ready: never ready, never tailored or referral-tagged as a candidate
         jobs.set(row, "status", "skip" if rec.get("disqualified") and status == "rated" else status)
         if status == "ready" and not (rec.get("disqualified")) and is_manual_company(row, targets):
             _mark_referral(jobs, row, targets, now())
+            status = "manual"
+        if _becomes_hot(row, fit, status, bool(rec.get("disqualified")), targets) and "hot" in jobs.index:
+            jobs.set(row, "hot", iso(now()))
         ok += 1
     writes = jobs.flush(dry_run)
     return {"rated": ok, "rejected": rejected, "cell_writes": writes}
@@ -535,6 +673,38 @@ def _prio(r: dict) -> float:
     return num(r.get("priority")) or 0.0
 
 
+def _claim_key(r: dict) -> tuple[int, float]:
+    """Sort key (descending): hot rows first, then priority."""
+    return (1 if str(r.get("hot", "")).strip() else 0, _prio(r))
+
+
+HOT_STATUSES = ("ready", "manual")
+
+
+def hot_rows(sh, include_rated: bool = False) -> list[dict]:
+    """Hot rows not yet applied (status ready/manual; `include_rated` adds rated rows awaiting tailoring), hottest
+    and best first."""
+    allowed = HOT_STATUSES + (("rated",) if include_rated else ())
+    jobs = need_tab(sh, "Jobs")
+    rows = [r for r in jobs.rows if str(r.get("hot", "")).strip()
+            and str(r.get("status", "")).strip().lower() in allowed]
+    rows.sort(key=_prio, reverse=True)
+    keys = ("job_key", "company", "title", "url", "fit_score", "priority", "status", "posted_at", "hot",
+            "hot_notified")
+    return [{k: r.get(k, "") for k in keys} for r in rows]
+
+
+def mark_notified(sh, job_keys: list[str], dry_run: bool) -> int:
+    jobs = need_tab(sh, "Jobs")
+    if "hot_notified" not in jobs.index:
+        raise RuntimeError("Jobs tab lacks hot_notified; run the scraper once (ensure_tabs)")
+    stamp = iso(now())
+    for r in jobs.rows:
+        if r["job_key"] in job_keys:
+            jobs.set(r, "hot_notified", stamp)
+    return jobs.flush(dry_run)
+
+
 def pick_claim(rows: list[dict], ats: str | None, counts: dict[str, int], cap: int,
                targets: dict | None = None) -> dict | None:
     ready = [r for r in rows if str(r.get("status", "")).strip().lower() == "ready"
@@ -542,10 +712,13 @@ def pick_claim(rows: list[dict], ats: str | None, counts: dict[str, int], cap: i
              and not (targets and is_manual_company(r, targets))]
     if ats:
         pool = [r for r in ready if str(r.get("ats", "")).strip().lower() == ats.lower()]
-        pool.sort(key=_prio, reverse=True)
+        pool.sort(key=_claim_key, reverse=True)
         return pool[0] if pool else None
-    ready.sort(key=_prio, reverse=True)
+    ready.sort(key=_claim_key, reverse=True)
     top = ready[:CLAIM_POOL]
+    hot = [r for r in top if str(r.get("hot", "")).strip()]
+    if hot:  # hot rows are claimed first, preferred-ATS or not
+        top = hot
     pref = [r for r in top if str(r.get("ats", "")).strip().lower() in PREFERRED_ATS]
     return (pref or top or [None])[0]
 
@@ -712,11 +885,15 @@ def reserve_manual(sh, dry_run: bool, targets: dict | None = None) -> dict:
     jobs = need_tab(sh, "Jobs")
     mine = [r for r in jobs.rows if tag in _segments(r.get("apply_notes"))]
     room = max(0, n - len(mine))
-    all_ready = [r for r in jobs.rows if str(r.get("status", "")).lower() == "ready"]
+    ready_rows = [r for r in jobs.rows if str(r.get("status", "")).lower() == "ready"]
+    low_fit = [r for r in ready_rows if not meets_fit_floor(r, targets)]
+    for r in low_fit:  # a ready row below min_fit_ready (rated before the floor existed) goes back to rated
+        jobs.set(r, "status", "rated")
+    all_ready = [r for r in ready_rows if r not in low_fit]
     referral = [r for r in all_ready if is_manual_company(r, targets)]  # do not count toward the top-n picks
     for r in referral:
         _mark_referral(jobs, r, targets, at)
-    ready = sorted((r for r in all_ready if r not in referral), key=_prio, reverse=True)
+    ready = sorted((r for r in all_ready if r not in referral), key=_claim_key, reverse=True)
     picked = ready[:room]
     for r in picked:
         jobs.set(r, "status", "manual")
@@ -724,7 +901,7 @@ def reserve_manual(sh, dry_run: bool, targets: dict | None = None) -> dict:
         jobs.set(r, "apply_notes", _join(tag, *_drop(r.get("apply_notes"), "manual:")))
     jobs.flush(dry_run)
     return {"reserved": [{k: r.get(k, "") for k in ("job_key", "company", "title", "url", "priority")}
-                         for r in picked], "already_today": len(mine),
+                         for r in picked], "already_today": len(mine), "demoted_low_fit": len(low_fit),
             "referral": [{k: r.get(k, "") for k in ("job_key", "company", "title", "url", "priority")}
                          for r in referral]}
 

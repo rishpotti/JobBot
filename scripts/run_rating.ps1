@@ -3,6 +3,13 @@
   Runs the unattended rating loop: `claude -p "/rate-jobs"`, then records the run in the Sheet's Runs tab.
 .PARAMETER Dry
   Rehearsal: runs "/rate-jobs dry" (no Sheet writes except reads) and skips log-run's Sheet write.
+.PARAMETER Fresh
+  Runs "/rate-jobs fresh": only rows posted in the last 24h, tailors hot rows only, pushes hot rows to the phone.
+  Logs to logs\rating-fresh-<day>.* so it never mixes with the daily run.
+.PARAMETER MaxChunks
+  Live daily runs repeat /rate-jobs (60 rows per chunk, best keyword/tier match first) until the skill reports
+  "nothing to rate", a chunk fails (e.g. a usage limit), or MaxChunks is reached. Default 15 for the daily run,
+  1 for -Dry (a dry chunk writes nothing, so repeating would re-rate the same rows) and for -Fresh.
 .PARAMETER CandidateDir
   Folder with the candidate files; exported as JOBBOT_CANDIDATE_DIR (default: <repo>\candidate).
 .PARAMETER ClaudePath
@@ -10,6 +17,8 @@
 #>
 param(
     [switch]$Dry,
+    [switch]$Fresh,
+    [int]$MaxChunks = 0,
     [string]$CandidateDir = "",
     [string]$ClaudePath = ""
 )
@@ -27,10 +36,12 @@ $AllowedTools = @(
     'Bash(python -m scripts.rating_tools *)',
     'Bash(python -m scripts.coverage *)',
     'Bash(python -m scripts.render_resume *)',
+    'Bash(python -m scripts.notify hot*)',
     'PowerShell(python -m scripts.sheet *)',
     'PowerShell(python -m scripts.rating_tools *)',
     'PowerShell(python -m scripts.coverage *)',
     'PowerShell(python -m scripts.render_resume *)',
+    'PowerShell(python -m scripts.notify hot*)',
     'Agent',
     'Skill'
 ) -join ','
@@ -41,9 +52,10 @@ $Repo = Split-Path -Parent $PSScriptRoot
 Set-Location $Repo
 $day = Get-Date -Format 'yyyy-MM-dd'
 New-Item -ItemType Directory -Force -Path (Join-Path $Repo 'logs') | Out-Null
-$LogFile = Join-Path $Repo "logs\rating-$day.log"
-$JsonFile = Join-Path $Repo "logs\rating-$day.json"
-$ErrFile = Join-Path $Repo "logs\rating-$day.err.log"
+$logName = if ($Fresh) { "rating-fresh-$day" } else { "rating-$day" }
+$LogFile = Join-Path $Repo "logs\$logName.log"
+$JsonFile = Join-Path $Repo "logs\$logName.json"
+$ErrFile = Join-Path $Repo "logs\$logName.err.log"
 
 function Write-Log([string]$msg) {
     $line = "{0} {1}" -f (Get-Date -Format 's'), $msg
@@ -59,9 +71,14 @@ if (-not $ClaudePath) {
     $cmd = Get-Command claude -ErrorAction SilentlyContinue
     if ($cmd) { $ClaudePath = $cmd.Source }
 }
-$prompt = if ($Dry) { '/rate-jobs dry' } else { '/rate-jobs' }
+$prompt = '/rate-jobs' + $(if ($Fresh) { ' fresh' } else { '' }) + $(if ($Dry) { ' dry' } else { '' })
+if ($MaxChunks -le 0) { $MaxChunks = $(if ($Dry -or $Fresh) { 1 } else { 15 }) }
+$finalStatus = 'ok'
+$finalExit = 0
+for ($chunk = 1; $chunk -le $MaxChunks; $chunk++) {
 $started = Get-Date
-Write-Log "start: $prompt (candidate dir: $(if ($env:JOBBOT_CANDIDATE_DIR) { $env:JOBBOT_CANDIDATE_DIR } else { 'default' }))"
+$nothingLeft = $false
+Write-Log "start: $prompt chunk $chunk/$MaxChunks (candidate dir: $(if ($env:JOBBOT_CANDIDATE_DIR) { $env:JOBBOT_CANDIDATE_DIR } else { 'default' }))"
 
 $status = 'error'
 $note = ''
@@ -96,6 +113,7 @@ if (-not $ClaudePath -or -not (Test-Path $ClaudePath)) {
         $turns = $result.num_turns
         $isError = [bool]$result.is_error
         $runOk = "$($result.result)" -match 'RUN_STATUS: ok\s*$'
+        $nothingLeft = "$($result.result)" -match 'nothing to rate'
         if (-not $runOk) {
             $isError = $true
             Write-Log "skill did not finish with 'RUN_STATUS: ok'"
@@ -115,11 +133,21 @@ if (-not $ClaudePath -or -not (Test-Path $ClaudePath)) {
 }
 
 $seconds = [int]((Get-Date) - $started).TotalSeconds
-$logArgs = @('-m', 'scripts.sheet', 'log-run', '--mode', 'rating', '--status', $status,
+$logArgs = @('-m', 'scripts.sheet', 'log-run', '--mode', $(if ($Fresh) { 'rating-fresh' } else { 'rating' }), '--status', $status,
              '--note', $note, '--duration', "$seconds")
 if ($Dry) { $logArgs += '--dry-run' }
 & python @logArgs 2>&1 | ForEach-Object { Write-Log "log-run: $_" }
 if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: log-run failed with exit $LASTEXITCODE" }
 
-Write-Log "done: status=$status $note"
-if ($status -eq 'ok') { exit 0 } else { exit $(if ($exit) { $exit } else { 1 }) }
+Write-Log "chunk $chunk done: status=$status $note"
+if ($status -ne 'ok') {
+    $finalStatus = $status
+    $finalExit = $(if ($exit) { $exit } else { 1 })
+    Write-Log "stopping: chunk $chunk did not finish ok (usage limit or error); rated rows so far are kept"
+    break
+}
+if ($nothingLeft) { Write-Log "stopping: nothing left to rate"; break }
+}
+
+Write-Log "done: status=$finalStatus"
+exit $finalExit

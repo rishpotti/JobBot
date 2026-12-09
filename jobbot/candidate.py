@@ -39,7 +39,13 @@ TARGET_DEFAULTS: dict[str, Any] = {
     "auto_submit_ats": [],
     "blocklist": [],
     "company_tiers": {},
-    "weights": {"fit": 0.45, "pay": 0.25, "recency": 0.20, "tier": 0.10},
+    "min_fit_ready": 6,
+    "prescore_min": 0.15,
+    "prescore_terms": [],
+    "fresh_max_per_run": 10,
+    "hot_min_fit": 7,
+    "hot_max_age_hours": 48,
+    "weights": {"fit": 0.50, "tier": 0.25, "pay": 0.15, "recency": 0.10},
     "hunter": {"min_confidence": 80, "max_lookups_per_day": 25},
     "action_cap": {"default": 40, "workday": 70},
     "audit_rate": 0.1,
@@ -48,9 +54,10 @@ TARGET_DEFAULTS: dict[str, Any] = {
 _NUMERIC = (
     "rate_max_per_day", "tailor_top_n", "apply_max_per_day", "per_company_per_30d", "max_age_days",
     "coverage_nice_threshold", "reword_min_priority", "outreach_min_priority", "pay_floor_usd",
-    "pay_stretch_usd", "manual_top_n", "audit_rate", "consulting_penalty",
+    "pay_stretch_usd", "manual_top_n", "audit_rate", "consulting_penalty", "min_fit_ready",
+    "prescore_min", "fresh_max_per_run", "hot_min_fit", "hot_max_age_hours",
 )
-_LISTS = ("regions", "auto_submit_ats", "blocklist", "manual_companies")
+_LISTS = ("regions", "auto_submit_ats", "blocklist", "manual_companies", "prescore_terms")
 _DICTS = ("pay_floor_by_currency", "company_tiers", "weights", "hunter", "action_cap")
 
 
@@ -314,6 +321,10 @@ def load_targets() -> dict:
         ZoneInfo(str(out["timezone"]))
     except Exception as exc:  # noqa: BLE001 - unknown name, or no tz database installed
         raise CandidateError(f"targets.yaml: timezone {out['timezone']!r} is not a valid IANA zone ({exc})") from exc
+    if not 0 <= out["min_fit_ready"] <= 10:
+        raise CandidateError("targets.yaml: min_fit_ready must be between 0 and 10")
+    if not 0 <= out["prescore_min"] <= 1:
+        raise CandidateError("targets.yaml: prescore_min must be between 0 and 1")
     if abs(sum(out["weights"].values()) - 1.0) > 0.01:
         raise CandidateError("targets.yaml: weights must sum to 1.0")
     return out

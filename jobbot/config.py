@@ -133,3 +133,24 @@ WORKDAY_MAX_PAGES_PER_TERM = 3     # 20 postings per page
 
 # ── Detail pages (new rows only) ─────────────────────────────────────────────
 DETAIL_FETCH_MAX = 800             # ATS detail fetches per run; the rest keep list data
+
+
+# ── company tiers (priority ranking) ─────────────────────────────────────────
+# Matched as whole words on the normalized company name (jobqueue.builtin_tier). BIG_TECH scores 1.0, SERVICES 0.3.
+BIG_TECH = [
+    "Google", "Alphabet", "Meta", "Meta Platforms", "Apple", "Amazon", "AWS", "Amazon Web Services", "Microsoft",
+    "Netflix", "NVIDIA", "OpenAI", "Anthropic", "Salesforce", "Adobe", "Uber", "Airbnb", "Stripe", "Databricks",
+    "Snowflake", "LinkedIn", "Oracle", "IBM", "Intel", "Cisco", "ServiceNow", "Bloomberg", "Spotify", "Pinterest",
+    "Snap", "Dropbox", "Shopify", "DoorDash", "Lyft", "Coinbase", "Robinhood", "Palantir", "Scale AI", "Atlassian",
+    "Intuit", "Workday", "Qualcomm", "AMD", "Tesla", "Waymo", "Zoox", "Cruise", "Notion", "Figma", "Ramp", "Plaid",
+    "Datadog", "MongoDB", "Cloudflare", "Twilio", "Block", "PayPal", "eBay", "Expedia", "Roblox", "Character.AI",
+    "Mistral", "Cohere", "Perplexity", "xAI", "Hugging Face",
+]  # "X" (Twitter) is left out on purpose: too ambiguous to match
+SERVICES = [
+    "Accenture", "PwC", "Deloitte", "KPMG", "EY", "Ernst & Young", "Infosys", "TCS", "Tata Consultancy", "Wipro",
+    "Cognizant", "Capgemini", "HCL", "Booz Allen",
+]
+# Common English words (or names that other firms share): the company must be exactly the word, optionally followed
+# only by corporate-suffix words, so "Block Financial", "Apple Hospitality" or "Cohere Health" do not match.
+STRICT_TIER_NAMES = ["Meta", "Apple", "Block", "Snap", "Ramp", "Plaid", "Notion", "Figma", "Cruise", "Cohere"]
+CORPORATE_SUFFIXES = ["Inc", "Inc.", "LLC", "Corp", "Technologies", "Labs", "AI", "HQ"]

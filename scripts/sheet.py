@@ -2,6 +2,8 @@
 Deterministic Sheet operations between pipeline stages. Every subcommand takes --dry-run.
 
     python -m scripts.sheet export-new --max 60
+    python -m scripts.sheet export-new --fresh-hours 24     (only rows posted in the last 24h; fresh_max_per_run cap)
+    python -m scripts.sheet hot --json [--all]              (hot rows not yet applied)
     python -m scripts.sheet import-ratings work/ratings.jsonl
     python -m scripts.sheet claim [--ats workday] [--job-key KEY] [--out PATH]
     python -m scripts.sheet release JOB_KEY [--note "..."]
@@ -41,6 +43,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("export-new")
     sp.add_argument("--max", type=int, default=60)
     sp.add_argument("--out", type=Path, default=WORK / "to_rate.jsonl")
+    sp.add_argument("--fresh-hours", type=float, default=None,
+                    help="only rows posted (else scraped) within N hours; capped by fresh_max_per_run")
+    sp = add("hot")
+    sp.add_argument("--json", action="store_true", help="print JSON (default)")
+    sp.add_argument("--all", action="store_true", help="also list hot rows still `rated` (awaiting tailoring)")
     sp = add("import-ratings")
     sp.add_argument("file", type=Path)
     sp = add("claim")
@@ -100,7 +107,7 @@ def run(args, sh) -> int:
     tag = "[dry-run] " if dry else ""
     cmd = args.cmd
     if cmd == "export-new":
-        res = q.export_new(sh, args.max, args.out, dry)
+        res = q.export_new(sh, args.max, args.out, dry, fresh_hours=args.fresh_hours)
         print(f"{tag}exported {len(res['exported'])} rows to {args.out}; skipped {len(res['skipped'])}; "
               f"held (guard did not run) {res['held_guard_failed']}; left new {res['deferred']}; "
               f"cell writes {res['cell_writes']}")
@@ -113,6 +120,8 @@ def run(args, sh) -> int:
         for rec in res["exported"][:10]:
             print(f"  {rec['company'][:24]:24} | {rec['title'][:44]:44} | "
                   f"desc {len(rec['description'])} chars | {rec['guard'][:30]}")
+    elif cmd == "hot":
+        _emit(q.hot_rows(sh, include_rated=args.all))
     elif cmd == "import-ratings":
         res = q.import_ratings(sh, args.file, dry)
         print(f"{tag}rated {res['rated']}; rejected {len(res['rejected'])}; cell writes {res['cell_writes']}")
