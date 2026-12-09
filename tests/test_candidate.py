@@ -60,7 +60,7 @@ def test_targets_defaults_filled(cdir):
         candidate.load_targets()
     (cdir / "targets.yaml").write_text("pay_floor_usd: 90000\n", encoding="utf-8")
     t = candidate.load_targets()
-    assert t["pay_floor_usd"] == 90000 and t["tailor_top_n"] == 25 and t["regions"] == ["us", "europe"]
+    assert t["pay_floor_usd"] == 90000 and t["tailor_top_n"] == 25 and t["regions"] == ["us"]
     (cdir / "targets.yaml").unlink()
     assert candidate.load_targets()["max_age_days"] == 21
 

@@ -344,6 +344,7 @@ def test_plan_queries_indeed_all_keywords_linkedin_capped(monkeypatch):
     monkeypatch.setattr(config, "LINKEDIN_MAX_QUERIES", 3)
     monkeypatch.setattr(config, "JOBSPY_GOOGLE", False)
     monkeypatch.setattr(config, "JOBSPY_EUROPE_LOCATION", "Europe")
+    monkeypatch.setattr(config, "TARGET_REGIONS", ("us", "europe"))
     plan = jobspy_src.plan_queries("all", date(2026, 12, 7))
     indeed = [q for q in plan if q["sites"] == ["indeed"]]
     linkedin = [q for q in plan if q["sites"] == ["linkedin"]]
@@ -355,6 +356,16 @@ def test_plan_queries_indeed_all_keywords_linkedin_capped(monkeypatch):
     # Rotation: a different day starts LinkedIn on a different keyword.
     other = [q["kw"] for q in jobspy_src.plan_queries("all", date(2026, 12, 8)) if q["sites"] == ["linkedin"]]
     assert other != [q["kw"] for q in linkedin]
+
+
+def test_plan_queries_us_only_skips_europe(monkeypatch):
+    from datetime import date
+
+    from jobbot import config
+    monkeypatch.setattr(config, "KEYWORDS", ["A", "B", "C"])
+    monkeypatch.setattr(config, "JOBSPY_EUROPE_LOCATION", "Europe")
+    plan = jobspy_src.plan_queries("all", date(2026, 12, 7))
+    assert {q["where"] for q in plan} == {"United States"}
 
 
 def test_plan_queries_google_flag(monkeypatch):

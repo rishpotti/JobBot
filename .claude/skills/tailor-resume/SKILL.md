@@ -3,7 +3,7 @@ name: tailor-resume
 description: Build a tailored one-page resume (and a cover letter only if the posting requires one) for one job. Called by /rate-jobs for swap/reword rows.
 argument-hint: "<job_key> [dry]"
 arguments: [job_key]
-allowed-tools: Bash(python -m scripts.render_resume *) Read Edit(/work/**) Edit(/resumes/**) PowerShell(python -m scripts.render_resume *)
+allowed-tools: Bash(python -m scripts.render_resume *) Bash(python -m scripts.coverage keywords *) Read Edit(/work/**) Edit(/resumes/**) PowerShell(python -m scripts.render_resume *) PowerShell(python -m scripts.coverage keywords *)
 model: sonnet
 ---
 
@@ -17,10 +17,18 @@ line, and return failure for this job (do not retry more than once).
    `plan_path`, `cover_letter_required` and `posting_excerpt`. Use only that row.
 2. Read `work/resume_guide.md` (copied from the candidate folder by `rating_tools batches`), and `work/candidate_brief.md` for bullet
    IDs and texts. Follow the guide: closest variant, change as little as possible, at most 3 swaps, one page.
-3. Write the plan JSON to the row's `plan_path` (never build the name yourself):
+3. ATS terms: run `python -m scripts.coverage keywords --job-key $job_key` (reads the row above and counts terms on
+   the variant's base resume). Per term it reports `have` or `gap`, the resume count, and where the candidate has it
+   (skill ids, bullet ids via tags). Follow the guide's ATS rule: every `have` term should appear at least twice
+   (skills line + a bullet) in the posting's exact spelling. Do it by (a) putting those skills first in
+   `skills_order` (and keeping the ones the posting names), and (b) rewording only a bullet whose `tags` contain the
+   term (the report lists those bullet ids), keeping its numbers and facts. Never add a `gap` term anywhere; they are
+   reported, not fixed.
+3b. Write the plan JSON to the row's `plan_path` (never build the name yourself):
    `{"job_key", "company", "variant", "swaps": [{"remove": "<id>", "add": "<id>"}], "rewords": [{"id", "text"}],
    "skills_order": [...], "must_haves": [...], "nice_to_haves": [...]}`. Swap `add` IDs must exist in the brief. A
-   reword may reuse only wording and numbers already in the source bullet; never add a number or tool.
+   reword may reuse only wording and numbers already in the source bullet, plus terms in that bullet's own `tags`;
+   never add a number or a term outside the tags.
 4. `python -m scripts.render_resume <plan_path>` (when the arguments include `dry`, add
    `--out-dir work/resumes_dry` so rehearsal PDFs never land in `resumes/`). To see a variant's base bullets before
    writing the plan, run the same command with `--dry-run` on a plan with no swaps or rewords. Read the printed JSON report: note any truth-check

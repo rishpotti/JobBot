@@ -98,3 +98,7 @@ browser URLs through `url_allowed`; `file_upload` only of the packet's resume/co
 It cannot see what a click does: clicking a link to another site, or clicking Submit early, is not caught. Also restrict
 the Claude in Chrome extension's site permissions to the job and ATS domains. Run from the repo root so `-m` resolves
 (a failed import exits 1, which does not block).
+
+## Referral companies
+
+Companies listed under `manual_companies` in `targets.yaml` (matched by whole-word name or alias) are applied to by hand with a referral. When rating makes such a row ready, `reserve-manual` and `import-ratings` set it to `manual` and add the `referral:<date>` tag to `apply_notes`. These rows do not count toward the daily `manual_top_n` picks, and `claim` never takes them.

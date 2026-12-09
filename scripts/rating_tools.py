@@ -437,6 +437,16 @@ def load_judgments(path: Path, job_keys: list[str]) -> dict[str, dict]:
     return {k: (data.get(k) if isinstance(data.get(k), dict) else {}) for k in job_keys}
 
 
+def _candidate_vocab() -> dict | None:
+    from jobbot import candidate
+    from scripts.coverage import candidate_vocab
+
+    try:
+        return candidate_vocab(candidate.load_master())
+    except candidate.CandidateError:
+        return None
+
+
 def cmd_decide(work: Path, judgments_path: Path, dry_run: bool, targets: dict | None = None,
                resumes_dir: Path | None = None, profile: dict | None = None, variants: dict | None = None,
                text_fn=None) -> dict:
@@ -451,6 +461,7 @@ def cmd_decide(work: Path, judgments_path: Path, dry_run: bool, targets: dict | 
         variants = variants or candidate.load_variants()
     resumes_dir = resumes_dir or ROOT / "resumes"
     text_fn = text_fn or _pdf_text
+    vocab = _candidate_vocab()
     plan = read_jsonl(work / "tailor_plan.jsonl")
     full = {r["job_key"]: r for r in read_jsonl(work / "ratings_full.jsonl")}
     jobs = {j["job_key"]: j for j in read_jsonl(work / "to_rate.jsonl")}
@@ -466,7 +477,7 @@ def cmd_decide(work: Path, judgments_path: Path, dry_run: bool, targets: dict | 
         on_page = set(variants[v]["sections"]["experience"]) | set(variants[v]["sections"]["projects"]) \
             | set(variants[v]["sections"]["skills"])
         res = decide({"job_key": key, "must_haves": r["must_haves"], "nice_to_haves": r["nice_to_haves"],
-                      "priority": r["priority"]}, texts[v], judg.get(key, {}), targets, on_page)
+                      "priority": r["priority"]}, texts[v], judg.get(key, {}), targets, on_page, vocab=vocab)
         company = r.get("company") or job.get("company", "")
         dest = resumes_dir / job_subdir(key) / pdf_filename(profile, company)
         row = {"job_key": key, "company": company, "variant": v, "tailor_decision": res["tailor_decision"],

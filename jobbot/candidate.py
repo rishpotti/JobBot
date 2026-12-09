@@ -16,6 +16,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 ENV_VAR = "JOBBOT_CANDIDATE_DIR"
 VARIANT_KEYS = ("ml", "as", "swe", "ds")
+# Display labels of the skills lines, in resume order. A skill's `category` must be one of these (or empty).
+SKILL_CATEGORIES = ("Languages", "GenAI & Agents", "Machine Learning", "Data & Systems", "Cloud & Tools")
 
 TARGET_DEFAULTS: dict[str, Any] = {
     "rate_max_per_day": 60,
@@ -30,8 +32,10 @@ TARGET_DEFAULTS: dict[str, Any] = {
     "pay_floor_usd": 110000,
     "pay_stretch_usd": 200000,
     "pay_floor_by_currency": {},
-    "regions": ["us", "europe"],
+    "regions": ["us"],
     "manual_top_n": 5,
+    "manual_companies": [],
+    "consulting_penalty": 0.15,
     "auto_submit_ats": [],
     "blocklist": [],
     "company_tiers": {},
@@ -44,9 +48,9 @@ TARGET_DEFAULTS: dict[str, Any] = {
 _NUMERIC = (
     "rate_max_per_day", "tailor_top_n", "apply_max_per_day", "per_company_per_30d", "max_age_days",
     "coverage_nice_threshold", "reword_min_priority", "outreach_min_priority", "pay_floor_usd",
-    "pay_stretch_usd", "manual_top_n", "audit_rate",
+    "pay_stretch_usd", "manual_top_n", "audit_rate", "consulting_penalty",
 )
-_LISTS = ("regions", "auto_submit_ats", "blocklist")
+_LISTS = ("regions", "auto_submit_ats", "blocklist", "manual_companies")
 _DICTS = ("pay_floor_by_currency", "company_tiers", "weights", "hunter", "action_cap")
 
 
@@ -94,7 +98,40 @@ def _require(data: dict, keys: tuple[str, ...], where: str) -> None:
         raise CandidateError(f"{where}: missing {', '.join(missing)}")
 
 
+def _check_str_fields(data: dict, keys: tuple[str, ...], where: str) -> None:
+    for key in keys:
+        if data.get(key) is not None and not isinstance(data[key], str):
+            raise CandidateError(f"{where}: {key} must be a string")
+
+
 # ── profile ──────────────────────────────────────────────────────────────────
+def _check_profile_extras(data: dict) -> None:
+    for key in ("notice_period", "how_heard"):
+        _check_str_fields(data, (key,), "profile.yaml")
+    for key in ("over_18", "background_check"):
+        if data.get(key) is not None and not isinstance(data[key], bool):
+            raise CandidateError(f"profile.yaml: {key} must be true or false")
+    addr = data.get("address")
+    if addr is not None:
+        if not isinstance(addr, dict):
+            raise CandidateError("profile.yaml: address must be a mapping")
+        _check_str_fields(addr, ("street", "city", "state", "zip", "country"), "profile.yaml address")
+    hdr = data.get("resume_header")
+    if hdr is not None:
+        if not isinstance(hdr, dict):
+            raise CandidateError("profile.yaml: resume_header must be a mapping")
+        _check_str_fields(hdr, ("phone", "email", "extra"), "profile.yaml resume_header")
+        links = hdr.setdefault("links", [])
+        if links is None:
+            links = hdr["links"] = []
+        if not isinstance(links, list):
+            raise CandidateError("profile.yaml: resume_header.links must be a list")
+        for i, link in enumerate(links):
+            if not isinstance(link, dict):
+                raise CandidateError(f"profile.yaml resume_header.links[{i}]: must be a mapping")
+            _require(link, ("label", "url"), f"profile.yaml resume_header.links[{i}]")
+
+
 def load_profile() -> dict:
     data = _load_yaml("profile.yaml")
     _require(data, ("name", "email", "location", "education", "work_authorization"), "profile.yaml")
@@ -102,12 +139,14 @@ def load_profile() -> dict:
         raise CandidateError("profile.yaml: education must be a non-empty list")
     for i, edu in enumerate(data["education"]):
         _require(edu, ("school", "degree"), f"profile.yaml education[{i}]")
+        _check_str_fields(edu, ("location", "dates", "gpa_display", "degree_line"), f"profile.yaml education[{i}]")
     wa = data["work_authorization"]
     if not isinstance(wa, dict):
         raise CandidateError("profile.yaml: work_authorization must be a mapping")
     for region in ("us", "europe"):
         if not isinstance(wa.get(region), dict):
             raise CandidateError(f"profile.yaml: work_authorization.{region} is required")
+    _check_profile_extras(data)
     data.setdefault("links", {})
     eeo = data.setdefault("eeo", {})
     for key in ("gender", "race", "veteran", "disability"):
@@ -142,15 +181,29 @@ def _register(index: dict, item_id: str, entry: dict, prefix: str) -> None:
     index[item_id] = entry
 
 
+def _check_extras(data: dict, name: str) -> list[dict]:
+    extras = data.get("extras") or []
+    if not isinstance(extras, list):
+        raise CandidateError(f"{name}: extras must be a list")
+    for ex in extras:
+        if not isinstance(ex, dict):
+            raise CandidateError(f"{name}: each extras entry must be a mapping")
+        _require(ex, ("label", "text"), f"{name} extras")
+    return extras
+
+
 def _validate_resume_file(data: dict, name: str, prefix: str, index: dict) -> dict:
     source = "supplement" if prefix else "master"
-    out = {"roles": [], "projects": [], "skills": [], "education": data.get("education", [])}
+    out = {"roles": [], "projects": [], "skills": [], "education": data.get("education", []),
+           "extras": _check_extras(data, name)}
     for section, fields in (("roles", ("id", "company", "title")), ("projects", ("id", "name"))):
         items = data.get(section) or []
         if not isinstance(items, list):
             raise CandidateError(f"{name}: {section} must be a list")
         for item in items:
             _require(item, fields, f"{name} {section}")
+            _check_str_fields(item, ("dates", "location", "stack") if section == "projects" else ("dates", "location"),
+                              f"{name} {item['id']}")
             _register(index, item["id"], {"kind": section[:-1], "source": source, **item}, prefix)
             _check_bullets(item, f"{name} {item['id']}", prefix, index, source)
             out[section].append(item)
@@ -160,14 +213,18 @@ def _validate_resume_file(data: dict, name: str, prefix: str, index: dict) -> di
     for sk in skills:
         _require(sk, ("id", "name"), f"{name} skills")
         sk.setdefault("aliases", [])
-        sk.setdefault("category", "")
+        sk["category"] = sk.get("category") or ""
+        if sk["category"] and sk["category"] not in SKILL_CATEGORIES:
+            raise CandidateError(
+                f"{name} skill {sk['id']}: category {sk['category']!r} must be one of {', '.join(SKILL_CATEGORIES)}"
+            )
         _register(index, sk["id"], {"kind": "skill", "source": source, **sk}, prefix)
         out["skills"].append(sk)
     return out
 
 
 def load_master() -> dict:
-    """Master + supplement merged: {roles, projects, skills, education, index}.
+    """Master + supplement merged: {roles, projects, skills, education, extras, index}.
 
     index maps every id (role, project, bullet, skill) to its record; bullet records carry
     kind="bullet", parent, source ("master"|"supplement"). Supplement ids must start with "sup-".
@@ -183,6 +240,7 @@ def load_master() -> dict:
         "projects": master["projects"] + sup["projects"],
         "skills": master["skills"] + sup["skills"],
         "education": master["education"],
+        "extras": master["extras"],
         "index": index,
     }
     return copy.deepcopy(merged)

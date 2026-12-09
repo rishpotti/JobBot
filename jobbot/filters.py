@@ -235,9 +235,13 @@ def _location_segments(location: str) -> list[str]:
 
 
 def _is_target_location(location: str) -> bool:
-    """True if any listed location is in the US, in Europe, or unrecognized."""
+    """True if any listed location is in the US, unrecognized, or (when config.TARGET_REGIONS has it) Europe."""
     segments = _location_segments(location)
-    return not segments or any(_segment_region(seg) != "other" for seg in segments)
+    if not segments:
+        return True
+    europe_ok = "europe" in config.TARGET_REGIONS
+    return any(r != "other" and (europe_ok or r != "europe")
+               for r in (_segment_region(seg) for seg in segments))
 
 
 def location_region(location: str) -> str:

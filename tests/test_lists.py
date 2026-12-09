@@ -106,10 +106,23 @@ def test_speedyapply_intl_and_fetch(monkeypatch):
         return Resp(text=pages[url.rsplit("/", 1)[1]])
 
     monkeypatch.setattr("jobbot.sources.common.http_get", fake_get)
+    monkeypatch.setattr("jobbot.config.TARGET_REGIONS", ("us", "europe"))
     log = _log()
     jobs = speedyapply.fetch(log)
     assert len(jobs) == sum(len(speedyapply.parse(t)) for t in pages.values())
     assert log._sources["speedyapply"] == len(jobs)
+
+
+def test_speedyapply_skips_intl_when_us_only(monkeypatch):
+    seen = []
+
+    def fake_get(url, **kw):
+        seen.append(url.rsplit("/", 1)[1])
+        return Resp(text=_text("speedyapply_usa.md"))
+
+    monkeypatch.setattr("jobbot.sources.common.http_get", fake_get)
+    speedyapply.fetch(_log())
+    assert seen == ["NEW_GRAD_USA.md"]
 
 
 # ── zapply ────────────────────────────────────────────────────────────────────
@@ -159,7 +172,8 @@ def test_hn_latest_story():
     assert hn.latest_story_id(_json("hn_search.json")) == "50716606"
 
 
-def test_hn_comment_filtering_and_titles():
+def test_hn_comment_filtering_and_titles(monkeypatch):
+    monkeypatch.setattr("jobbot.config.TARGET_REGIONS", ("us", "europe"))
     jobs = {j["native_key"]: j for j in hn.parse_story(_json("hn_item.json"))}
     assert set(jobs) == {"hn:50717722", "hn:50726907", "hn:50743008"}
     j = jobs["hn:50717722"]
@@ -180,6 +194,7 @@ def test_hn_rejects_non_target_or_untitled():
 
 
 def test_hn_fetch(monkeypatch):
+    monkeypatch.setattr("jobbot.config.TARGET_REGIONS", ("us", "europe"))
     def fake_get(url, **kw):
         return Resp(data=_json("hn_search.json") if "search_by_date" in url else _json("hn_item.json"))
 

@@ -109,7 +109,8 @@ def plan_queries(slot: str, today: date | None = None) -> list[dict]:
         day = (today or date.today()).toordinal()
         shift = day % len(keywords)
         rotated = keywords[shift:] + keywords[:shift]
-        regions = ["United States"] + ([config.JOBSPY_EUROPE_LOCATION] if config.JOBSPY_EUROPE_LOCATION else [])
+        regions = ["United States"] + ([config.JOBSPY_EUROPE_LOCATION]
+                                       if config.JOBSPY_EUROPE_LOCATION and "europe" in config.TARGET_REGIONS else [])
         for i, kw in enumerate(rotated[:config.LINKEDIN_MAX_QUERIES]):
             plan.append({"kw": kw, "where": regions[(i + day) % len(regions)], "sites": ["linkedin"],
                          "results": config.LINKEDIN_RESULTS_WANTED,

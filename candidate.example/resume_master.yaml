@@ -7,6 +7,7 @@ roles:
     location: Chicago, IL
     start: 2025-06
     end: 2025-08
+    dates: "Jun. 2025 -- Aug. 2025"
     bullets:
       - id: acme-1
         text: "Trained a gradient-boosted churn model on 2M customer records, lifting recall by 12% over the baseline."
@@ -30,6 +31,7 @@ roles:
     location: Springfield, IL
     start: 2024-09
     end: 2025-05
+    dates: "Sep. 2024 -- May 2025"
     bullets:
       - id: lab-1
         text: "Fine-tuned a 7B language model with LoRA for scientific abstract summarization, improving ROUGE-L by 4 points."
@@ -49,6 +51,7 @@ roles:
     location: Remote
     start: 2024-06
     end: 2024-08
+    dates: "Jun. 2024 -- Aug. 2024"
     bullets:
       - id: devco-1
         text: "Shipped 9 features in a React and TypeScript web app used by 5,000 weekly users."
@@ -64,6 +67,8 @@ projects:
     link: https://github.com/alex-example/docqa
     start: 2025-09
     end: 2025-12
+    stack: "Python, FAISS, LLM APIs"
+    dates: "Sep. 2025 -- Dec. 2025"
     bullets:
       - id: rag-1
         text: "Built a RAG pipeline with embeddings, a vector index and a reranker, reaching 0.81 answer accuracy on a 500-question test set."
@@ -78,6 +83,8 @@ projects:
     link: https://github.com/alex-example/recsys
     start: 2024-01
     end: 2024-04
+    stack: "Python, PyTorch"
+    dates: "Jan. 2024 -- Apr. 2024"
     bullets:
       - id: rec-1
         text: "Implemented ALS and a two-tower neural model on 25M ratings, improving NDCG@10 by 9% over popularity baselines."
@@ -92,21 +99,26 @@ projects:
     link: https://github.com/alex-example/kvgo
     start: 2023-09
     end: 2023-12
+    stack: "Go, Raft"
+    dates: "Sep. 2023 -- Dec. 2023"
     bullets:
       - id: kv-1
         text: "Built a Raft-replicated key-value store in Go that tolerates the loss of 2 of 5 nodes."
         tags: [go, distributed-systems, swe, backend]
         metrics: ["2 of 5 nodes"]
 skills:
-  - {id: sk-python, name: Python, aliases: [py], category: languages}
-  - {id: sk-sql, name: SQL, aliases: [postgres, postgresql], category: languages}
-  - {id: sk-ts, name: TypeScript, aliases: [javascript, js], category: languages}
-  - {id: sk-go, name: Go, aliases: [golang], category: languages}
-  - {id: sk-pytorch, name: PyTorch, aliases: [torch], category: ml}
-  - {id: sk-sklearn, name: scikit-learn, aliases: [sklearn], category: ml}
-  - {id: sk-llm, name: LLM fine-tuning, aliases: [lora, finetuning, fine-tuning], category: ml}
-  - {id: sk-rag, name: RAG, aliases: [retrieval-augmented generation, retrieval], category: ml}
-  - {id: sk-pandas, name: pandas, aliases: [], category: data}
-  - {id: sk-docker, name: Docker, aliases: [containers], category: tools}
-  - {id: sk-fastapi, name: FastAPI, aliases: [], category: tools}
-  - {id: sk-git, name: Git, aliases: [github], category: tools}
+  - {id: sk-python, name: Python, aliases: [py], category: Languages}
+  - {id: sk-sql, name: SQL, aliases: [postgres, postgresql], category: Languages}
+  - {id: sk-ts, name: TypeScript, aliases: [javascript, js], category: Languages}
+  - {id: sk-go, name: Go, aliases: [golang], category: Languages}
+  - {id: sk-pytorch, name: PyTorch, aliases: [torch], category: Machine Learning}
+  - {id: sk-sklearn, name: scikit-learn, aliases: [sklearn], category: Machine Learning}
+  - {id: sk-llm, name: LLM fine-tuning, aliases: [lora, finetuning, fine-tuning], category: Machine Learning}
+  - {id: sk-rag, name: RAG, aliases: [retrieval-augmented generation, retrieval], category: GenAI & Agents}
+  - {id: sk-pandas, name: pandas, aliases: [], category: Data & Systems}
+  - {id: sk-docker, name: Docker, aliases: [containers], category: Cloud & Tools}
+  - {id: sk-fastapi, name: FastAPI, aliases: [], category: Cloud & Tools}
+  - {id: sk-git, name: Git, aliases: [github], category: Cloud & Tools}
+extras:
+  - {label: Certifications, text: "Example Machine Learning Certificate, Example Academy (2024)"}
+  - {label: Extracurriculars, text: "Captain, Example State Chess Club | Hackathon Mentor"}

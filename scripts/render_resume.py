@@ -42,7 +42,8 @@ MAX_CUTS = 40
 _TEX_MAP = {
     "\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_", "{": r"\{", "}": r"\}",
     "~": r"\textasciitilde{}", "^": r"\textasciicircum{}", "<": r"\textless{}", ">": r"\textgreater{}",
-    "\u2013": "--", "\u2014": "---", "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u00a0": " ",
+    "|": "$|$", "\u2013": "--", "\u2014": "---", "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+    "\u00a0": " ",
 }
 
 
@@ -86,14 +87,23 @@ class Master:
         self.entry_kind: dict[str, str] = {}
         self.bullets: dict[str, dict] = {}
         self.bullet_entry: dict[str, str] = {}
+        self.entry_order: dict[str, int] = {}
         for kind, key in (("experience", "roles"), ("projects", "projects")):
+            canon: dict[tuple, str] = {}
             for ent in data.get(key) or []:
-                self.entries[ent["id"]] = ent
-                self.entry_kind[ent["id"]] = kind
+                # roles/projects repeated in the supplement (same company+title, or same name) share one block
+                who = str(ent.get("company") or ent.get("name") or "")
+                ident = (kind, norm(who), norm(str(ent.get("title") or "")))
+                eid = canon.setdefault(ident, ent["id"])
+                if eid == ent["id"]:
+                    self.entries[eid] = ent
+                    self.entry_kind[eid] = kind
+                    self.entry_order[eid] = len(self.entry_order)
                 for b in ent.get("bullets") or []:
                     self.bullets[b["id"]] = b
-                    self.bullet_entry[b["id"]] = ent["id"]
+                    self.bullet_entry[b["id"]] = eid
         self.skills = {s["id"]: s for s in data.get("skills") or []}
+        self.extras: list[dict] = list(data.get("extras") or [])
 
     def skill_terms(self) -> set[str]:
         out: set[str] = set()
@@ -123,16 +133,19 @@ def build_resume(master: Master, variants: dict, plan: dict, log: list[str]) -> 
         if add not in master.bullets:
             log.append(f"swap add {add} not in master/supplement; swap skipped")
             continue
-        found = False
+        spot = None
         for kind in ("experience", "projects"):
-            for ids in res[kind].values():
+            for eid, ids in res[kind].items():
                 if rem in ids:
+                    spot = (eid, ids, ids.index(rem))
                     ids.remove(rem)
-                    found = True
-        if not found:
+        if spot is None:
             log.append(f"swap remove {rem} is not on the resume; swap skipped")
             continue
-        _add_bullet(master, res, add)
+        if master.bullet_entry[add] == spot[0]:
+            spot[1].insert(spot[2], add)  # same role block: the new bullet takes the removed one's position
+        else:
+            _add_bullet(master, res, add)
         log.append(f"swap: {rem} -> {add}")
     for kind in ("experience", "projects"):
         res[kind] = {eid: ids for eid, ids in res[kind].items() if ids}
@@ -172,9 +185,29 @@ def _numbers(text: str) -> set[str]:
     return {n.replace(",", "").rstrip(".") for n in _NUM.findall(text)}
 
 
+def _allowed_terms(master: Master, bullet: dict, groups: list[list[str]]) -> set[str]:
+    """Normalized terms a reword of this bullet may use beyond its own text: its tags (and their synonyms) plus
+    the names and aliases of every skill that one of those tags (or the bullet text) points at."""
+    seeds = {norm(t) for t in bullet.get("tags") or []}
+    src_norm = norm(bullet["text"])
+    out: set[str] = set()
+    for t in seeds:
+        out.update(forms(t, groups))
+    for s in master.skills.values():
+        names = {norm(s["name"]), *(norm(a) for a in s.get("aliases") or [])}
+        expanded: set[str] = set()
+        for n in names:
+            expanded.update(forms(n, groups))
+        if expanded & out or any(re.search(r"(?<![a-z0-9+#])" + re.escape(n) + r"(?![a-z0-9+#])", src_norm)
+                                 for n in names):
+            out.update(expanded)
+    return out
+
+
 def truth_check(master: Master, bullet_id: str, new_text: str,
                 groups: list[list[str]] | None = None) -> tuple[bool, str]:
-    """Every number and tool/skill name in new_text must come from the bullet's source or the skills list."""
+    """Numbers must be a subset of the source bullet's; any new tool/skill word must be one of the bullet's tags
+    (or the name/alias of a skill those tags point at)."""
     groups = load_synonyms() if groups is None else groups
     b = master.bullets.get(bullet_id)
     if b is None:
@@ -185,12 +218,13 @@ def truth_check(master: Master, bullet_id: str, new_text: str,
         return False, f"new number(s) {sorted(extra_nums)}"
 
     skills = master.skill_terms()
+    tag_terms = _allowed_terms(master, b, groups)
     src_norm = norm(source)
-    allowed: set[str] = set()
-    for t in skills | {src_norm}:
+    allowed: set[str] = set(tag_terms)
+    for t in {src_norm}:
         allowed.update(forms(t, groups))
     allowed_tokens = {norm(t) for t in _TECH.findall(source)}
-    for t in skills:
+    for t in tag_terms:
         allowed_tokens.update(norm(x) for x in _TECH.findall(t))
     for tok in list(allowed_tokens):
         for f in forms(tok, groups):
@@ -198,7 +232,7 @@ def truth_check(master: Master, bullet_id: str, new_text: str,
 
     new_norm = norm(new_text)
     # known vocabulary (synonym groups and the candidate's own skills): a term in the reword that has no
-    # counterpart in the source or the skills is a new tool
+    # counterpart in the source or the bullet's tags is a new tool
     vocab = {f for g in groups for f in g if " " in f or len(f) > 3} | skills
     src_forms = set()
     for term in vocab | {f for g in groups for f in g}:
@@ -206,9 +240,9 @@ def truth_check(master: Master, bullet_id: str, new_text: str,
             src_forms.update(forms(term, groups))
     for term in sorted(vocab):
         if re.search(r"(?<![a-z0-9+#])" + re.escape(term) + r"(?![a-z0-9+#])", new_norm):
-            if term in src_forms or term in skills or (forms(term, groups) & (src_forms | skills)):
+            if term in src_forms or term in tag_terms or (forms(term, groups) & (src_forms | tag_terms)):
                 continue
-            return False, f"new tool/skill {term!r}"
+            return False, f"new tool/skill {term!r} (not in this bullet's tags)"
 
     sentences_start = {m.start() for m in re.finditer(r"(?:^|[.!?]\s+)([A-Za-z])", new_text)}
     for m in _TECH.finditer(new_text):
@@ -270,44 +304,92 @@ def _dates(start, end) -> str:
     return f"{s} -- {e}".strip(" -") if s or e else ""
 
 
+def _link(url: str, label: str) -> Raw:
+    safe = re.sub(r"([%#&])", r"\\\1", str(url))
+    return Raw(f"\\href{{{safe}}}{{\\underline{{{tex_escape(label)}}}}}")
+
+
+def header_items(profile: dict) -> list[Raw]:
+    """Header line pieces in order: phone, email, links, extra. Falls back to the plain contact fields."""
+    hdr = profile.get("resume_header")
+    if isinstance(hdr, dict) and hdr:
+        items: list[Raw] = []
+        if hdr.get("phone"):
+            items.append(Raw(tex_escape(hdr["phone"])))
+        if hdr.get("email"):
+            items.append(_link(f"mailto:{hdr['email']}", hdr["email"]))
+        items += [_link(lk["url"], lk["label"]) for lk in hdr.get("links") or []]
+        if hdr.get("extra"):
+            items.append(Raw(tex_escape(hdr["extra"])))
+        return items
+    links = profile.get("links") or {}
+    plain = [profile.get("phone"), profile.get("email"), profile.get("location")]
+    plain += [links.get(k) for k in ("linkedin", "github", "website")]
+    return [Raw(tex_escape(c)) for c in plain if c]
+
+
+def education_rows(profile: dict) -> list[dict]:
+    rows = []
+    for e in profile.get("education") or []:
+        deg = e.get("degree_line") or ", ".join(str(x) for x in (e.get("degree"), e.get("field")) if x)
+        gpa = e.get("gpa_display") or (f"GPA: {e['gpa']}" if e.get("gpa") else "")
+        rows.append({"school": e.get("school"), "location": e.get("location") or "", "degree_line": deg,
+                     "gpa_display": gpa, "dates": e.get("dates") or _dates(e.get("start"), e.get("end"))})
+    return rows
+
+
+def skill_lines(master: Master, skill_ids: list[str]) -> list[dict]:
+    """Skills grouped by category in the fixed display order; names keep their order within a category."""
+    from jobbot.candidate import SKILL_CATEGORIES
+
+    cats: dict[str, list[str]] = {}
+    for sid in skill_ids:
+        s = master.skills[sid]
+        cats.setdefault(s.get("category") or "Skills", []).append(s["name"])
+    order = [c for c in SKILL_CATEGORIES if c in cats] + [c for c in cats if c not in SKILL_CATEGORIES]
+    return [{"category": c, "names": ", ".join(cats[c])} for c in order]
+
+
 def build_context(profile: dict, master: Master, res: dict, variant: dict) -> dict:
     profile = _as_dict(profile)
-    links = profile.get("links") or {}
-    contact = [profile.get("email"), profile.get("phone"), profile.get("location")]
-    contact += [links.get(k) for k in ("linkedin", "github", "website")]
-    contact_line = Raw(" $|$ ".join(tex_escape(c) for c in contact if c))
-    edu = []
-    for e in profile.get("education") or []:
-        deg = ", ".join(str(x) for x in (e.get("degree"), e.get("field")) if x)
-        if e.get("gpa"):
-            deg += f" (GPA {e['gpa']})"
-        edu.append({"school": e.get("school"), "dates": _dates(e.get("start"), e.get("end")), "degree_line": deg})
 
     def entries(kind: str) -> list[dict]:
         out = []
-        for eid, ids in res[kind].items():
+        for eid, ids in sorted(res[kind].items(), key=lambda kv: master.entry_order[kv[0]]):
             ent = master.entries[eid]
-            d = {"bullets": [res["texts"][b] for b in ids], "dates": _dates(ent.get("start"), ent.get("end"))}
+            d = {"bullets": [res["texts"][b] for b in ids],
+                 "dates": ent.get("dates") or _dates(ent.get("start"), ent.get("end"))}
             if kind == "experience":
-                d.update(company=ent.get("company"), title=ent.get("title"))
+                d.update(company=ent.get("company"), title=ent.get("title"), location=ent.get("location") or "")
             else:
-                d.update(name=ent.get("name"), link=ent.get("link") or "")
+                d.update(name=ent.get("name"), stack=ent.get("stack") or "", link=ent.get("link") or "")
             out.append(d)
         return out
 
-    cats: dict[str, list[str]] = {}
-    for sid in res["skills"]:
-        s = master.skills[sid]
-        cats.setdefault(s.get("category") or "Skills", []).append(s["name"])
+    extras = [{"label": x["label"], "text": x["text"]} for x in master.extras]
     return {
         "name": profile.get("name", ""),
-        "contact_line": contact_line,
+        "header_items": header_items(profile),
         "summary": variant.get("summary") or "",
-        "education": edu,
+        "education": education_rows(profile),
         "experience": entries("experience"),
         "projects": entries("projects"),
-        "skills": [{"category": c, "names": ", ".join(n)} for c, n in cats.items()],
+        "skills": skill_lines(master, res["skills"]),
+        "extras": extras,
     }
+
+
+def resume_text(master: Master, res: dict, variant: dict) -> str:
+    """Plain text of the planned resume (summary, skills lines, bullets) for keyword counting."""
+    ctx = build_context({}, master, res, variant)
+    parts = [ctx["summary"]]
+    parts += [f"{s['category']}: {s['names']}" for s in ctx["skills"]]
+    for kind in ("experience", "projects"):
+        for ent in ctx[kind]:
+            parts.append(str(ent.get("title") or ent.get("name") or ""))
+            parts.append(str(ent.get("stack") or ""))
+            parts += ent["bullets"]
+    return "\n".join(p for p in parts if p)
 
 
 def render_tex(ctx: dict, env: jinja2.Environment | None = None) -> str:
@@ -343,6 +425,9 @@ def page_count(pdf: Path) -> int:
 
 def text_layer_problems(profile: dict, text: str) -> list[str]:
     profile = _as_dict(profile)
+    hdr = profile.get("resume_header") if isinstance(profile.get("resume_header"), dict) else {}
+    profile = {**profile, "email": hdr.get("email") or profile.get("email"),
+               "phone": hdr.get("phone") or profile.get("phone")}
     problems = []
     flat = re.sub(r"\s+", " ", text)
     pos = {}

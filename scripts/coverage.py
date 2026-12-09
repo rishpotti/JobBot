@@ -3,13 +3,17 @@ Decide whether a job needs any resume change.
 
     python -m scripts.coverage match  --job J.json (--pdf R.pdf | --text-file T.txt) [--out work/leftovers.jsonl]
     python -m scripts.coverage decide --job J.json (--pdf R.pdf | --text-file T.txt) --judgments j.json
+    python -m scripts.coverage keywords (--job J.json | --job-key KEY [--jsonl work/to_tailor.jsonl])
+                                        [--plan plan.json | --pdf R.pdf | --text-file T.txt] [--jd-file P.txt]
 
 job.json:        {"job_key", "must_haves": [...], "nice_to_haves": [...], "priority": 0.8}
 judgments.json:  {"<requirement>": "implied" | "supported:<master or sup ID>" | "unsupported"}
 
 `match` checks each requirement literally (with data/synonyms.yaml) against the PDF text layer and writes the unmatched
 ones to a JSONL file for the model to judge. `decide` merges the judgments and prints one decision:
-as_is / swap (<= 3 swaps) / reword / gap, plus the coverage string ("must 5/5, nice 4/6"). No LLM calls.
+as_is / swap (<= 3 swaps) / reword / gap, plus the coverage string ("must 5/5, nice 4/6").
+`keywords` lists the posting's key terms (must/nice plus candidate terms the posting repeats) with their count on the
+(planned) resume and `have` (in the candidate's skills or bullet tags) or `gap`. No LLM calls.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ if __package__ in (None, ""):
 ROOT = Path(__file__).resolve().parent.parent
 SYNONYMS_PATH = ROOT / "data" / "synonyms.yaml"
 MAX_SWAPS = 3
+MIN_TERM_COUNT = 2
 DEFAULTS = {"coverage_nice_threshold": 0.7, "reword_min_priority": 0.75, "reword_enabled": False}
 
 
@@ -72,6 +77,47 @@ def term_in_text(term: str, text: str, groups: list[list[str]]) -> bool:
     return any(_contains(tn, f) for f in forms(term, groups))
 
 
+def candidate_vocab(master: dict) -> dict[str, dict]:
+    """Normalized term -> {"skills": [skill ids], "bullets": [bullet ids]} from skill names/aliases and bullet tags."""
+    vocab: dict[str, dict] = {}
+
+    def add(term: object, kind: str, ident: str) -> None:
+        t = norm(str(term))
+        if t:
+            ids = vocab.setdefault(t, {"skills": [], "bullets": []})[kind]
+            if ident not in ids:
+                ids.append(ident)
+
+    for sk in master.get("skills") or []:
+        for t in (sk["name"], *(sk.get("aliases") or [])):
+            add(t, "skills", sk["id"])
+    for key in ("roles", "projects"):
+        for ent in master.get(key) or []:
+            for b in ent.get("bullets") or []:
+                for t in b.get("tags") or []:
+                    add(t, "bullets", b["id"])
+    return vocab
+
+
+def have_info(term: str, vocab: dict[str, dict], groups: list[list[str]]) -> dict | None:
+    """Where the candidate truly has this term (skills / bullet tags), or None for a gap."""
+    skills: list[str] = []
+    bullets: list[str] = []
+    for f in forms(term, groups):
+        hit = vocab.get(f)
+        if hit:
+            skills += [x for x in hit["skills"] if x not in skills]
+            bullets += [x for x in hit["bullets"] if x not in bullets]
+    return {"skills": skills, "bullets": bullets} if skills or bullets else None
+
+
+def count_term(term: str, text: str, groups: list[list[str]]) -> int:
+    """Occurrences of the term (any synonym form) in the text, word-bounded, non-overlapping."""
+    alts = sorted(forms(term, groups), key=len, reverse=True)
+    pat = r"(?<![a-z0-9+#])(?:" + "|".join(re.escape(f) for f in alts) + r")(?![a-z0-9+#])"
+    return len(re.findall(pat, norm(text)))
+
+
 def pdf_text(path: str | Path) -> str:
     from pypdf import PdfReader
 
@@ -94,7 +140,7 @@ def coverage_string(must_total: int, must_ok: int, nice_total: int, nice_ok: int
 
 
 def decide(job: dict, text: str, judgments: dict, targets: dict | None = None, on_page_ids: set[str] | None = None,
-           groups: list[list[str]] | None = None) -> dict:
+           groups: list[list[str]] | None = None, vocab: dict[str, dict] | None = None) -> dict:
     cfg = {**DEFAULTS, **(targets or {})}
     must = list(job.get("must_haves", []))
     nice = list(job.get("nice_to_haves", []))
@@ -150,6 +196,14 @@ def decide(job: dict, text: str, judgments: dict, targets: dict | None = None, o
         decision = "reword"
     else:
         decision = "as_is"
+    thin: list[str] = []
+    if decision == "as_is" and vocab and cfg["reword_enabled"] and priority >= cfg["reword_min_priority"]:
+        # ATS rule: a must-have the candidate truly has should appear at least twice on the page
+        grp = load_synonyms() if groups is None else groups
+        thin = [r for r in must if have_info(r, vocab, grp) and count_term(r, text, grp) < MIN_TERM_COUNT]
+        if thin:
+            decision = "reword"
+            implied = implied + thin
 
     return {
         "job_key": job.get("job_key"),
@@ -160,6 +214,43 @@ def decide(job: dict, text: str, judgments: dict, targets: dict | None = None, o
         "reword_requirements": implied if decision == "reword" else [],
         "missing_reqs": missing,
         "must_covered": covered_must,
+    }
+
+
+def keywords_report(job: dict, text: str, vocab: dict[str, dict], jd_text: str = "",
+                    groups: list[list[str]] | None = None) -> dict:
+    """Per key term: kind (must|nice|jd), counts, have/gap. JD terms are candidate terms the posting repeats."""
+    groups = load_synonyms() if groups is None else groups
+    rows: list[dict] = []
+    seen: set[str] = set()
+
+    def row(term: str, kind: str) -> None:
+        key = norm(term)
+        if key in seen:
+            return
+        seen.add(key)
+        info = have_info(term, vocab, groups)
+        n = count_term(term, text, groups)
+        r = {"term": term, "kind": kind, "jd_count": count_term(term, jd_text, groups) if jd_text else 0,
+             "resume_count": n, "status": "have" if info else "gap"}
+        if info:
+            r["skills"], r["bullets"] = info["skills"], info["bullets"]
+            r["needs_more"] = n < MIN_TERM_COUNT
+        rows.append(r)
+
+    for t in job.get("must_haves") or []:
+        row(t, "must")
+    for t in job.get("nice_to_haves") or []:
+        row(t, "nice")
+    if jd_text:
+        extra = [(count_term(t, jd_text, groups), t) for t in vocab if len(t) >= 3]
+        for n, t in sorted(extra, key=lambda x: (-x[0], x[1])):
+            if n >= 2 and len(rows) < 40 and not any(forms(t, groups) & {norm(r["term"])} for r in rows):
+                row(t, "jd")
+    return {
+        "job_key": job.get("job_key"), "terms": rows,
+        "gaps": [r["term"] for r in rows if r["status"] == "gap"],
+        "needs_more": [r["term"] for r in rows if r.get("needs_more")],
     }
 
 
@@ -180,9 +271,52 @@ def _text_from_args(args) -> str:
     raise SystemExit("give --pdf or --text-file")
 
 
+def _keywords_cmd(args) -> int:
+    from jobbot import candidate
+    from scripts import render_resume as rr
+
+    if args.job:
+        job = json.loads(Path(args.job).read_text(encoding="utf-8"))
+    elif args.job_key:
+        rows = [json.loads(x) for x in Path(args.jsonl).read_text(encoding="utf-8").splitlines() if x.strip()]
+        found = [r for r in rows if r.get("job_key") == args.job_key]
+        if not found:
+            raise SystemExit(f"{args.job_key!r} not found in {args.jsonl}")
+        job = found[0]
+    else:
+        raise SystemExit("give --job or --job-key")
+    master_data = candidate.load_master()
+    if args.text_file or args.pdf:
+        text = _text_from_args(args)
+    else:
+        plan_path = Path(args.plan) if args.plan else Path(str(job.get("plan_path") or ""))
+        plan = {"variant": job.get("variant") or "ml"}
+        if plan_path.is_file():
+            plan = {**plan, **json.loads(plan_path.read_text(encoding="utf-8"))}
+        variants = candidate.load_variants()
+        master = rr.Master(master_data)
+        res = rr.build_resume(master, variants, plan, [])
+        text = rr.resume_text(master, res, variants[plan["variant"]])
+    if args.jd_file:
+        jd = Path(args.jd_file).read_text(encoding="utf-8")
+    else:
+        jd = str(job.get("description") or job.get("posting_excerpt") or "")
+    print(json.dumps(keywords_report(job, text, candidate_vocab(master_data), jd), indent=2))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    kw = sub.add_parser("keywords")
+    kw.add_argument("--job", help="job JSON (job_key, must_haves, nice_to_haves, description)")
+    kw.add_argument("--job-key", help="row key in --jsonl (default work/to_tailor.jsonl)")
+    kw.add_argument("--jsonl", default="work/to_tailor.jsonl")
+    kw.add_argument("--plan", help="plan.json: count terms in the planned resume (default: the row's plan_path, "
+                                   "else the variant's base resume)")
+    kw.add_argument("--pdf")
+    kw.add_argument("--text-file")
+    kw.add_argument("--jd-file", help="posting text (default: description / posting_excerpt of the job)")
     for name in ("match", "decide"):
         p = sub.add_parser(name)
         p.add_argument("--job", required=True)
@@ -196,6 +330,8 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--on-page-ids", default="", help="comma-separated IDs already on the resume")
             p.add_argument("--targets-json", help="thresholds JSON (default: candidate targets.yaml)")
     args = ap.parse_args(argv)
+    if args.cmd == "keywords":
+        return _keywords_cmd(args)
 
     job = json.loads(Path(args.job).read_text(encoding="utf-8"))
     text = _text_from_args(args)

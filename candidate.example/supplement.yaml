@@ -6,6 +6,7 @@ roles:
     location: Springfield, IL
     start: 2023-09
     end: 2024-05
+    dates: "Sep. 2023 -- May 2024"
     bullets:
       - id: sup-ta-1
         text: "Led weekly labs for 60 students and graded 400 assignments with a Python autograder."
@@ -16,10 +17,12 @@ projects:
     name: Campus hackathon, flood alert bot
     start: 2024-11
     end: 2024-11
+    stack: "Python, Twilio"
+    dates: "Nov. 2024"
     bullets:
       - id: sup-hack-1
         text: "Won second place among 40 teams with an SMS alert bot built on public weather data."
         tags: [api, python, hackathon]
         metrics: ["40 teams"]
 skills:
-  - {id: sup-sk-spark, name: Spark, aliases: [pyspark], category: data}
+  - {id: sup-sk-spark, name: Spark, aliases: [pyspark], category: Data & Systems}

@@ -18,9 +18,10 @@ def fake_compile(max_items=MAX_ITEMS):
     def compile_(tex_path: Path, engine: str) -> Path:
         tex = tex_path.read_text(encoding="utf-8")
         body = tex.split(r"\begin{document}")[1]
-        items = body.count(r"\item")
+        items = body.count(r"\resumeItem{")
         text = re.sub(r"\\(?:textbf|LARGE|textbackslash)\b", "", body)
-        text = re.sub(r"\\(?:begin|end)\{[a-z*]+\}|\\section\*|\\hfill|\\\\(?:\[\d+pt\])?|\\item", "", text)
+        text = re.sub(r"\\(?:begin|end)\{[a-z*]+\}|\\section\*|\\hfill|\\\\(?:\[\d+pt\])?|\\resumeItem(?![A-Za-z])"
+                      , "", text)
         text = text.replace("\\&", "&").replace("\\_", "_").replace("$|$", "|").replace("{", "").replace("}", "")
         lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
         pages = [lines] if items <= max_items else [lines[: len(lines) // 2], lines[len(lines) // 2 :]]

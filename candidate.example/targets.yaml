@@ -9,10 +9,17 @@ reword_min_priority: 0.75
 outreach_min_priority: 0.7
 reword_enabled: false
 manual_top_n: 5
+# Referral companies: applied by hand with a referral. When one becomes ready it is marked manual
+# (apply_notes tag referral:<date>), does not count toward manual_top_n, and is never claimed.
+# Whole-word match on name or aliases ("Intel" does not match "Intelligence"). AWS also matches Amazon postings titled AWS.
+manual_companies:
+  - Example Bank
+  - {name: Example Cloud, aliases: [ExCloud, Example Cloud Services]}
+consulting_penalty: 0.15       # subtracted from priority for small consulting/staffing firms (never skipped)
 pay_floor_usd: 110000
 pay_stretch_usd: 200000
 pay_floor_by_currency: {}      # e.g. {EUR: 70000, GBP: 60000}; empty means non-USD pay never skips
-regions: [us, europe]
+regions: [us]                   # add europe only after re-enabling it in jobbot/config.py TARGET_REGIONS
 auto_submit_ats: []            # e.g. [greenhouse, lever]
 blocklist: []                  # company names to never apply to
 company_tiers: {}              # per-company tier overrides, e.g. {"Example Corp": 1.0}

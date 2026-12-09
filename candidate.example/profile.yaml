@@ -7,6 +7,19 @@ links:
   linkedin: https://www.linkedin.com/in/alex-example
   github: https://github.com/alex-example
   website: https://alex-example.example.com
+address:
+  street: 1 Example Street
+  city: Springfield
+  state: IL
+  zip: "62701"
+  country: USA
+resume_header:            # header line order: phone | email | each link label | extra
+  phone: "+1 555 010 0199"
+  email: alex.example@example.com
+  links:
+    - {label: LinkedIn, url: "https://www.linkedin.com/in/alex-example"}
+    - {label: GitHub, url: "https://github.com/alex-example"}
+  extra: "U.S. Citizen"
 pronouns: they/them
 education:
   - school: Example State University
@@ -15,10 +28,18 @@ education:
     start: 2022-08
     end: 2026-05
     gpa: "3.8"
+    location: Springfield, IL
+    dates: "Aug. 2022 -- May 2026"
+    gpa_display: "GPA: 3.8/4.0"
+    degree_line: "B.S. Computer Science"
 start_date: "Available from 2026-07-01"
 relocation:
   willing: true
   note: Open to relocating within the US and to Europe.
+notice_period: None
+how_heard: Company website
+over_18: true
+background_check: true
 remote_preference: hybrid or on-site preferred; remote acceptable
 work_authorization:
   us:

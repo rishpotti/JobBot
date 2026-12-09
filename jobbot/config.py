@@ -24,6 +24,11 @@ def env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
 
 
+# Regions the scraper keeps. US only for now; add "europe" to re-enable all Europe handling
+# (location filter, jobspy Europe queries, speedyapply INTL list). Keep targets.yaml `regions` consistent.
+TARGET_REGIONS = ("us",)
+
+
 # ── jobspy (LinkedIn / Indeed / Google) ──────────────────────────────────────
 # How far back jobspy searches. Wider than the schedule so a failed or late
 # run doesn't lose postings; history dedup removes the overlap.

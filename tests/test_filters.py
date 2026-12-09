@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from jobbot import filters
+from jobbot import config, filters
 from jobbot.companies import CompanyMatcher
 from jobbot.runlog import RunLog
 
@@ -91,7 +91,17 @@ def test_off_topic_and_job_type():
     ("Istanbul, Turkey", False),
     ("Moscow, Russia", False),
 ])
-def test_locations(loc, expected):
+def test_locations(loc, expected, monkeypatch):
+    monkeypatch.setattr(config, "TARGET_REGIONS", ("us", "europe"))
+    assert filters._is_target_location(loc) is expected
+
+
+@pytest.mark.parametrize("loc,expected", [
+    ("San Francisco, CA", True), ("Remote", True), ("", True), ("Zürich | San Francisco, CA", True),
+    ("London, United Kingdom", False), ("Berlin", False), ("Remote - EMEA", False), ("Taipei", False),
+])
+def test_locations_us_only_default(loc, expected):
+    assert config.TARGET_REGIONS == ("us",)
     assert filters._is_target_location(loc) is expected
 
 

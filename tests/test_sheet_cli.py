@@ -313,6 +313,64 @@ def test_reclaim_only_stale():
     assert sh.jobs()["old"]["status"] == "ready" and sh.jobs()["new"]["status"] == "applying"
 
 
+MANUAL = {**TARGETS, "manual_companies": [
+    "IBM", {"name": "Bank of America", "aliases": ["BofA", "BoA"]}, "AT&T", "Intel", "Meta",
+    {"name": "AWS", "aliases": ["Amazon Web Services"]}, {"name": "VAST Data"}]}
+
+
+@pytest.mark.parametrize("company,title,expected", [
+    ("IBM", "ML Engineer", True), ("Bank of America Corp", "x", True), ("BofA Securities", "x", True),
+    ("AT&T Services", "x", True), ("Intel Corporation", "x", True), ("Intelligence Co", "x", False),
+    ("Meta Platforms, Inc.", "x", True), ("Metabase", "x", False), ("Amazon Web Services", "x", True),
+    ("Amazon", "AWS Solutions Engineer", True), ("Amazon", "SDE", False), ("VAST Data", "x", True),
+    ("Vastly Data", "x", False), ("Ibm-Consulting Group", "x", True), ("Acme", "x", False),
+])
+def test_is_manual_company(company, title, expected):
+    assert q.is_manual_company({"company": company, "title": title}, MANUAL) is expected
+
+
+def test_reserve_manual_marks_referral_outside_top_n_and_claim_skips():
+    sh = FakeSheet()
+    ready(sh, "r0", 0.5)
+    ready(sh, "ibm", 0.99, company="IBM")
+    res = q.reserve_manual(sh, False, targets={**MANUAL, "manual_top_n": 1})
+    assert [r["job_key"] for r in res["reserved"]] == ["r0"]  # referral does not use the top-1 slot
+    assert [r["job_key"] for r in res["referral"]] == ["ibm"]
+    j = sh.jobs()
+    assert j["ibm"]["status"] == "manual" and j["ibm"]["apply_notes"] == "referral:2026-06-10"
+    assert j["r0"]["apply_notes"].startswith("manual:")
+    ready(sh, "ibm2", 0.9, company="IBM")
+    assert q.claim(sh, None, False, targets=MANUAL) is None
+    assert q.claim(sh, None, False, targets=MANUAL, job_key="ibm2") is None
+
+
+def test_import_ratings_marks_referral_manual(tmp_path):
+    sh = FakeSheet()
+    sh.add("Jobs", **job("a", company="Microsoft"))
+    sh.add("Jobs", **job("b"))
+    f = tmp_path / "r.jsonl"
+    rows = [{"job_key": k, "fit_score": 8, "status": "ready"} for k in ("a", "b")]
+    f.write_text("".join(json.dumps(r) + chr(10) for r in rows), encoding="utf-8")
+    q.import_ratings(sh, f, False, targets={**MANUAL, "manual_companies": ["Microsoft"]})
+    j = sh.jobs()
+    assert j["a"]["status"] == "manual" and j["a"]["apply_notes"] == "referral:2026-06-10"
+    assert j["b"]["status"] == "ready"
+
+
+def test_consulting_penalty():
+    base = job("c", company="Acme Technologies LLC", match_type="unlisted")
+    plain = q.priority(8, job("c"), TARGETS, NOW)
+    assert q.priority(8, base, TARGETS, NOW) == pytest.approx(plain - 0.15)
+    desc = job("c", description="Our client is hiring, C2C ok")
+    assert q.priority(8, desc, TARGETS, NOW) == pytest.approx(plain - 0.15)
+    listed = q.priority(8, job("c", match_type="list"), TARGETS, NOW)
+    assert q.priority(8, {**base, "match_type": "list"}, TARGETS, NOW) == pytest.approx(listed)
+    assert q.priority(8, {**base, "is_priority": "TRUE"}, TARGETS, NOW) == pytest.approx(
+        q.priority(8, {**job("c"), "is_priority": "TRUE"}, TARGETS, NOW))
+    assert q.priority(8, {**base, "company": "Initech Consulting"}, {**TARGETS, "consulting_penalty": 0}, NOW) == (
+        pytest.approx(plain))
+
+
 def test_reserve_manual_is_idempotent_per_day():
     sh = FakeSheet()
     for i, p in enumerate([0.9, 0.8, 0.7, 0.6]):

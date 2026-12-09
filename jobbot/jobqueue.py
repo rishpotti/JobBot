@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -26,8 +27,9 @@ BATCH = 200
 DEFAULTS = {
     "rate_max_per_day": 60, "apply_max_per_day": 25, "per_company_per_30d": 2, "max_age_days": 21,
     "outreach_min_priority": 0.7, "pay_floor_usd": 110000, "pay_stretch_usd": 200000,
-    "pay_floor_by_currency": {}, "pay_stretch_by_currency": {}, "regions": ["us", "europe"],
-    "manual_top_n": 5, "blocklist": [], "company_tiers": {}, "action_cap": {"default": 40, "workday": 70},
+    "pay_floor_by_currency": {}, "pay_stretch_by_currency": {}, "regions": ["us"],
+    "manual_top_n": 5, "manual_companies": [], "consulting_penalty": 0.15, "blocklist": [], "company_tiers": {},
+    "action_cap": {"default": 40, "workday": 70},
     "audit_rate": 0.1, "timezone": "America/New_York",
     "weights": {"fit": 0.45, "pay": 0.25, "recency": 0.20, "tier": 0.10},
 }
@@ -217,6 +219,25 @@ def tier_score(row: dict, targets: dict) -> float:
     return {"list": 0.6, "size": 0.5}.get(match, 0.4)
 
 
+CONSULTING_NAME_RE = re.compile(
+    r"\b(consulting|consultants?|consultancy|staffing|infotech|solutions,? inc|technologies,? llc)\b", re.I)
+CONSULTING_DESC_RE = re.compile(
+    r"\b(our client|c2c|corp[- ]to[- ]corp|contract[- ]to[- ]hire|w-?2 only|staffing)\b", re.I)
+
+
+def looks_consulting(row: dict, targets: dict | None = None) -> bool:
+    """A small consulting/staffing shop: not a curated/YC/priority company, and name or description says so."""
+    if truthy(row.get("is_priority")):
+        return False
+    if str(row.get("match_type", "")).strip().lower() not in ("", "unlisted", "size"):
+        return False
+    over = {str(k).strip().lower() for k in ((targets or {}).get("company_tiers") or {})}
+    if str(row.get("company", "")).strip().lower() in over:
+        return False
+    return bool(CONSULTING_NAME_RE.search(str(row.get("company", "")))
+                or CONSULTING_DESC_RE.search(str(row.get("description", ""))))
+
+
 def priority(fit10: float, row: dict, targets: dict, at: datetime | None = None) -> float:
     w = {**DEFAULTS["weights"], **(targets.get("weights") or {})}
     total = (
@@ -225,7 +246,41 @@ def priority(fit10: float, row: dict, targets: dict, at: datetime | None = None)
         + w["recency"] * recency_score(row, at)
         + w["tier"] * tier_score(row, targets)
     )
-    return round(total, 4)
+    if looks_consulting(row, targets):
+        total -= float(targets.get("consulting_penalty", DEFAULTS["consulting_penalty"]) or 0)
+    return round(max(total, 0.0), 4)
+
+
+# ── referral companies (applied by hand) ─────────────────────────────────────
+
+def _norm_words(text) -> str:
+    """Lowercase, accents stripped, every non-alphanumeric run becomes one space, padded for whole-word matching."""
+    t = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().lower()
+    return " " + " ".join(re.sub(r"[^a-z0-9]+", " ", t).split()) + " "
+
+
+def is_manual_company(row: dict, targets: dict) -> bool:
+    """True when the row's company matches a `manual_companies` entry (name or alias) as whole words.
+    "Intel" does not match "Intelligence". AWS also matches an Amazon posting whose title mentions AWS."""
+    company, title = _norm_words(row.get("company")), _norm_words(row.get("title"))
+    for entry in targets.get("manual_companies") or []:
+        names = [entry] if not isinstance(entry, dict) else [entry.get("name"), *(entry.get("aliases") or [])]
+        for name in names:
+            n = _norm_words(name)
+            if n.strip() and n in company:
+                return True
+            if n == " aws " and " amazon " in company and " aws " in title:
+                return True
+    return False
+
+
+def referral_tag(targets: dict, at: datetime) -> str:
+    return f"referral:{local_date(at, targets).isoformat()}"
+
+
+def _mark_referral(jobs, row: dict, targets: dict, at: datetime) -> None:
+    jobs.set(row, "status", "manual")
+    jobs.set(row, "apply_notes", _join(referral_tag(targets, at), *_drop(row.get("apply_notes"), "referral:")))
 
 
 # ── JD trimming ──────────────────────────────────────────────────────────────
@@ -452,6 +507,8 @@ def import_ratings(sh, path: Path, dry_run: bool, targets: dict | None = None) -
         if "rated_at" in jobs.index:
             jobs.set(row, "rated_at", iso(now()))
         jobs.set(row, "status", "skip" if rec.get("disqualified") and status == "rated" else status)
+        if status == "ready" and not (rec.get("disqualified")) and is_manual_company(row, targets):
+            _mark_referral(jobs, row, targets, now())
         ok += 1
     writes = jobs.flush(dry_run)
     return {"rated": ok, "rejected": rejected, "cell_writes": writes}
@@ -478,9 +535,11 @@ def _prio(r: dict) -> float:
     return num(r.get("priority")) or 0.0
 
 
-def pick_claim(rows: list[dict], ats: str | None, counts: dict[str, int], cap: int) -> dict | None:
+def pick_claim(rows: list[dict], ats: str | None, counts: dict[str, int], cap: int,
+               targets: dict | None = None) -> dict | None:
     ready = [r for r in rows if str(r.get("status", "")).strip().lower() == "ready"
-             and counts.get(str(r.get("company", "")).strip().lower(), 0) < cap]
+             and counts.get(str(r.get("company", "")).strip().lower(), 0) < cap
+             and not (targets and is_manual_company(r, targets))]
     if ats:
         pool = [r for r in ready if str(r.get("ats", "")).strip().lower() == ats.lower()]
         pool.sort(key=_prio, reverse=True)
@@ -543,11 +602,13 @@ def claim(sh, ats: str | None, dry_run: bool, targets: dict | None = None, job_k
         status = str(row.get("status", "")).strip().lower() if row else ""
         if row is None or status == "applied" or (not dry_run and status != "ready"):
             return None
+        if not dry_run and is_manual_company(row, targets):
+            return None  # referral company: applied by hand
         counts = applied_counts(sh, at)
         if not dry_run and counts.get(str(row.get("company", "")).strip().lower(), 0) >= targets["per_company_per_30d"]:
             return None
     else:
-        row = pick_claim(jobs.rows, ats, applied_counts(sh, at), targets["per_company_per_30d"])
+        row = pick_claim(jobs.rows, ats, applied_counts(sh, at), targets["per_company_per_30d"], targets)
     if row is None:
         return None
     stamp = f"claimed:{iso(at)}:{secrets.token_hex(4)}"
@@ -651,7 +712,11 @@ def reserve_manual(sh, dry_run: bool, targets: dict | None = None) -> dict:
     jobs = need_tab(sh, "Jobs")
     mine = [r for r in jobs.rows if tag in _segments(r.get("apply_notes"))]
     room = max(0, n - len(mine))
-    ready = sorted((r for r in jobs.rows if str(r.get("status", "")).lower() == "ready"), key=_prio, reverse=True)
+    all_ready = [r for r in jobs.rows if str(r.get("status", "")).lower() == "ready"]
+    referral = [r for r in all_ready if is_manual_company(r, targets)]  # do not count toward the top-n picks
+    for r in referral:
+        _mark_referral(jobs, r, targets, at)
+    ready = sorted((r for r in all_ready if r not in referral), key=_prio, reverse=True)
     picked = ready[:room]
     for r in picked:
         jobs.set(r, "status", "manual")
@@ -659,7 +724,9 @@ def reserve_manual(sh, dry_run: bool, targets: dict | None = None) -> dict:
         jobs.set(r, "apply_notes", _join(tag, *_drop(r.get("apply_notes"), "manual:")))
     jobs.flush(dry_run)
     return {"reserved": [{k: r.get(k, "") for k in ("job_key", "company", "title", "url", "priority")}
-                         for r in picked], "already_today": len(mine)}
+                         for r in picked], "already_today": len(mine),
+            "referral": [{k: r.get(k, "") for k in ("job_key", "company", "title", "url", "priority")}
+                         for r in referral]}
 
 
 # ── questions ────────────────────────────────────────────────────────────────
