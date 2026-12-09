@@ -121,3 +121,7 @@ Setup:
 Only "<Company> - <Title> (fit N)" and the job URL (the tap target) go through ntfy.sh: no description, no candidate
 information. Without `NTFY_TOPIC` the push is skipped with a warning. The Sheet's `hot` and `hot_notified` columns are
 added by the next scraper run (or by `notify hot` itself).
+
+## Dashboard
+
+`python -m scripts.dashboard --open` (or `start work\dashboard.html`) builds a local, read-only page from the Sheet: hot, ready, referral/manual, needs-you, applied, rated-below-the-line and outreach. `--dry-run` prints the section counts only. `run_rating.ps1` and `run_contacts.ps1` regenerate it after each run; a failure there only logs a warning.

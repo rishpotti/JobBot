@@ -117,6 +117,8 @@ $logArgs = @('-m', 'scripts.sheet', 'log-run', '--mode', 'contacts', '--status',
 if ($Dry) { $logArgs += '--dry-run' }
 & python @logArgs 2>&1 | ForEach-Object { Write-Log "log-run: $_" }
 if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: log-run failed with exit $LASTEXITCODE" }
+& python -m scripts.dashboard 2>&1 | ForEach-Object { Write-Log "dashboard: $_" }
+if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: dashboard failed with exit $LASTEXITCODE" }
 
 Write-Log "done: status=$status $note"
 if ($status -eq 'ok') { exit 0 } else { exit $(if ($exit) { $exit } else { 1 }) }
