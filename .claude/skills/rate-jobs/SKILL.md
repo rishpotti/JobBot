@@ -43,7 +43,9 @@ Run every command as its own tool call, exactly as written (one `python -m scrip
    `work/judgments.json` as `{"<job_key>": {"<requirement>": "<judgment>"}}`.
 8. `python -m scripts.rating_tools decide DRY` (also ignores rows below `min_fit_ready`). Creates per-row `tailor_decision` and coverage; `as_is` rows get the base PDF
    copied to `resumes/`; rows needing work are in `work/to_tailor.jsonl`.
-9. For each row in `work/to_tailor.jsonl` invoke the `tailor-resume` skill with its job_key, adding ` dry` when dry. Skip (and continue) if it
+9. For each row in `work/to_tailor.jsonl` invoke the `tailor-resume` skill with its job_key, adding ` dry` when dry. Each
+   `tailor-resume` call ends with a one-line report; that is not the end of this run. Keep going in the same turn: next row,
+   then the rest of step 9 and steps 10-13. Skip (and continue) if it
    reports a failure for that row only; stop on a systemic error. Then `python -m scripts.rating_tools collect`
    (writes `work/ready.jsonl`) and `python -m scripts.sheet import-ratings work/ready.jsonl DRY`.
 10. `waas` rows: write a founder note of at most 600 characters, facts only from `work/candidate_brief.md` and the

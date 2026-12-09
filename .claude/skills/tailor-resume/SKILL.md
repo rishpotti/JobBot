@@ -42,3 +42,5 @@ line, and return failure for this job (do not retry more than once).
 5. Cover letter only if `cover_letter_required` is true. 150-200 words, plain text, facts only from the brief and
    the row (no invented projects, numbers or motivations). Write to the row's `cover_path` (`work/covers/<safe key>.txt`; never build the name yourself).
 6. Report one line: job_key, swaps/rewords/skill ops applied, supplement items used, reverts, resume file, cover letter file or "none".
+7. If you were invoked from `/rate-jobs`, this report is NOT the end of the run: do not end your turn. Go straight back to
+   `/rate-jobs` step 9 (next row in `work/to_tailor.jsonl`, then `collect`) and finish through step 13 and the `RUN_STATUS` line.
