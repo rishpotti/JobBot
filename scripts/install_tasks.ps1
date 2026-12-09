@@ -56,7 +56,7 @@ $user = "$env:USERDOMAIN\$env:USERNAME"
 foreach ($t in $Tasks) {
     $TaskName = $t.Name
     $script = Join-Path $Repo ('scripts\' + $t.Script)
-    $taskArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$script`" -ClaudePath `"$claude`""
+    $taskArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`" -ClaudePath `"$claude`""
     if ($t.ExtraArgs) { $taskArgs += " $($t.ExtraArgs)" }
     if ($CandidateDir) { $taskArgs += " -CandidateDir `"$CandidateDir`"" }
 
