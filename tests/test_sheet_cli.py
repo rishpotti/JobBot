@@ -683,3 +683,23 @@ def test_export_new_applies_title_filter_to_new_and_rated_rows(tmp_path):
     assert j["1"]["status"] == "skip" and j["1"]["fit_notes"] == "skip: filter:no_role_noun"
     assert j["2"]["fit_notes"] == "skip: filter:excluded_title"
     assert j["4"]["status"] == "skip" and j["5"]["status"] == "ready" and j["3"]["status"] == "new"
+
+
+def test_import_notes_only_keeps_manual_status_and_referral_tag(tmp_path):
+    sh = FakeSheet()
+    sh.add("Jobs", **job("m", status="manual", fit_score="8", priority="0.7", apply_notes="referral:2026-12-09"))
+    sh.add("Jobs", **job("r", status="ready", fit_score="7"))
+    sh.add("Jobs", **job("x", status="rated", fit_score="4"))
+    f = tmp_path / "notes.jsonl"
+    f.write_text("\n".join(json.dumps(x) for x in [
+        {"job_key": "m", "status": "ready", "contact_plan": "UNC alumni"},
+        {"job_key": "r", "status": "ready", "apply_notes": "founder note"},
+        {"job_key": "x", "status": "ready", "contact_plan": "nope"},
+    ]) + "\n")
+    res = q.import_ratings(sh, f, False, targets=TARGETS)
+    assert res["rated"] == 2 and len(res["rejected"]) == 1
+    m = sh.jobs()["m"]
+    assert m["status"] == "manual" and m["apply_notes"] == "referral:2026-12-09" and m["fit_score"] == "8"
+    assert m["contact_plan"] == "UNC alumni"
+    assert sh.jobs()["r"]["apply_notes"] == "founder note" and sh.jobs()["r"]["status"] == "ready"
+    assert sh.jobs()["x"]["status"] == "rated"

@@ -598,6 +598,25 @@ def _becomes_hot(row: dict, fit, status: str, disqualified: bool, targets: dict)
     return ts is not None and (now() - ts).total_seconds() / 3600 <= max_h
 
 
+NOTES_ONLY_KEYS = {"job_key", "status", "apply_notes", "contact_plan"}
+
+
+def _is_notes_only(rec: dict) -> bool:
+    """A notes record from `rating_tools notes`: only apply_notes/contact_plan, no rating fields."""
+    return (set(rec) <= NOTES_ONLY_KEYS and ("apply_notes" in rec or "contact_plan" in rec)
+            and rec.get("status", "ready") == "ready")
+
+
+def _apply_notes_only(jobs, row: dict, rec: dict) -> None:
+    """Writes notes without touching status, fit or priority; keeps referral:/manual:/claimed: tags."""
+    if "contact_plan" in rec and "contact_plan" in jobs.index:
+        jobs.set(row, "contact_plan", join_list(rec["contact_plan"]))
+    if rec.get("apply_notes"):
+        keep = ("referral:", "manual:", "claimed:")
+        tags = [seg for seg in _segments(row.get("apply_notes")) if seg.startswith(keep)]
+        jobs.set(row, "apply_notes", _join(*tags, join_list(rec["apply_notes"])))
+
+
 def import_ratings(sh, path: Path, dry_run: bool, targets: dict | None = None) -> dict:
     targets = targets or get_targets()
     jobs = need_tab(sh, "Jobs")
@@ -610,6 +629,16 @@ def import_ratings(sh, path: Path, dry_run: bool, targets: dict | None = None) -
             rec = json.loads(line)
         except json.JSONDecodeError:
             rejected.append((ln, "invalid JSON"))
+            continue
+        if isinstance(rec, dict) and _is_notes_only(rec):
+            row = by_key.get(rec.get("job_key"))
+            if row is None:
+                rejected.append((ln, "unknown job_key"))
+            elif str(row.get("status", "")).strip().lower() not in ("ready", "manual"):
+                rejected.append((ln, f"row status is {row.get('status')!r}"))
+            else:
+                _apply_notes_only(jobs, row, rec)
+                ok += 1
             continue
         err = validate_rating(rec)
         row = by_key.get(rec.get("job_key")) if not err else None
