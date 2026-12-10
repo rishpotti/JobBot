@@ -31,6 +31,9 @@ Run every command as its own tool call, exactly as written (one `python -m scrip
 4. `python -m scripts.rating_tools merge --pass 1`, then `python -m scripts.rating_tools top --n 20`. Dispatch one
    `job-scorer` (model `sonnet`) per `work/batches/rescore_NN.jsonl`; save replies to `work/scores/pass2_NN.json`;
    run `python -m scripts.rating_tools merge --pass 2`, then `python -m scripts.rating_tools finalize`.
+   A merge report with some `rejected` or `missing` rows is not an error when it exits 0: carry on with the valid rows
+   (do not hand-fix or re-score the rejected ones). Those rows stay `new` in the Sheet and are rated by the next run.
+   Mention the count in the summary. Stop only when merge exits non-zero (no valid ratings at all).
 5. `python -m scripts.sheet import-ratings work/ratings.jsonl DRY` (code computes pay_score and priority).
 6. `python -m scripts.rating_tools tailor-plan DRY` (FRESH: first run `python -m scripts.sheet hot --json --all`, then add
    `--only <job_key> <job_key> ...` with only the hot rows' keys, or bare `--only` when none, so non-hot rows are not tailored
