@@ -76,9 +76,40 @@ $prompt = '/rate-jobs' + $(if ($Fresh) { ' fresh' } else { '' }) + $(if ($Dry) {
 if ($MaxChunks -le 0) { $MaxChunks = $(if ($Dry -or $Fresh) { 1 } else { 10 }) }
 $finalStatus = 'ok'
 $finalExit = 0
+
+# ---- One rating run at a time: daily and fresh runs share work/ files ----
+$LockFile = Join-Path $Repo 'work\rating.lock'
+New-Item -ItemType Directory -Force -Path (Join-Path $Repo 'work') | Out-Null
+if (Test-Path $LockFile) {
+    $lockPid = 0
+    [void][int]::TryParse(((Get-Content $LockFile -ErrorAction SilentlyContinue | Select-Object -First 1) -as [string]), [ref]$lockPid)
+    $holder = if ($lockPid -gt 0) { Get-Process -Id $lockPid -ErrorAction SilentlyContinue } else { $null }
+    if ($holder -and $holder.ProcessName -match 'powershell|pwsh') {
+        Write-Log "skipped: another rating run is active (pid $lockPid)"
+        exit 0
+    }
+    Write-Log "removing stale lock (pid $lockPid)"
+}
+Set-Content -Path $LockFile -Value $PID -Encoding ASCII
+$ProbeFile = Join-Path $Repo 'work\export_probe.jsonl'
+$MinChunkRows = 10
+
+try {
 for ($chunk = 1; $chunk -le $MaxChunks; $chunk++) {
 & python -m scripts.pause check 2>&1 | ForEach-Object { Write-Log "pause: $_" }
 if ($LASTEXITCODE -eq 10) { Write-Log "stopping before chunk ${chunk}: paused (python -m scripts.pause off to resume)"; break }
+# Cheap pre-check (no Claude): how many rows would this chunk export? Skips empty fresh runs and tiny tail chunks.
+$probeArgs = @('-m', 'scripts.sheet', 'export-new', '--max', '60', '--out', $ProbeFile, '--dry-run')
+if ($Fresh) { $probeArgs += @('--fresh-hours', '24') }
+$probe = (& python @probeArgs 2>&1 | ForEach-Object { "$_" }) -join "`n"
+$probeN = -1
+if ($LASTEXITCODE -eq 0 -and $probe -match 'exported (\d+) rows') { $probeN = [int]$Matches[1] }
+Write-Log "pre-check: $probeN rows to rate"
+if ($probeN -eq 0) { Write-Log "stopping before chunk ${chunk}: nothing to rate"; break }
+if ($probeN -gt 0 -and $probeN -lt $MinChunkRows -and $chunk -gt 1) {
+    Write-Log "stopping before chunk ${chunk}: only $probeN rows left (rest wait for the daily cap, per-company limit or posting text)"
+    break
+}
 $started = Get-Date
 $nothingLeft = $false
 Write-Log "start: $prompt chunk $chunk/$MaxChunks (candidate dir: $(if ($env:JOBBOT_CANDIDATE_DIR) { $env:JOBBOT_CANDIDATE_DIR } else { 'default' }))"
@@ -152,6 +183,10 @@ if ($status -ne 'ok') {
     break
 }
 if ($nothingLeft) { Write-Log "stopping: nothing left to rate"; break }
+}
+
+} finally {
+    Remove-Item -Path $LockFile -ErrorAction SilentlyContinue
 }
 
 Write-Log "done: status=$finalStatus"
