@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 
 from .. import salary
-from .common import RateLimited, http_get, make_job
+from .common import RateLimited, http_get, make_job, to_local_date
 
 API = "https://api.ashbyhq.com/posting-api/job-board"
 
@@ -64,7 +64,7 @@ def _to_job(p: dict, board: dict) -> dict | None:
         location=_location(p),
         url=p.get("jobUrl") or f"https://jobs.ashbyhq.com/{slug}/{p['id']}",
         native_key=f"ashby:{p['id']}",
-        posted_at=str(p.get("publishedAt") or "")[:10],
+        posted_at=to_local_date(p.get("publishedAt")),
         description=p.get("descriptionPlain") or "",
         job_type=p.get("employmentType") or "",
     )

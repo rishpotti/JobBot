@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import csv
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import UTC, date, datetime
 from pathlib import Path
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -17,6 +20,52 @@ _session = requests.Session()
 _session.headers.update({"User-Agent": config.USER_AGENT})
 _last_request: dict[str, float] = {}
 _lock = threading.Lock()
+
+
+def _tz() -> ZoneInfo:
+    return ZoneInfo(config.LOCAL_TZ)
+
+
+def local_today(now: datetime | None = None) -> date:
+    """Today's date in config.LOCAL_TZ (`now` is for tests; naive means UTC)."""
+    now = now or datetime.now(UTC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    return now.astimezone(_tz()).date()
+
+
+_PLAIN_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def to_local_date(value) -> str:
+    """
+    Epoch seconds/ms, aware ISO string or datetime -> YYYY-MM-DD in config.LOCAL_TZ.
+    Plain dates, plain date strings and naive datetimes/strings keep their own date.
+    Returns "" when unparseable or empty.
+    """
+    if value is None or value == "" or isinstance(value, bool):
+        return ""
+    try:
+        if isinstance(value, datetime):
+            dt = value
+        elif isinstance(value, date):
+            return value.isoformat()
+        elif isinstance(value, (int, float)) or (isinstance(value, str) and value.strip().isdigit()):
+            n = float(value)
+            if n > 1e11:  # milliseconds
+                n /= 1000
+            dt = datetime.fromtimestamp(n, tz=UTC)
+        else:
+            s = str(value).strip()
+            if _PLAIN_DATE.match(s):
+                return s
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00").replace("z", "+00:00"))
+    except (ValueError, OverflowError, OSError):
+        s = str(value).strip()
+        return s[:10] if _PLAIN_DATE.match(s[:10]) else ""
+    if dt.tzinfo is None:
+        return dt.strftime("%Y-%m-%d")
+    return dt.astimezone(_tz()).strftime("%Y-%m-%d")
 
 
 def make_job(**fields) -> dict:

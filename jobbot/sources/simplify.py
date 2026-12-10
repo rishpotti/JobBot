@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
 
 from .. import dedup
 from . import common
@@ -22,10 +21,7 @@ _SPONSORSHIP = {
 
 
 def _iso(ts) -> str:
-    try:
-        return datetime.fromtimestamp(int(ts), tz=UTC).strftime("%Y-%m-%d")
-    except (TypeError, ValueError, OverflowError, OSError):
-        return ""
+    return common.to_local_date(ts)
 
 
 def _flags(row: dict) -> list[str]:

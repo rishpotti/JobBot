@@ -23,7 +23,7 @@ def parse_age(text: str, today: date | None = None) -> str:
     m = _AGE_RE.match(text or "")
     if not m:
         return ""
-    today = today or date.today()
+    today = today or common.local_today()
     n, unit = int(m.group(1)), m.group(2).lower()
     return (today - timedelta(days=n * _AGE_DAYS[unit])).isoformat()
 

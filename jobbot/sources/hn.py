@@ -71,7 +71,7 @@ def parse_comment(c: dict) -> dict | None:
     return common.make_job(
         source="hn", company=company, title=title, location=location,
         url=COMMENT_URL.format(id=cid), native_key=f"hn:{cid}",
-        posted_at=str(c.get("created_at") or "")[:10], description=text,
+        posted_at=common.to_local_date(c.get("created_at")), description=text,
     )
 
 

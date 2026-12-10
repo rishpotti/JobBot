@@ -40,7 +40,7 @@ def _to_job(p: dict, board: dict) -> dict | None:
         source="workable", ats="workable", board=slug,
         company=board.get("company") or slug, title=title, location=_location(p),
         url=url, native_key=dedup.ats_key_from_url(url) or f"workable:{slug.lower()}:{code}",
-        posted_at=str(p.get("published") or "")[:10],
+        posted_at=str(p.get("published") or "")[:10],  # midnight-Z date, not an instant
         job_type=_TYPES.get(str(p.get("type") or "").lower(), ""),
     )
 

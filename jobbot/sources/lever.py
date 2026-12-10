@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 from .. import salary
 from ..text import html_to_text
-from .common import RateLimited, http_get, make_job
+from .common import RateLimited, http_get, make_job, to_local_date
 
 API = "https://api.lever.co/v0/postings"
 
@@ -21,10 +19,7 @@ def _description(p: dict) -> str:
 
 
 def _posted(ms) -> str:
-    try:
-        return datetime.fromtimestamp(int(ms) / 1000, tz=UTC).strftime("%Y-%m-%d")
-    except (TypeError, ValueError, OverflowError, OSError):
-        return ""
+    return to_local_date(ms)
 
 
 def _to_job(p: dict, board: dict) -> dict | None:

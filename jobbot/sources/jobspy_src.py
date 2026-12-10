@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 
 from .. import config, dedup, salary
 from ..text import html_to_text
-from .common import http_get, make_job
+from .common import http_get, make_job, to_local_date
 
 SITES = ["linkedin", "indeed", "google"]
 _ID_PREFIX = {"li": "linkedin", "in": "indeed", "go": "google"}
@@ -57,8 +57,8 @@ def _native_key(raw_id) -> str:
 def _posted(v) -> str:
     v = _clean(v)
     if isinstance(v, (date, datetime)):
-        return v.strftime("%Y-%m-%d")
-    return str(v)[:10] if v else ""
+        return to_local_date(v)
+    return to_local_date(v) if v else ""
 
 
 def row_to_job(row: dict) -> dict:

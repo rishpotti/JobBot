@@ -33,7 +33,7 @@ def parse(rows: list[dict]) -> list[dict]:
             location=_clean_location(r.get("location") or ""),
             url=dedup.canonical_url(url), ats=dedup.detect_ats(url),
             native_key=dedup.ats_key_from_url(url) or (f"landed:{uid}" if uid else ""),
-            posted_at=str(r.get("posted") or "")[:10],
+            posted_at=common.to_local_date(r.get("posted")),
         ))
     return jobs
 

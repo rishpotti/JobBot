@@ -12,7 +12,7 @@ from __future__ import annotations
 from .. import dedup, salary
 from ..countries import country_name
 from ..text import html_to_text
-from .common import RateLimited, http_get, make_job
+from .common import RateLimited, http_get, make_job, to_local_date
 
 API = "https://api.smartrecruiters.com/v1/companies"
 PAGE = 100
@@ -39,7 +39,7 @@ def _to_job(p: dict, board: dict) -> dict | None:
         company=board.get("company") or (p.get("company") or {}).get("name") or company_id,
         title=p["name"], location=_location(p.get("location")),
         url=url, native_key=dedup.ats_key_from_url(url) or f"smartrecruiters:{pid}",
-        posted_at=str(p.get("releasedDate") or "")[:10],
+        posted_at=to_local_date(p.get("releasedDate")),
         job_type=((p.get("typeOfEmployment") or {}).get("label") or ""),
     )
 
@@ -100,5 +100,5 @@ def fetch_detail(job: dict) -> bool:
         job.update(salary.normalize(comp.get("min"), comp.get("max"), comp.get("period"),
                                     comp.get("currency"), "smartrecruiters"))
     if not job.get("posted_at") and d.get("releasedDate"):
-        job["posted_at"] = str(d["releasedDate"])[:10]
+        job["posted_at"] = to_local_date(d["releasedDate"])
     return True

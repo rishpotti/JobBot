@@ -17,7 +17,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from .. import config, salary
-from .common import http_get, make_job
+from .common import http_get, local_today, make_job
 
 HIRING_URL = "https://yc-oss.github.io/api/companies/hiring.json"
 SITE = "https://www.ycombinator.com"
@@ -121,7 +121,7 @@ def parse_age(text: str, today: date | None = None) -> str:
     if m.group(1).lower() == "about":
         m2 = re.search(r"about\s+(\d+)", text, re.IGNORECASE)
         n = int(m2.group(1)) if m2 else 1
-    today = today or date.today()
+    today = today or local_today()
     return (today - timedelta(days=n * _AGE_DAYS[m.group(2).lower()])).isoformat()
 
 

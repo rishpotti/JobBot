@@ -8,6 +8,8 @@ Deterministic Sheet operations between pipeline stages. Every subcommand takes -
     python -m scripts.sheet claim [--ats workday] [--job-key KEY] [--out PATH]
     python -m scripts.sheet release JOB_KEY [--note "..."]
     python -m scripts.sheet finish JOB_KEY --status applied --confirmation "..." [--force]
+    python -m scripts.sheet mark-applied JOB_KEY            (an application Rish did by hand)
+    python -m scripts.sheet not-interested JOB_KEY
     python -m scripts.sheet add-question JOB_KEY --question "..." --type text
     python -m scripts.sheet bank-sync | expire | reclaim | reserve-manual | archive
     python -m scripts.sheet outreach-export | outreach-import FILE | followups
@@ -65,6 +67,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--record-file", default="")
     sp.add_argument("--notes", default="")
     sp.add_argument("--force", action="store_true", help="allow changing a row that is already applied")
+    sp = add("mark-applied")
+    sp.add_argument("job_key")
+    sp = add("not-interested")
+    sp.add_argument("job_key")
     sp = add("add-question")
     sp.add_argument("job_key")
     sp.add_argument("--question", required=True)
@@ -142,6 +148,14 @@ def run(args, sh) -> int:
         try:
             res = q.finish(sh, args.job_key, args.status, args.reason, args.confirmation, args.record_file,
                            args.notes, dry, args.force)
+        except (LookupError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+        _emit(res)
+    elif cmd in ("mark-applied", "not-interested"):
+        fn = q.mark_manual_applied if cmd == "mark-applied" else q.mark_not_interested
+        try:
+            res = fn(sh, args.job_key, dry)
         except (LookupError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2

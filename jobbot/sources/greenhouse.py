@@ -6,7 +6,7 @@ import re
 
 from .. import salary
 from ..text import html_to_text
-from .common import RateLimited, http_get, make_job
+from .common import RateLimited, http_get, make_job, to_local_date
 
 API = "https://boards-api.greenhouse.io/v1/boards"
 
@@ -14,7 +14,7 @@ API = "https://boards-api.greenhouse.io/v1/boards"
 def _date(*values) -> str:
     for v in values:
         if v:
-            return str(v)[:10]
+            return to_local_date(v)
     return ""
 
 

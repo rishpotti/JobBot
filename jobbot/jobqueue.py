@@ -870,6 +870,65 @@ def finish(sh, job_key: str, status: str, reason: str, confirmation: str, record
     return {"job_key": job_key, "status": status, "cell_writes": jobs.flush(dry_run)}
 
 
+MANUAL_APPLY_FROM = ("ready", "manual", "rated", "new", "needs_human")
+UNDO_COLUMNS = ("status", "fit_notes", "apply_notes", "applied_at")
+NOT_INTERESTED_NOTE = "user: not interested"
+
+
+def _find_row(jobs, job_key: str) -> dict:
+    row = next((r for r in jobs.rows if r["job_key"] == job_key), None)
+    if row is None:
+        raise LookupError(f"job_key {job_key} not found")
+    return row
+
+
+def _prior(row: dict) -> dict:
+    return {c: str(row.get(c, "") or "") for c in UNDO_COLUMNS}
+
+
+def mark_manual_applied(sh, job_key: str, dry_run: bool) -> dict:
+    """Records an application Rish did by hand: status applied, applied_at now, note `manual-apply:<date>`."""
+    jobs = need_tab(sh, "Jobs")
+    row = _find_row(jobs, job_key)
+    current = str(row.get("status", "")).strip().lower()
+    if current not in MANUAL_APPLY_FROM:
+        raise ValueError(f"row is {row.get('status')!r}; only {', '.join(MANUAL_APPLY_FROM)} rows can be marked")
+    prior = _prior(row)
+    at = now()
+    jobs.set(row, "status", "applied")
+    jobs.set(row, "applied_at", iso(at))
+    kept = _drop(row.get("apply_notes"), "claimed:", "manual-apply:")
+    jobs.set(row, "apply_notes", _join(*kept, f"manual-apply:{local_date(at).isoformat()}"))
+    return {"job_key": job_key, "status": "applied", "prior": prior, "cell_writes": jobs.flush(dry_run)}
+
+
+def mark_not_interested(sh, job_key: str, dry_run: bool) -> dict:
+    """Rish is not interested: status skip, fit_notes prefixed `user: not interested`. Not allowed on applied rows."""
+    jobs = need_tab(sh, "Jobs")
+    row = _find_row(jobs, job_key)
+    current = str(row.get("status", "")).strip().lower()
+    if current in ("applied", "applying"):
+        raise ValueError(f"row is {row.get('status')!r}; cannot mark it not interested")
+    prior = _prior(row)
+    old = str(row.get("fit_notes", "") or "").strip()
+    jobs.set(row, "status", "skip")
+    if not old.startswith(NOT_INTERESTED_NOTE):
+        jobs.set(row, "fit_notes", f"{NOT_INTERESTED_NOTE} | {old}" if old else NOT_INTERESTED_NOTE)
+    return {"job_key": job_key, "status": "skip", "prior": prior, "cell_writes": jobs.flush(dry_run)}
+
+
+def restore_row(sh, job_key: str, prior: dict, dry_run: bool) -> dict:
+    """Writes back the status/notes/applied_at values captured before a dashboard action."""
+    jobs = need_tab(sh, "Jobs")
+    row = _find_row(jobs, job_key)
+    before = _prior(row)
+    for col in UNDO_COLUMNS:
+        if col in prior and col in jobs.index:
+            jobs.set(row, col, str(prior[col]))
+    return {"job_key": job_key, "status": str(prior.get("status", "")), "prior": before,
+            "cell_writes": jobs.flush(dry_run)}
+
+
 def apply_result_status(job_key: str, work_dir: Path | None = None) -> str:
     """Status in work/apply/<safe_key>/result.json, or '' when absent or unreadable."""
     from scripts.rating_tools import safe_key  # resolved at call time

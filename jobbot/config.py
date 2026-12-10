@@ -121,6 +121,9 @@ HTTP_TIMEOUT = 20
 HTTP_MIN_INTERVAL = 1.0            # seconds between requests to the same host
 # Hosts that 429 at the default pace (Workable did on 70 of 94 boards at 1 req/s with 2 in flight).
 HOST_MIN_INTERVAL = {"apply.workable.com": 3.0}
+# Posted dates are computed in this zone (the scraper runs in UTC on GitHub Actions).
+LOCAL_TZ = "America/New_York"
+
 USER_AGENT = "JobBot/2.0 (personal job search)"
 
 # ── Workday ──────────────────────────────────────────────────────────────────

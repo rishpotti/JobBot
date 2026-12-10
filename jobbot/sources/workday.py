@@ -13,11 +13,11 @@ The list has no description or pay; `fetch_detail` reads the posting page for ne
 from __future__ import annotations
 
 import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 
 from .. import config, dedup, salary
 from ..text import html_to_text
-from .common import RateLimited, http_get, http_post, make_job
+from .common import RateLimited, http_get, http_post, local_today, make_job, to_local_date
 
 PAGE = 20
 _URL_RE = re.compile(
@@ -37,7 +37,7 @@ def _base(board: dict) -> str:
 
 def parse_posted(text: str, today: date | None = None) -> str:
     """'Posted Today' / 'Posted 3 Days Ago' / 'Posted 30+ Days Ago' -> YYYY-MM-DD ('' if unknown)."""
-    today = today or datetime.now(UTC).date()
+    today = today or local_today()
     t = (text or "").lower()
     if "today" in t:
         days = 0
@@ -120,7 +120,7 @@ def fetch_detail(job: dict) -> bool:
     if info.get("timeType"):
         job["job_type"] = info["timeType"]
     if not job.get("posted_at") and info.get("startDate"):
-        job["posted_at"] = str(info["startDate"])[:10]
+        job["posted_at"] = to_local_date(info["startDate"])
     if info.get("location") and not job.get("location"):
         job["location"] = info["location"]
     if desc and not salary.has_salary(job):

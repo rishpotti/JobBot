@@ -125,3 +125,13 @@ added by the next scraper run (or by `notify hot` itself).
 ## Dashboard
 
 `python -m scripts.dashboard --open` (or `start work\dashboard.html`) builds a local, read-only page from the Sheet: hot, ready, referral/manual, needs-you, applied, rated-below-the-line and outreach. `--dry-run` prints the section counts only. `run_rating.ps1` and `run_contacts.ps1` regenerate it after each run; a failure there only logs a warning.
+
+### Live dashboard
+
+`python -m scripts.dashboard serve [--port N] [--no-open]` runs the same page live from the Sheet on `127.0.0.1` (default port 8765, a free port if taken) and opens the browser. Each job row gets buttons:
+- **Mark applied**: only for applications you did by hand. Sets `applied`, `applied_at` now and adds `manual-apply:<date>` to `apply_notes` (also `python -m scripts.sheet mark-applied KEY`). Works from ready, manual, rated, new and needs_human.
+- **Not interested**: status `skip`, `fit_notes` prefixed `user: not interested` (also `sheet not-interested KEY`). Not allowed on applied rows.
+- **Undo** (shown after either action) puts the previous status, notes and applied_at back.
+- **Start apply session** (header, 1-10 jobs, optional dry run) opens a new PowerShell window running `claude --chrome "/apply-batch <n>"`. That terminal is where you approve each submit; the dashboard never submits anything. Windows only.
+
+Safety: bad `Host` headers are rejected (DNS rebinding), actions are POST-only with a per-process random token and a same-origin check, and every action is appended to `logs/dashboard_actions.jsonl` with the prior values. The static `work/dashboard.html` stays read-only.
