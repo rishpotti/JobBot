@@ -27,6 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from jobbot import jobqueue as q
+from scripts import pause
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = ROOT / "work" / "dashboard.html"
@@ -328,6 +329,12 @@ document.getElementById('applyGo').addEventListener('click',async()=>{
   try{await post({action:'apply',n:n,dry:document.getElementById('applyDry').checked});
     msg.textContent='Apply session opened in a new terminal window.';}
   catch(err){msg.textContent='Could not start: '+err.message;}});
+document.getElementById('pauseBtn').addEventListener('click',async()=>{
+  const b=document.getElementById('pauseBtn');const paused=b.dataset.paused==='1';
+  try{const r=await post({action:paused?'resume':'pause',hours:paused?null:4});
+    b.dataset.paused=r.paused?'1':'0';b.textContent=r.paused?'Resume scheduled runs':'Pause scheduled runs (4h)';
+    document.getElementById('pauseState').textContent=r.state;}
+  catch(err){msg.textContent='Failed: '+err.message;}});
 """
 
 
@@ -354,19 +361,25 @@ def render(d: dict, generated: datetime | None = None, token: str | None = None)
         f'<details{" open" if is_open else ""}><summary>{title}<span class="badge">{n}</span></summary>'
         f'<div class="body">{body}</div></details>' for title, n, body, is_open in sections)
     meta = bar = live_js = ""
+    pause_state = pause.describe()
+    paused = pause_state != "running"
     if live:
         meta = f'<meta name="token" content="{esc(token)}">'
         bar = ('<div class="bar"><button id="refresh">Refresh</button>'
                '<label>Jobs <input id="applyN" type="number" min="1" max="10" value="3"></label>'
                '<label><input id="applyDry" type="checkbox"> dry run</label>'
-               '<button id="applyGo">Start apply session</button><span id="msg"></span></div>'
+               '<button id="applyGo">Start apply session</button>'
+               f'<button id="pauseBtn" data-paused="{"1" if paused else "0"}">'
+               f'{"Resume scheduled runs" if paused else "Pause scheduled runs (4h)"}</button>'
+               f'<span class="sub" id="pauseState">{esc(pause_state)}</span><span id="msg"></span></div>'
                '<div class="hint">Start apply session opens a terminal where you approve each submit. '
                '"Mark applied" is only for applications you did by hand.</div>')
         live_js = f"<script>{LIVE_JS}</script>"
     return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>JobBot dashboard</title>'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">{meta}'
             f'<style>{CSS}</style></head><body>'
-            f'<h1>JobBot dashboard</h1><div class="sub">Generated {esc(generated.strftime("%Y-%m-%d %H:%M"))}</div>'
+            f'<h1>JobBot dashboard</h1><div class="sub">Generated {esc(generated.strftime("%Y-%m-%d %H:%M"))}'
+            f' · scheduled runs: {esc(pause_state)}</div>'
             f'{bar}<div class="tiles">{tile_html}</div>'
             f'<input id="filter" type="search" placeholder="Filter by company or title" autocomplete="off">'
             f'{cards}<script>{JS}</script>{live_js}</body></html>')
@@ -430,6 +443,18 @@ class DashboardState:
                 return getattr(self, f"_do_{action}")(key.strip())
         if action == "apply":
             return self._do_apply(body.get("n"), body.get("dry", False))
+        if action == "pause":
+            hours = body.get("hours")
+            bad = isinstance(hours, bool) or not isinstance(hours, (int, float)) or not 0 < hours <= 72
+            if hours is not None and bad:
+                raise ActionError(400, "hours must be a number from 0 to 72")
+            pause.pause_on(hours)
+            self.log({"action": "pause", "job_key": None, "hours": hours})
+            return {"paused": True, "state": pause.describe()}
+        if action == "resume":
+            pause.pause_off()
+            self.log({"action": "resume", "job_key": None})
+            return {"paused": False, "state": pause.describe()}
         raise ActionError(400, f"unknown action {action!r}")
 
     def _queue_call(self, fn, *args) -> dict:

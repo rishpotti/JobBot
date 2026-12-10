@@ -56,6 +56,8 @@ if (-not $ClaudePath) {
     $cmd = Get-Command claude -ErrorAction SilentlyContinue
     if ($cmd) { $ClaudePath = $cmd.Source }
 }
+& python -m scripts.pause check 2>&1 | ForEach-Object { Write-Log "pause: $_" }
+if ($LASTEXITCODE -eq 10) { Write-Log "skipped: paused (python -m scripts.pause off to resume)"; exit 0 }
 $prompt = if ($Dry) { '/find-contacts dry' } else { '/find-contacts' }
 $started = Get-Date
 Write-Log "start: $prompt (candidate dir: $(if ($env:JOBBOT_CANDIDATE_DIR) { $env:JOBBOT_CANDIDATE_DIR } else { 'default' }))"

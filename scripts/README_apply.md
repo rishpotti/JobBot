@@ -135,3 +135,14 @@ added by the next scraper run (or by `notify hot` itself).
 - **Start apply session** (header, 1-10 jobs, optional dry run) opens a new PowerShell window running `claude --chrome "/apply-batch <n>"`. That terminal is where you approve each submit; the dashboard never submits anything. Windows only.
 
 Safety: bad `Host` headers are rejected (DNS rebinding), actions are POST-only with a per-process random token and a same-origin check, and every action is appended to `logs/dashboard_actions.jsonl` with the prior values. The static `work/dashboard.html` stays read-only.
+
+## Pause switch
+
+Scheduled runs (daily rating, fresh rating, contacts) share your Claude usage limit. To keep it for other work:
+
+- `python -m scripts.pause on --hours 4`: pause for 4 hours, then resume on its own. Leave out `--hours` to pause until you turn it off.
+- `python -m scripts.pause on --now`: also stop a JobBot task that is running right now. The chunk in progress is lost; rows already rated are kept.
+- `python -m scripts.pause off` to resume, `python -m scripts.pause status` to check.
+- The live dashboard (`python -m scripts.dashboard serve`) has a Pause/Resume button (4 hours).
+
+While paused, a rating run stops before its next chunk and the contacts run skips. The flag is the file `work/PAUSE`.

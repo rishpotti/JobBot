@@ -8,8 +8,9 @@
   Logs to logs\rating-fresh-<day>.* so it never mixes with the daily run.
 .PARAMETER MaxChunks
   Live daily runs repeat /rate-jobs (60 rows per chunk, best keyword/tier match first) until the skill reports
-  "nothing to rate", a chunk fails (e.g. a usage limit), or MaxChunks is reached. Default 15 for the daily run,
+  "nothing to rate", a chunk fails (e.g. a usage limit), or MaxChunks is reached. Default 10 for the daily run,
   1 for -Dry (a dry chunk writes nothing, so repeating would re-rate the same rows) and for -Fresh.
+  Skipped entirely, or stopped between chunks, while paused: `python -m scripts.pause on [--hours N] [--now]`.
 .PARAMETER CandidateDir
   Folder with the candidate files; exported as JOBBOT_CANDIDATE_DIR (default: <repo>\candidate).
 .PARAMETER ClaudePath
@@ -72,10 +73,12 @@ if (-not $ClaudePath) {
     if ($cmd) { $ClaudePath = $cmd.Source }
 }
 $prompt = '/rate-jobs' + $(if ($Fresh) { ' fresh' } else { '' }) + $(if ($Dry) { ' dry' } else { '' })
-if ($MaxChunks -le 0) { $MaxChunks = $(if ($Dry -or $Fresh) { 1 } else { 15 }) }
+if ($MaxChunks -le 0) { $MaxChunks = $(if ($Dry -or $Fresh) { 1 } else { 10 }) }
 $finalStatus = 'ok'
 $finalExit = 0
 for ($chunk = 1; $chunk -le $MaxChunks; $chunk++) {
+& python -m scripts.pause check 2>&1 | ForEach-Object { Write-Log "pause: $_" }
+if ($LASTEXITCODE -eq 10) { Write-Log "stopping before chunk ${chunk}: paused (python -m scripts.pause off to resume)"; break }
 $started = Get-Date
 $nothingLeft = $false
 Write-Log "start: $prompt chunk $chunk/$MaxChunks (candidate dir: $(if ($env:JOBBOT_CANDIDATE_DIR) { $env:JOBBOT_CANDIDATE_DIR } else { 'default' }))"
