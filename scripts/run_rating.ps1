@@ -10,6 +10,7 @@
   Live daily runs repeat /rate-jobs (60 rows per chunk, best keyword/tier match first) until the skill reports
   "nothing to rate", a chunk fails (e.g. a usage limit), or MaxChunks is reached. Default 10 for the daily run,
   1 for -Dry (a dry chunk writes nothing, so repeating would re-rate the same rows) and for -Fresh.
+  Live runs first fill missing posting text (`scripts.backfill_text`, --max 150 daily / 25 fresh; skipped while paused).
   Skipped entirely, or stopped between chunks, while paused: `python -m scripts.pause on [--hours N] [--now]`.
 .PARAMETER CandidateDir
   Folder with the candidate files; exported as JOBBOT_CANDIDATE_DIR (default: <repo>\candidate).
@@ -95,6 +96,19 @@ $ProbeFile = Join-Path $Repo 'work\export_probe.jsonl'
 $MinChunkRows = 10
 
 try {
+# ---- Posting-text backfill (live runs only, never while paused; a failure only logs a warning) ----
+if (-not $Dry) {
+    & python -m scripts.pause check 2>&1 | ForEach-Object { Write-Log "pause: $_" }
+    if ($LASTEXITCODE -ne 10) {
+        $backfillMax = $(if ($Fresh) { 25 } else { 150 })
+        try {
+            & python -m scripts.backfill_text --max $backfillMax 2>&1 | ForEach-Object { Write-Log "backfill: $_" }
+            if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: backfill_text failed with exit $LASTEXITCODE" }
+        } catch {
+            Write-Log "WARNING: backfill_text failed: $($_.Exception.Message)"
+        }
+    }
+}
 for ($chunk = 1; $chunk -le $MaxChunks; $chunk++) {
 & python -m scripts.pause check 2>&1 | ForEach-Object { Write-Log "pause: $_" }
 if ($LASTEXITCODE -eq 10) { Write-Log "stopping before chunk ${chunk}: paused (python -m scripts.pause off to resume)"; break }

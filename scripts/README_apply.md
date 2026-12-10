@@ -136,6 +136,10 @@ added by the next scraper run (or by `notify hot` itself).
 
 Safety: bad `Host` headers are rejected (DNS rebinding), actions are POST-only with a per-process random token and a same-origin check, and every action is appended to `logs/dashboard_actions.jsonl` with the prior values. The static `work/dashboard.html` stays read-only.
 
+## Posting-text backfill
+
+`python -m scripts.backfill_text [--max N] [--dry-run]` (default 150) fills the `description` of `new` rows that have none, so `export-new` stops deferring and then skipping them as "no posting text". It reads public posting pages only (ATS detail APIs, amazon.jobs, capped/paced public LinkedIn pages, JSON-LD, a link out to a known ATS, else readable page text of 400+ characters), waits at least 1s per host, and stops a host on 401/403/429/captcha or after 5 failures in a row. It fills `posted_at` and pay only when empty and never changes `status`. Failed rows are remembered in `work/backfill_state.json` (retry after 2 days, give up after 3 tries). `run_rating.ps1` runs it before the chunk loop (150 daily, 25 fresh; not on -Dry, not while paused); a failure only logs a warning.
+
 ## Pause switch
 
 Scheduled runs (daily rating, fresh rating, contacts) share your Claude usage limit. To keep it for other work:
