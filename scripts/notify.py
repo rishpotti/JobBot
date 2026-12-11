@@ -10,10 +10,10 @@ never logged or committed.
                                                  (no job text); a no-op without NTFY_TOPIC
 
     python -m scripts.notify accounts [--max 5] [--dry-run]
-                                                 one push per Workday tenant needing an account (tap opens the apply
-                                                 page; a "Created" button replies on the derived <topic>-ack topic)
+                                                 one push per login site needing an account (tap opens the posting
+                                                 URL; a "Created" button replies on the derived <topic>-ack topic)
     python -m scripts.notify ack-poll [--dry-run]
-                                                 records "created:<tenant>" replies (only for tenants we pushed)
+                                                 records "created:<site>" replies (only for sites we pushed)
 
 At most `notify_max_per_run` (targets.yaml, default 5) individual pushes per run; the rest become one summary push
 ("N more hot jobs"). Each row is stamped right after its own push succeeds, so a crash never causes a repeat push.
@@ -26,6 +26,7 @@ import json
 import logging
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -41,6 +42,7 @@ from jobbot import jobqueue as q  # noqa: E402
 log = logging.getLogger("jobbot.notify")
 NTFY_BASE = "https://ntfy.sh/"
 TIMEOUT = 10
+RETRY_DELAY = 2.0  # seconds before the single retry of a failed push
 DEFAULT_MAX_PER_RUN = 5
 CLICK_SAFE = ":/?&=#%+,;@~"
 
@@ -53,6 +55,25 @@ def _ascii_header(value: str) -> str:
 def click_url(url: str) -> str:
     """Percent-encodes non-ASCII characters (HTTP headers are latin-1; a raw Unicode URL would break the push)."""
     return urllib.parse.quote(url.strip(), safe=CLICK_SAFE)
+
+
+def _send(req, what: str = "push") -> bool:
+    """urlopen with one retry after RETRY_DELAY on a network error or timeout (not on an HTTP 4xx answer)."""
+    for attempt in (1, 2):
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                return 200 <= getattr(resp, "status", 200) < 300
+        except urllib.error.HTTPError as exc:
+            if attempt == 2 or exc.code < 500:
+                log.warning("ntfy %s failed: HTTP %s", what, exc.code)
+                return False
+        except (urllib.error.URLError, OSError, ValueError, UnicodeError) as exc:
+            if attempt == 2 or isinstance(exc, (ValueError, UnicodeError)):
+                # never include the request URL: it holds the topic
+                log.warning("ntfy %s failed: %s", what, type(exc).__name__)
+                return False
+        time.sleep(RETRY_DELAY)
+    return False
 
 
 def push(title: str, message: str, url: str | None = None, dry_run: bool = False) -> bool:
@@ -68,13 +89,7 @@ def push(title: str, message: str, url: str | None = None, dry_run: bool = False
     if url:
         headers["Click"] = click_url(url)
     req = urllib.request.Request(NTFY_BASE + topic, data=message.encode("utf-8"), headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-            return 200 <= getattr(resp, "status", 200) < 300
-    except (urllib.error.URLError, OSError, ValueError, UnicodeError) as exc:
-        # never include the request URL: it holds the topic
-        log.warning("ntfy push failed: %s", type(exc).__name__)
-        return False
+    return _send(req)
 
 
 def hot_message(row: dict) -> tuple[str, str]:
@@ -126,13 +141,15 @@ def audit_message(suggestions: int, disagreements: int) -> str:
     return f"Weekly audit: {suggestions} applier suggestions, {disagreements} rating disagreements"
 
 
-# ── Workday account pushes (phone flow) ──────────────────────────────────────
+# ── account pushes (phone flow) ──────────────────────────────────────
 
 WORK = q.ROOT / "work"
 ACCOUNT_STATE = "apply/account_push_state.json"
 REPUSH_DAYS = 3
-TENANT_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
-ACK_RE = re.compile(r"created:([a-z0-9][a-z0-9_-]{0,63})")
+SUMMARY_HOURS = 24
+SITE_ID = r"[a-z0-9][a-z0-9_.:-]{0,79}"
+TENANT_RE = re.compile(SITE_ID)
+ACK_RE = re.compile(rf"created:({SITE_ID})")
 ACCOUNT_BODY = ("{n} job(s) waiting. Tap to open, create the account with Brave's suggested password, "
                 "verify the email, then tap Created.")
 
@@ -153,7 +170,9 @@ def load_account_state() -> dict:
     if not isinstance(data, dict):
         data = {}
     tenants = data.get("tenants")
-    return {"tenants": tenants if isinstance(tenants, dict) else {}, "last_id": str(data.get("last_id") or "")}
+    summary = data.get("summary")
+    return {"tenants": tenants if isinstance(tenants, dict) else {}, "last_id": str(data.get("last_id") or ""),
+            "summary": summary if isinstance(summary, dict) else {}}
 
 
 def save_account_state(state: dict) -> None:
@@ -164,18 +183,38 @@ def save_account_state(state: dict) -> None:
     tmp.replace(path)
 
 
-def workday_apply_url(url: str) -> str | None:
-    """The Workday apply URL for a job URL (None when it is not a Workday URL). myworkdayjobs job URLs get /apply."""
-    from scripts import apply_tools as at
-
+def click_target(url: str) -> str | None:
+    """The job's posting URL exactly as stored (no /apply suffix); None when it is not an http(s) URL."""
     url = (url or "").strip()
-    if not url or not at.workday_tenant(url):
-        return None
-    parts = urllib.parse.urlsplit(url)
-    if at._under(at._host(url), "myworkdayjobs.com") and not parts.path.rstrip("/").lower().endswith("/apply"):
-        parts = parts._replace(path=parts.path.rstrip("/") + "/apply")
-        return urllib.parse.urlunsplit(parts)
-    return url
+    return url if urllib.parse.urlsplit(url).scheme in ("http", "https") else None
+
+
+def workday_job_live(url: str) -> bool:
+    """False only when the Workday CXS endpoint says the posting is gone (404); True when live or unknown.
+    Non-Workday URLs and any error count as live (never drop a tenant on a flaky check)."""
+    from jobbot.sources import workday
+    from jobbot.sources.common import http_get
+
+    m = workday._URL_RE.match((url or "").strip())
+    if not m:
+        return True
+    host, site, path = m.groups()
+    try:
+        r = http_get(f"https://{host}.myworkdayjobs.com/wday/cxs/{host.split('.')[0]}/{site}{path}")
+    except Exception:  # noqa: BLE001
+        return True
+    return r.status_code != 404
+
+
+def live_example(t: dict, check=None) -> str | None:
+    """First of the site's ready job URLs that is a valid click target and (Workday) still exists."""
+    check = check or workday_job_live
+    urls = [str(u) for u in (t.get("urls") or [])] or [str(t.get("example_url", ""))]
+    for u in urls:
+        target = click_target(u)
+        if target and check(target):
+            return target
+    return None
 
 
 def push_json(topic: str, title: str, message: str, click: str | None = None, actions: list | None = None,
@@ -190,12 +229,7 @@ def push_json(topic: str, title: str, message: str, click: str | None = None, ac
         body["tags"] = tags
     req = urllib.request.Request(NTFY_BASE, data=json.dumps(body).encode("utf-8"),
                                  headers={"Content-Type": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-            return 200 <= getattr(resp, "status", 200) < 300
-    except (urllib.error.URLError, OSError, ValueError, UnicodeError) as exc:
-        log.warning("ntfy push failed: %s", type(exc).__name__)
-        return False
+    return _send(req)
 
 
 def _due(last: str, now: datetime) -> bool:
@@ -208,8 +242,19 @@ def _due(last: str, now: datetime) -> bool:
     return now - prev >= timedelta(days=REPUSH_DAYS)
 
 
+def _summary_recent(state: dict, count: int, now: datetime) -> bool:
+    prev = state.get("summary") or {}
+    try:
+        at = datetime.fromisoformat(str(prev.get("at")))
+    except (TypeError, ValueError):
+        return False
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    return prev.get("count") == count and now - at < timedelta(hours=SUMMARY_HOURS)
+
+
 def notify_accounts(needed: list[dict], topic: str, max_pushes: int | None = None, dry_run: bool = False,
-                    now: datetime | None = None) -> dict:
+                    now: datetime | None = None, job_live=None) -> dict:
     now = now or datetime.now(UTC)
     if max_pushes is None:
         try:
@@ -220,41 +265,51 @@ def notify_accounts(needed: list[dict], topic: str, max_pushes: int | None = Non
     state = load_account_state()
     todo = []
     skipped = 0
+    gone = 0
     for t in needed:
-        tenant = str(t.get("tenant", "")).strip().lower()
-        url = workday_apply_url(str(t.get("example_url", "")))
-        if not TENANT_RE.fullmatch(tenant) or not url:
+        site = str(t.get("site") or t.get("tenant") or "").strip().lower()
+        if not TENANT_RE.fullmatch(site) or click_target(str(t.get("example_url", ""))) is None:
             skipped += 1
             continue
-        if tenant in state["tenants"] and not _due(str(state["tenants"][tenant]), now):
+        if site in state["tenants"] and not _due(str(state["tenants"][site]), now):
             continue
-        todo.append((tenant, t, url))
+        url = live_example(t, job_live)
+        if url is None:
+            gone += 1  # no live posting this run; the site stays on the list
+            continue
+        todo.append((site, t, url))
     pushed = 0
-    for tenant, t, url in todo[:max_pushes]:
-        company = _ascii_header(str(t.get("company") or "")) or tenant
-        title = f"{company} needs a Workday account"
+    for site, t, url in todo[:max_pushes]:
+        company = _ascii_header(str(t.get("company") or "")) or site
+        label = _ascii_header(str(t.get("ats") or "")) or "Workday"
+        title = f"{company} needs a {label} account"
         message = ACCOUNT_BODY.format(n=t.get("jobs", 1))
         if dry_run:
             print(f"[dry-run] would push: {title} | {message} | {url}")
             pushed += 1
             continue
         actions = [{"action": "http", "label": "Created ✓", "url": NTFY_BASE + ack_topic(topic),
-                    "method": "POST", "body": f"created:{tenant}", "clear": True}]
+                    "method": "POST", "body": f"created:{site}", "clear": True}]
         if push_json(topic, title, message, url, actions, ["key"]):
-            state["tenants"][tenant] = now.isoformat()
+            state["tenants"][site] = now.isoformat()
             save_account_state(state)
             pushed += 1
     rest = todo[max_pushes:]
     summary = False
-    if rest:
-        text = f"{len(rest)} more companies need a Workday account"
+    if rest and _summary_recent(state, len(rest), now):
+        pass  # the same summary went out in the last 24 h
+    elif rest:
+        text = f"{len(rest)} more companies need an account"
         if dry_run:
             print(f"[dry-run] would push: {text}")
             summary = True
         else:
-            summary = push_json(topic, "Workday accounts", text, None, None, ["key"])
-    return {"needed": len(needed), "pushed": pushed, "summary_push": summary, "skipped_non_workday": skipped,
-            "dry_run": dry_run}
+            summary = push_json(topic, "Accounts needed", text, None, None, ["key"])
+            if summary:
+                state["summary"] = {"count": len(rest), "at": now.isoformat()}
+                save_account_state(state)
+    return {"needed": len(needed), "pushed": pushed, "summary_push": summary, "skipped": skipped,
+            "skipped_gone": gone, "dry_run": dry_run}
 
 
 def ack_poll(topic: str, dry_run: bool = False) -> dict:
@@ -262,7 +317,7 @@ def ack_poll(topic: str, dry_run: bool = False) -> dict:
     from scripts import apply_tools as at
 
     state = load_account_state()
-    since = state["last_id"] or "7d"
+    since = state["last_id"] or "168h"
     url = f"{NTFY_BASE}{ack_topic(topic)}/json?poll=1&since={urllib.parse.quote(since, safe='')}"
     res = {"recorded": [], "ignored": 0, "error": False}
     try:
@@ -289,7 +344,7 @@ def ack_poll(topic: str, dry_run: bool = False) -> dict:
         tenant = m.group(1)
         if tenant in res["recorded"]:
             continue
-        at.cmd_workday_account(WORK, tenant, True, dry_run)
+        at.cmd_account(WORK, tenant, True, dry_run)
         res["recorded"].append(tenant)
         print(f"{'[dry-run] ' if dry_run else ''}account recorded: {tenant}")
     if not dry_run and last_id != state["last_id"]:
@@ -310,10 +365,10 @@ def main(argv: list[str] | None = None, sh=None) -> int:
     sp = sub.add_parser("audit")
     sp.add_argument("--file", type=Path, required=True, help="logs/audit-YYYY-MM-DD.md")
     sp.add_argument("--dry-run", action="store_true")
-    sp = sub.add_parser("accounts", help="one push per Workday tenant that needs an account")
+    sp = sub.add_parser("accounts", help="one push per login site that needs an account")
     sp.add_argument("--max", type=int, default=None)
     sp.add_argument("--dry-run", action="store_true")
-    sp = sub.add_parser("ack-poll", help="record 'created:<tenant>' replies from the phone")
+    sp = sub.add_parser("ack-poll", help="record 'created:<site>' replies from the phone")
     sp.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -338,12 +393,12 @@ def main(argv: list[str] | None = None, sh=None) -> int:
                 sh = at._open_sheet()
             from scripts import apply_tools as at
 
-            needed = at.workday_accounts_needed(q.need_tab(sh, "Jobs").rows, WORK)
+            needed = at.accounts_needed(q.need_tab(sh, "Jobs").rows, WORK)
             res = notify_accounts(needed, topic, args.max, args.dry_run)
         except Exception as exc:  # noqa: BLE001 - never fail the run
             log.warning("notify %s failed: %s", args.cmd, type(exc).__name__)
             return 0
-        print(f"{'[dry-run] ' if args.dry_run else ''}workday accounts needed {res['needed']}; pushed {res['pushed']}"
+        print(f"{'[dry-run] ' if args.dry_run else ''}accounts needed {res['needed']}; pushed {res['pushed']}"
               + ("; summary push" if res["summary_push"] else ""))
         return 0
     if not config.env("NTFY_TOPIC"):

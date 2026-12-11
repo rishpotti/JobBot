@@ -10,16 +10,17 @@ Deterministic glue for the supervised /apply-batch session. No LLM calls; the ap
                                   [--note TEXT] [--dry-run-session] [--post-submit]
     python -m scripts.apply_tools scorecard [--min-n 10] [--min-accuracy 0.95] [--json]
     python -m scripts.apply_tools audit [--rate R] [--seed S]
-    python -m scripts.apply_tools workday-account TENANT [--created] [--dry-run]
+    python -m scripts.apply_tools account SITE [--created] [--dry-run]     (alias: workday-account)
+    python -m scripts.apply_tools account-wall PACKET_DIR_OR_KEY URL [--dry-run]
     python -m scripts.apply_tools efficiency [--days 14] [--out work/apply/efficiency.md] [--dry-run]
-    python -m scripts.apply_tools workday-accounts-needed [--json]
+    python -m scripts.apply_tools accounts-needed [--json]               (alias: workday-accounts-needed)
 
 Files: work/apply/<safe_key>/{claim.json, packet.md, result.json, presubmit.md}; records go to
 applications/<safe_key>.md (work/applications_dry/ with --dry-run).
 --dry-run: prepare marks the packet "dry" (no final Submit, no auto-submit) and may use a dry-run resume;
 record writes under work/applications_dry. --allow-example only works together with --dry-run.
 Exit codes: 0 ok, 1 unexpected error, 2 validation error, 4 check-url deny, 5 check failed,
-6 workday-account: no account recorded for that tenant.
+6 account: no account recorded for that site.
 work/apply/reviews.jsonl holds Rish's grading (one JSON line per review); scorecard reads it.
 """
 
@@ -32,6 +33,7 @@ import math
 import random
 import re
 import sys
+import urllib.parse
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
@@ -60,7 +62,9 @@ RESULT_KEYS = {"job_key", "status", "company", "title", "url", "ats", "resume", 
 PRESUBMIT_MAX_LINES = 40
 MAX_ACTIONS = 40
 ACTION_CAPS = {"default": MAX_ACTIONS, "workday": 70}
-ACCOUNTS_LEDGER = "workday_accounts.jsonl"
+ACCOUNTS_LEDGER = "accounts.jsonl"
+LEGACY_LEDGER = "workday_accounts.jsonl"
+WALLS_FILE = "account_walls.jsonl"
 LONG_ANSWER = 1500
 CRITICAL_RE = re.compile(
     r"authoriz|sponsor|visa|citizen|work permit|right to work|salary|compensation|pay expect|gender|race|ethnic|"
@@ -237,13 +241,83 @@ def workday_tenant(url: str) -> str:
     return ""
 
 
+GUEST_ATS = ("greenhouse", "lever", "ashby", "workable", "breezy", "applytojob", "bamboohr", "recruitee",
+             "teamtailor", "jobvite", "smartrecruiters")
+SITE_RE = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,79}")
+SITE_LABELS = {"icims": "iCIMS", "taleo": "Taleo", "oracle": "Oracle", "sf": "SuccessFactors", "ukg": "UKG",
+               "dayforce": "Dayforce", "adp": "ADP", "eightfold": "Eightfold"}
+# big-tech single-account sites: host (or parent domain) -> account id
+SINGLE_ACCOUNT_HOSTS = {"amazon.jobs": "amazon.jobs", "careers.microsoft.com": "microsoft.com",
+                        "jobs.careers.microsoft.com": "microsoft.com", "jobs.apple.com": "apple.com",
+                        "careers.google.com": "google.com", "metacareers.com": "metacareers.com",
+                        "jobs.bytedance.com": "bytedance.com", "lifeattiktok.com": "lifeattiktok.com",
+                        "higher.gs.com": "gs.com"}
+LANG_RE = re.compile(r"[a-z]{2}(-[a-z]{2})?")
+
+
+def _clean_id(value: str) -> str:
+    return re.sub(r"[^a-z0-9_.-]", "", str(value).strip().lower())
+
+
+def account_site(url: str, ats: str = "") -> str | None:
+    """Stable id of the login site a job's application needs, or None for guest-apply ATSs and unknown hosts.
+    Workday keeps the bare tenant (existing ledger ids); the others are `kind:name` or a registrable domain."""
+    if str(ats or "").strip().lower() in GUEST_ATS:
+        return None
+    host = _host(url)
+    if not host:
+        return None
+    tenant = workday_tenant(url)
+    if tenant:
+        return tenant
+    parts = [x for x in urlparse(url).path.split("/") if x]
+    query = {k.lower(): v[0] for k, v in urllib.parse.parse_qs(urlparse(url).query).items() if v}
+    first = host.split(".")[0]
+    site = None
+    if _under(host, "icims.com") and host != "icims.com":
+        site = f"icims:{_clean_id(first)}"
+    elif _under(host, "taleo.net") and host != "taleo.net":
+        site = f"taleo:{_clean_id(first)}"
+    elif _under(host, "oraclecloud.com") and host != "oraclecloud.com":
+        site = f"oracle:{_clean_id(first)}"
+    elif any(_under(host, d) for d in ("successfactors.com", "successfactors.eu", "sapsf.com", "sapsf.eu")):
+        site = f"sf:{_clean_id(query.get('company') or first)}"
+    elif _under(host, "ultipro.com") and host.startswith("recruiting") and parts:
+        site = f"ukg:{_clean_id(parts[0])}"
+    elif host == "jobs.dayforcehcm.com" and parts:
+        seg = parts[1] if len(parts) > 1 and LANG_RE.fullmatch(parts[0].lower()) else parts[0]
+        site = f"dayforce:{_clean_id(seg)}"
+    elif host == "workforcenow.adp.com" and query.get("cid"):
+        site = f"adp:{_clean_id(query['cid'])}"
+    elif _under(host, "eightfold.ai") and host != "eightfold.ai":
+        site = f"eightfold:{_clean_id(first)}"
+    elif host in ("www.google.com", "google.com") and parts[:2] == ["about", "careers"]:
+        site = "google.com"
+    else:
+        for dom, ident in SINGLE_ACCOUNT_HOSTS.items():
+            if _under(host, dom):
+                site = ident
+                break
+    if site and SITE_RE.fullmatch(site) and not site.endswith(":"):
+        return site
+    return None
+
+
+def site_label(site: str, ats: str = "") -> str:
+    """Human label of the login system: Workday, iCIMS, ... or the domain itself for single-account sites."""
+    kind = site.split(":", 1)[0] if ":" in site else ""
+    if kind in SITE_LABELS:
+        return SITE_LABELS[kind]
+    if "." in site:
+        return site
+    return "Workday" if str(ats).strip().lower() in ("workday", "") else str(ats).strip().capitalize()
+
+
 def _ledger(work: Path) -> Path:
     return work / "apply" / ACCOUNTS_LEDGER
 
 
-def workday_accounts(work: Path) -> set[str]:
-    """Tenants with a ledger entry (lowercase)."""
-    path = _ledger(work)
+def _read_ids(path: Path, key: str) -> set[str]:
     out: set[str] = set()
     if not path.is_file():
         return out
@@ -252,55 +326,146 @@ def workday_accounts(work: Path) -> set[str]:
             rec = json.loads(ln)
         except json.JSONDecodeError:
             continue
-        if isinstance(rec, dict) and str(rec.get("tenant", "")).strip():
-            out.add(str(rec["tenant"]).strip().lower())
+        val = (rec.get(key) or rec.get("tenant")) if isinstance(rec, dict) else None
+        if str(val or "").strip():
+            out.add(str(val).strip().lower())
     return out
 
 
-def workday_account_exists(work: Path, tenant: str) -> bool:
-    return bool(tenant) and tenant.lower() in workday_accounts(work)
+def accounts(work: Path) -> set[str]:
+    """Account site ids with a ledger entry (lowercase): accounts.jsonl plus the legacy workday_accounts.jsonl."""
+    return _read_ids(_ledger(work), "site") | _read_ids(work / "apply" / LEGACY_LEDGER, "tenant")
 
 
-def workday_accounts_needed(rows: list[dict], work: Path) -> list[dict]:
-    """Tenants of ready Workday rows with no ledger entry: tenant, company, jobs, best_priority, example_url.
-    Sorted by number of waiting jobs, then best priority. Pure: `rows` are Jobs rows already read."""
-    have = workday_accounts(work)
+def workday_accounts(work: Path) -> set[str]:
+    return accounts(work)
+
+
+def account_exists(work: Path, site: str) -> bool:
+    return bool(site) and site.lower() in accounts(work)
+
+
+workday_account_exists = account_exists
+
+
+def _wall_key(url: str) -> str:
+    host = _host(url)
+    if any(_under(host, d) for d in KNOWN_ATS_DOMAINS):
+        seg = next((x for x in urlparse(url).path.split("/") if x and not LANG_RE.fullmatch(x.lower())), "")
+        return f"{host}/{seg.lower()}" if seg else host
+    return registrable(host)
+
+
+def account_walls(work: Path) -> dict[str, str]:
+    """wall key (registrable domain, or ATS host/first path segment) -> site id, from account_walls.jsonl."""
+    path = work / "apply" / WALLS_FILE
+    out: dict[str, str] = {}
+    if path.is_file():
+        for ln in path.read_text(encoding="utf-8").splitlines():
+            try:
+                rec = json.loads(ln)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(rec, dict) and rec.get("key") and rec.get("site"):
+                out[str(rec["key"])] = str(rec["site"]).lower()
+    return out
+
+
+def resolve_site(url: str, ats: str, walls: dict[str, str]) -> str | None:
+    """The row's account site: predicted from the URL, else learned from an account wall on that host."""
+    if not _host(url):
+        return None
+    return account_site(url, ats) or walls.get(_wall_key(url))
+
+
+def accounts_needed(rows: list[dict], work: Path) -> list[dict]:
+    """Login sites of ready rows with no ledger entry: site, company, jobs, best_priority, example_url, ats.
+    Includes sites learned from account_walls.jsonl. Sorted by waiting jobs, then best priority. Pure."""
+    have = accounts(work)
+    walls = account_walls(work)
     groups: dict[str, list[dict]] = {}
     for r in rows:
-        if str(r.get("status", "")).strip().lower() != "ready" or str(r.get("ats", "")).strip().lower() != "workday":
+        if str(r.get("status", "")).strip().lower() != "ready":
             continue
-        tenant = workday_tenant(str(r.get("url", "")))
-        if tenant and tenant not in have:
-            groups.setdefault(tenant, []).append(r)
+        site = resolve_site(str(r.get("url", "")), str(r.get("ats", "")), walls)
+        if site and site not in have:
+            groups.setdefault(site, []).append(r)
     out = []
-    for tenant, rs in groups.items():
+    for site, rs in groups.items():
         rs = sorted(rs, key=lambda r: -(q.num(r.get("priority")) if q.num(r.get("priority")) is not None
                                         else float("-inf")))
         pri = q.num(rs[0].get("priority"))
-        out.append({"tenant": tenant, "company": one_line(rs[0].get("company")), "jobs": len(rs),
-                    "best_priority": pri, "example_url": str(rs[0].get("url", ""))})
+        out.append({"site": site, "tenant": site, "company": one_line(rs[0].get("company")), "jobs": len(rs),
+                    "best_priority": pri, "example_url": str(rs[0].get("url", "")),
+                    "urls": [str(r.get("url", "")) for r in rs],
+                    "ats": site_label(site, str(rs[0].get("ats", ""))),
+                    "kind": "workday" if workday_tenant(str(rs[0].get("url", ""))) else site.split(":")[0]})
     out.sort(key=lambda t: (-t["jobs"], -(t["best_priority"] if t["best_priority"] is not None else float("-inf")),
-                            t["tenant"]))
+                            t["site"]))
     return out
 
 
-def cmd_workday_account(work: Path, tenant: str, created: bool, dry: bool) -> tuple[bool, str]:
-    """Without --created: (exists, text). With it: records the tenant (never an email or password)."""
-    tenant = tenant.strip().lower()
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", tenant):
-        raise ToolError(f"bad tenant {tenant!r}")
+def workday_accounts_needed(rows: list[dict], work: Path) -> list[dict]:
+    return [n for n in accounts_needed(rows, work) if n["kind"] == "workday"]
+
+
+def rows_without_account(rows: list[dict], work: Path) -> set[str]:
+    """job_keys of rows whose login site has no ledger entry."""
+    have, walls = accounts(work), account_walls(work)
+    out = set()
+    for r in rows:
+        site = resolve_site(str(r.get("url", "")), str(r.get("ats", "")), walls)
+        if site and site not in have:
+            out.add(r["job_key"])
+    return out
+
+
+def cmd_account(work: Path, site: str, created: bool, dry: bool) -> tuple[bool, str]:
+    """Without --created: (exists, text). With it: records the site id (never an email or password)."""
+    site = site.strip().lower()
+    if not SITE_RE.fullmatch(site):
+        raise ToolError(f"bad account site {site!r}")
     if not created:
-        ok = workday_account_exists(work, tenant)
+        ok = account_exists(work, site)
         return ok, "exists" if ok else "none"
-    if workday_account_exists(work, tenant):
+    if account_exists(work, site):
         return True, "exists (already recorded)"
     if dry:
-        return True, f"[dry-run] would record tenant {tenant}"
+        return True, f"[dry-run] would record account site {site}"
     path = _ledger(work)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"tenant": tenant, "created_at": q.iso(q.now())}) + "\n")
-    return True, f"recorded tenant {tenant}"
+        fh.write(json.dumps({"site": site, "created_at": q.iso(q.now())}) + "\n")
+    return True, f"recorded account site {site}"
+
+
+cmd_workday_account = cmd_account
+
+
+def cmd_account_wall(work: Path, target: str, url: str, dry: bool = False) -> str:
+    """The applier hit a sign-in wall on a site with no ledger entry: record the site (from the URL), return its id."""
+    d = Path(target)
+    if not d.is_dir():
+        named = work / "apply" / target
+        d = named if (named / "claim.json").is_file() else apply_dir(work, target)
+    claim_file = d / "claim.json"
+    if not claim_file.is_file():
+        raise ToolError(f"{claim_file} not found; run prepare first")
+    claim = _read_json(claim_file, "claim file")
+    ok, why = url_allowed(url, str(claim.get("url", "")), str(claim.get("ats", "")))
+    if not ok:
+        raise ToolError(f"URL denied: {why}")
+    site = account_site(url, str(claim.get("ats", ""))) or _wall_key(url).replace("/", ":")
+    if not SITE_RE.fullmatch(site):
+        raise ToolError(f"cannot derive a site id from {url}")
+    key = _wall_key(url)
+    if not dry and account_walls(work).get(key) != site:
+        path = work / "apply" / WALLS_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"site": site, "key": key, "job_key": str(claim.get("job_key", "")),
+                                 "at": q.iso(q.now())}) + "\n")
+    return site
 
 
 def action_cap(targets: dict, ats: str) -> int:
@@ -381,6 +546,9 @@ def cmd_prepare(claim_path: Path, work: Path, root: Path, dry: bool, allow_examp
     claim = _read_json(claim_path, "claim file")
     if not isinstance(claim, dict) or not str(claim.get("job_key", "")).strip():
         raise ToolError(f"{claim_path}: claim must be an object with a job_key")
+    if _under(_host(str(claim.get("url", ""))), "indeed.com"):
+        raise ToolError("indeed link: the posting URL is an Indeed listing; it must be resolved to the company's "
+                        "own application link first (backfill_text --resolve-links)")
     load_profile, load_bank, load_targets = loaders or (
         candidate.load_profile, lambda: candidate.load_text("answer_bank.md"), candidate.load_targets)
     profile, bank, targets = load_profile(), load_bank(), load_targets()
@@ -398,11 +566,15 @@ def cmd_prepare(claim_path: Path, work: Path, root: Path, dry: bool, allow_examp
             auto = False
             print(f"auto-submit not eligible yet for {ats}", file=sys.stderr)
     cap = action_cap(targets, ats)
-    tenant_line = ""
-    if ats == "workday":
-        tenant = workday_tenant(str(claim.get("url", "")))
-        have = "exists" if workday_account_exists(work, tenant) else "none"
-        tenant_line = f"- Workday tenant: {tenant or 'unknown'} (account: {have})"
+    claim_url = str(claim.get("url", ""))
+    site = resolve_site(claim_url, ats, account_walls(work))
+    if site:
+        have = "exists" if account_exists(work, site) else "none"
+        tenant_line = f"- Account site: {site} (account: {have})"
+    elif ats == "workday":
+        tenant_line = "- Account site: unknown (account: none)"
+    else:
+        tenant_line = "- Account site: n/a (account: not needed)"
     out = apply_dir(work, claim["job_key"])
     out.mkdir(parents=True, exist_ok=True)
     (out / "claim.json").write_text(json.dumps(claim, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1043,15 +1215,19 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("audit")
     sp.add_argument("--rate", type=float, default=None, help="default: targets audit_rate")
     sp.add_argument("--seed", type=int, default=None)
-    sp = sub.add_parser("workday-account")
-    sp.add_argument("tenant")
-    sp.add_argument("--created", action="store_true", help="record that an account was created for the tenant")
+    sp = sub.add_parser("account", aliases=["workday-account"])
+    sp.add_argument("site", help="account site id: a Workday tenant, icims:<sub>, amazon.jobs, ...")
+    sp.add_argument("--created", action="store_true", help="record that an account was created for the site")
     sp.add_argument("--dry-run", action="store_true")
     sp = sub.add_parser("efficiency")
     sp.add_argument("--days", type=int, default=14)
     sp.add_argument("--out", type=Path, default=None, help="default: <work>/apply/efficiency.md")
     sp.add_argument("--dry-run", action="store_true", help="print the report; write nothing")
-    sp = sub.add_parser("workday-accounts-needed")
+    sp = sub.add_parser("account-wall", help="record the account site of a sign-in wall the applier hit")
+    sp.add_argument("target", help="packet dir or job_key")
+    sp.add_argument("url")
+    sp.add_argument("--dry-run", action="store_true")
+    sp = sub.add_parser("accounts-needed", aliases=["workday-accounts-needed"])
     sp.add_argument("--json", action="store_true")
     sp.add_argument("--dry-run", action="store_true", help="accepted for symmetry; this command is read-only")
     return p
@@ -1104,10 +1280,12 @@ def run(args) -> int:
         out, text, n = cmd_audit(work, args.apps_dir, rate, args.seed, work.parent)
         print(text if n else "Nothing to audit: no auto-submitted applications without a post-submit review.", end="")
         print(f"(written to {posix_rel(out, work.parent)})")
-    elif cmd == "workday-account":
-        ok, text = cmd_workday_account(work, args.tenant, args.created, args.dry_run)
+    elif cmd in ("account", "workday-account"):
+        ok, text = cmd_account(work, args.site, args.created, args.dry_run)
         print(text)
         return 0 if ok else 6
+    elif cmd == "account-wall":
+        print(cmd_account_wall(work, args.target, args.url, args.dry_run))
     elif cmd == "efficiency":
         if args.days < 1:
             raise ToolError("--days must be at least 1")
@@ -1122,16 +1300,16 @@ def run(args) -> int:
             print(text, end="")
         else:
             print(f"(written to {posix_rel(out, work.parent)})")
-    elif cmd == "workday-accounts-needed":
-        needed = workday_accounts_needed(q.need_tab(_open_sheet(), "Jobs").rows, work)
+    elif cmd in ("accounts-needed", "workday-accounts-needed"):
+        needed = accounts_needed(q.need_tab(_open_sheet(), "Jobs").rows, work)
         if args.json:
             print(json.dumps(needed, ensure_ascii=False, indent=2))
         else:
             for t in needed:
                 pri = "-" if t["best_priority"] is None else t["best_priority"]
-                print(f"{t['tenant']:24} {t['jobs']:>3} jobs  pri {pri}  {t['company']}  {t['example_url']}")
+                print(f"{t['site']:24} {t['jobs']:>3} jobs  pri {pri}  {t['ats']}  {t['company']}  {t['example_url']}")
             if not needed:
-                print("No Workday account needed for any ready job.")
+                print("No account needed for any ready job.")
     else:
         _, text = cmd_presubmit(args.result, work, args.packet)
         print(text, end="")

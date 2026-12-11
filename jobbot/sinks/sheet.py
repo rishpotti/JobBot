@@ -16,7 +16,7 @@ JOBS_COLUMNS = [
     "must_haves", "nice_to_haves", "missing_reqs", "tailor_decision", "coverage",
     "resume_file", "cover_letter_file", "guard", "contact_plan", "applied_at",
     "apply_notes", "needs_human_reason", "confirmation", "record_file", "outcome",
-    "outcome_date", "my_notes", "rated_at", "hot", "hot_notified",
+    "outcome_date", "my_notes", "rated_at", "hot", "hot_notified", "source_url",
 ]
 SCRAPER_COLUMNS = JOBS_COLUMNS[: JOBS_COLUMNS.index("description") + 1]
 

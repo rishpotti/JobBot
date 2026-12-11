@@ -19,7 +19,7 @@ CHROME = "mcp__claude-in-chrome__"
 FREE_CHROME = {"tabs_context_mcp", "read_page", "find", "get_page_text"}
 COUNTED_CHROME = {"navigate", "form_input", "file_upload", "computer", "tabs_create_mcp", "tabs_close_mcp"}
 READONLY_COMPUTER = {"screenshot", "zoom"}
-APPLY_SUBS = {"check-url", "presubmit", "check", "workday-account"}
+APPLY_SUBS = {"check-url", "presubmit", "check", "account-wall"}
 CMD_RE = re.compile(
     r"^python -m scripts\.(apply_tools (?P<sub>[a-z][a-z-]*)|sheet (?P<sheet>add-question))(?P<rest>(?: .*)?)$", re.S)
 BAD_CHARS = set(";&|><`\n\r")
@@ -97,15 +97,13 @@ def check_command(cmd: str, cur: dict, jdir: Path, root: Path) -> tuple[bool, st
         return False, "--work-dir/--apps-dir are not allowed"
     if sub is not None:
         positional = [t for t in tokens if not t.startswith("--")]
-        if sub == "check-url":
+        if sub in ("check-url", "account-wall"):
             positional = positional[:1]
             if positional and positional[0] not in (jdir.name, safe_key(cur["job_key"]), cur["job_key"]) \
                     and not _inside(_resolve(positional[0], root), jdir):
-                return False, "check-url target is not the current job"
+                return False, "target is not the current job"
         else:
             for t in positional:
-                if sub == "workday-account" and not PATH_LIKE.search(t):
-                    continue
                 if (PATH_LIKE.search(t) or t.endswith((".json", ".md"))) and not _inside(_resolve(t, root), jdir):
                     return False, f"path {t!r} is outside the job dir"
     for t in tokens:

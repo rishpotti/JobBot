@@ -274,16 +274,17 @@ def test_weekly_audit_skill_and_script():
 
 def test_applier_never_creates_workday_accounts():
     text = (ROOT / ".claude" / "agents" / "applier.md").read_text(encoding="utf-8")
-    assert "workday account needed: <tenant>" in text
-    assert "workday sign-in: password not autofilled" in text
-    assert "generate" not in text.split("## Workday", 1)[1].lower()
+    assert "account needed: <id>" in text
+    assert "sign-in: password not autofilled" in text
+    assert "account-wall" in text
+    assert "generate" not in text.split("## Accounts and sign-in", 1)[1].lower()
     assert "--created" not in text
     batch = skill_path("apply-batch").read_text(encoding="utf-8")
-    assert "--skip-workday-without-account" in batch and "workday account needed" in batch
+    assert "--skip-without-account" in batch and "account needed" in batch and "Account site: X" in batch
 
 
-@pytest.mark.parametrize("flag", ["--skip-workday-without-account"])
+@pytest.mark.parametrize("flag", ["--skip-without-account", "--skip-workday-without-account"])
 def test_sheet_claim_has_flag(flag):
     from scripts import sheet
 
-    assert sheet.build_parser().parse_args(["claim", flag]).skip_workday_without_account is True
+    assert sheet.build_parser().parse_args(["claim", flag]).skip_without_account is True

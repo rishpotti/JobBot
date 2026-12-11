@@ -61,7 +61,7 @@ def test_prepare_writes_action_cap_per_ats(tmp_path):
     rep, text = prepare(tmp_path, {}, ats="workday", job_key="wd:1",
                         url="https://acme.wd5.myworkdayjobs.com/en-US/careers/job/x_R1")
     assert rep["action_cap"] == 70 and "- Action cap: 70" in text
-    assert "- Workday tenant: acme (account: none)" in text
+    assert "- Account site: acme (account: none)" in text
 
 
 def test_workday_never_auto_submits_even_if_configured(tmp_path):
@@ -100,17 +100,17 @@ def test_workday_account_ledger(tmp_path, capsys):
     assert run(tmp_path, "workday-account", "acme") == 6
     assert capsys.readouterr().out.strip() == "none"
     assert run(tmp_path, "workday-account", "acme", "--created", "--dry-run") == 0
-    assert not (tmp_path / "work" / "apply" / "workday_accounts.jsonl").exists()
+    assert not (tmp_path / "work" / "apply" / "accounts.jsonl").exists()
     assert run(tmp_path, "workday-account", "acme", "--created") == 0
     assert run(tmp_path, "workday-account", "ACME", "--created") == 0  # idempotent
-    lines = (tmp_path / "work" / "apply" / "workday_accounts.jsonl").read_text("utf-8").splitlines()
-    assert len(lines) == 1 and set(json.loads(lines[0])) == {"tenant", "created_at"}
+    lines = (tmp_path / "work" / "apply" / "accounts.jsonl").read_text("utf-8").splitlines()
+    assert len(lines) == 1 and set(json.loads(lines[0])) == {"site", "created_at"}
     capsys.readouterr()
     assert run(tmp_path, "workday-account", "acme") == 0
     assert capsys.readouterr().out.strip() == "exists"
     assert run(tmp_path, "workday-account", "bad tenant!") == 2
     _, text = prepare(tmp_path, {}, ats="workday", job_key="wd:3", url="https://acme.wd5.myworkdayjobs.com/x")
-    assert "- Workday tenant: acme (account: exists)" in text
+    assert "- Account site: acme (account: exists)" in text
 
 
 def test_check_uses_packet_action_cap(tmp_path):

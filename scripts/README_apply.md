@@ -79,31 +79,48 @@ bank, and re-run the row with `--job <key>`.
 `AUTO-SUBMIT AT RISK` for an ATS in `auto_submit_ats` with a critical error in a post-submit review: remove it from
 `auto_submit_ats` until fixed.
 
-**Workday.** `prepare` puts `Workday tenant: X (account: exists|none)` and an `Action cap` line (default 40, Workday 70,
-set under `action_cap` in `targets.yaml`) in the packet. The applier never creates a Workday account and never types a
-password (see "Workday accounts" below). Email verification during sign-in never happens in the browser
-(`mail.google.com` is always denied): the applier returns `awaiting_code`, the `/apply-batch` session reads the newest
-Workday email through the read-only Gmail connector tools and relays only the code or link back.
+**Accounts.** `prepare` puts `Account site: <id> (account: exists|none|not needed)` and an `Action cap` line (default 40,
+Workday 70, set under `action_cap` in `targets.yaml`) in the packet. The applier never creates an account and never types a
+password (see "Accounts" below). Workday is always supervised. Email verification during sign-in never happens in the
+browser (`mail.google.com` is always denied): the applier returns `awaiting_code`, the `/apply-batch` session reads the
+newest email from the site's ATS domain through the read-only Gmail connector tools and relays only the code or link back.
 
-### Workday accounts
+`prepare` refuses a job whose URL is on indeed.com (exit 2, `indeed link: ...`) and `claim` never returns such rows. They
+wait for `python -m scripts.backfill_text --resolve-links [--max N] [--max-minutes M] [--dry-run]` (run by
+`run_rating.ps1`, log prefix `links:`), which swaps Indeed/aggregator URLs for the company's own posting link when the
+job_key carries an ATS id (`workday:<tenant>:<REQ>`, `greenhouse:<id>`, `ashby:<uuid>`, `lever:<uuid>`) and the board is
+known from another row of the same company. Indeed itself is never fetched; the new link is verified through the ATS and
+must name the company. The old URL goes to the `source_url` column; status is never touched.
 
-Create Workday accounts yourself: open the job, make the account in Brave and let Brave save the password. Then click
-**Account created** next to the tenant in the dashboard's "Workday accounts needed" panel (live dashboard; or run
-`python -m scripts.apply_tools workday-account TENANT --created`). That records the tenant (tenant and date only) in
-`work/apply/workday_accounts.jsonl`. `python -m scripts.apply_tools workday-accounts-needed [--json]` lists the tenants of
-ready Workday jobs that still have no account (jobs waiting, best priority, an example link). `/apply-batch` claims with
-`--skip-workday-without-account`, and releases any Workday row whose packet says `account: none` back to ready without
+### Accounts
+
+Account site ids (`apply_tools.account_site`): Workday keeps the tenant (`nike`); iCIMS `icims:<subdomain>`; Taleo
+`taleo:<sub>`; Oracle Cloud HCM `oracle:<sub>`; SuccessFactors `sf:<company or host>`; UKG `ukg:<tenant>`; Dayforce
+`dayforce:<tenant>`; ADP `adp:<cid>`; Eightfold `eightfold:<company>`; big-tech single-account sites by domain
+(`amazon.jobs`, `microsoft.com`, `apple.com`, `google.com`, `metacareers.com`, `bytedance.com`, `lifeattiktok.com`,
+`gs.com`). Guest-apply ATSs (Greenhouse, Lever, Ashby, Workable, Breezy, JazzHR, BambooHR, Recruitee, Teamtailor,
+Jobvite, SmartRecruiters) need none. A site we did not predict is learned: when the applier meets a sign-in wall it runs
+`apply_tools account-wall <key> <url>`, which records it in `work/apply/account_walls.jsonl`, and stops `needs_human`
+with `account needed: <id>`.
+
+Create accounts yourself: open the job, make the account in Brave and let Brave save the password. Then click
+**Account created** in the dashboard's "Accounts needed" panel (live dashboard; or run
+`python -m scripts.apply_tools account SITE --created`; `workday-account` still works). That records the site id (id and
+date only) in `work/apply/accounts.jsonl`; the old `workday_accounts.jsonl` is still read.
+`python -m scripts.apply_tools accounts-needed [--json]` lists the sites of ready jobs that still have no account (jobs
+waiting, best priority, an example link). `/apply-batch` claims with `--skip-without-account` (alias
+`--skip-workday-without-account`), and releases any row whose packet says `account: none` back to ready without
 opening the browser.
 
-From the phone: after each rating run `python -m scripts.notify accounts` sends one push per tenant that needs an
-account (capped by `notify_max_per_run`; a tenant is pushed again only after 3 days). Turn on Brave Sync with passwords on
+From the phone: after each rating run `python -m scripts.notify accounts` sends one push per site that needs an
+account (capped by `notify_max_per_run`; a site is pushed again only after 3 days; the tap opens the job's posting URL as stored, and a Workday job that no longer exists is replaced by the tenant's next ready job; the "N more" summary is not repeated within 24 h; a failed push is retried once). Turn on Brave Sync with passwords on
 both phone and desktop, and make Brave the default mobile browser (or long-press the link, Open in Brave). Tap the
 push, create the account with Brave's suggested password, verify the email, then tap **Created**. That posts
-`created:<tenant>` to the ack topic, which is derived from your private topic (`NTFY_TOPIC` + `-ack`; never printed or
+`created:<site id>` to the ack topic, which is derived from your private topic (`NTFY_TOPIC` + `-ack`; never printed or
 logged). `python -m scripts.notify ack-poll` (run by the rating script and at the start of `/apply-batch`) records those
-replies in the ledger; replies for tenants never pushed are ignored.
+replies in the ledger; replies for sites never pushed are ignored.
 
-For a tenant with an account, unattended runs sign in only if the browser autofills the password;
+For a site with an account, unattended runs sign in only if the browser autofills the password;
 otherwise the row stops `needs_human` ("workday sign-in: password not autofilled").
 
 ## Efficiency and weekly audit
@@ -120,7 +137,7 @@ duration proxy). The "JobBot Weekly Audit" task (Sunday 10:00, `scripts/run_audi
 ## Applier guard hook
 `.claude/agents/applier.md` runs `python -m scripts.applier_guard` as a PreToolUse hook while the applier is active.
 `apply_tools prepare` writes `work/apply/current.json` (job dir, resume/cover paths, job URL, ATS, action cap). The guard
-fails closed (exit 2) and enforces: only single `apply_tools` (check-url, presubmit, check, workday-account) or
+fails closed (exit 2) and enforces: only single `apply_tools` (check-url, presubmit, check, account-wall) or
 `sheet add-question` commands with no chaining or redirection; Read/Write/Edit only inside the current job dir;
 browser URLs through `url_allowed`; `file_upload` only of the packet's resume/cover; the action cap (counted in
 `<job dir>/actions.count`); every other tool (Gmail, WebFetch, ...) blocked, and `mail.google.com` URLs denied. Decisions are logged to `guard.log`.
@@ -161,7 +178,7 @@ added by the next scraper run (or by `notify hot` itself).
 - **Mark applied**: only for applications you did by hand. Sets `applied`, `applied_at` now and adds `manual-apply:<date>` to `apply_notes` (also `python -m scripts.sheet mark-applied KEY`). Works from ready, manual, rated, new and needs_human.
 - **Not interested**: status `skip`, `fit_notes` prefixed `user: not interested` (also `sheet not-interested KEY`). Not allowed on applied rows.
 - **Undo** (shown after either action) puts the previous status, notes and applied_at back.
-- **Account created** (panel "Workday accounts needed", only shown when ready Workday jobs lack an account): records the tenant like `workday-account TENANT --created`; the tenant must be on the current list. The static page shows the list without the button, and nothing at all if the Sheet cannot be read for it.
+- **Account created** (panel "Accounts needed", only shown when ready jobs lack an account): records the site like `account SITE --created`; the site must be on the current list. The static page shows the list without the button, and nothing at all if the Sheet cannot be read for it.
 - **Start apply session** (header, 1-10 jobs, optional dry run) opens a new PowerShell window running `claude --chrome "/apply-batch <n>"`. That terminal is where you approve each submit; the dashboard never submits anything. Windows only.
 
 Safety: bad `Host` headers are rejected (DNS rebinding), actions are POST-only with a per-process random token and a same-origin check, and every action is appended to `logs/dashboard_actions.jsonl` with the prior values. The static `work/dashboard.html` stays read-only.

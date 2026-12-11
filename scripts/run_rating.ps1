@@ -111,6 +111,14 @@ if (-not $Dry) {
         } catch {
             Write-Log "WARNING: backfill_text failed: $($_.Exception.Message)"
         }
+        $linksMax = $(if ($Fresh) { 20 } else { 100 })
+        $linksMinutes = $(if ($Fresh) { 3 } else { 10 })   # Indeed/aggregator rows -> the company's own link
+        try {
+            & python -m scripts.backfill_text --resolve-links --max $linksMax --max-minutes $linksMinutes 2>&1 | ForEach-Object { Write-Log "links: $_" }
+            if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: backfill_text --resolve-links failed with exit $LASTEXITCODE" }
+        } catch {
+            Write-Log "WARNING: backfill_text --resolve-links failed: $($_.Exception.Message)"
+        }
         try {
             & python -m scripts.notify ack-poll 2>&1 | ForEach-Object { Write-Log "accounts: $_" }
             if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: notify ack-poll failed with exit $LASTEXITCODE" }

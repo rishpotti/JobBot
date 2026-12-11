@@ -36,6 +36,8 @@ class Resp:
 def env(tmp_path, monkeypatch):
     monkeypatch.setattr(notify, "WORK", tmp_path)
     monkeypatch.setenv("NTFY_TOPIC", TOPIC)
+    monkeypatch.setattr(notify, "workday_job_live", lambda url: True)  # no network
+    monkeypatch.setattr(notify, "RETRY_DELAY", 0)
     sent: list = []
 
     def fake_urlopen(req, timeout=0):
@@ -59,7 +61,7 @@ def test_push_payload(env, capsys):
     assert body["topic"] == TOPIC
     assert body["title"] == "Acme Caf Inc needs a Workday account"
     assert body["message"].startswith("2 job(s) waiting. Tap to open")
-    assert body["click"] == URL + "/apply"
+    assert body["click"] == URL  # the stored posting URL, no /apply
     act = body["actions"][0]
     assert act["action"] == "http" and act["method"] == "POST" and act["clear"] is True
     assert act["url"] == f"https://ntfy.sh/{TOPIC}-ack" and act["body"] == "created:acme"
@@ -67,16 +69,15 @@ def test_push_payload(env, capsys):
     assert TOPIC not in capsys.readouterr().out
 
 
-def test_apply_url_not_doubled_and_myworkdaysite():
-    assert notify.workday_apply_url(URL + "/apply") == URL + "/apply"
-    site = "https://wd1.myworkdaysite.com/en-US/recruiting/acme/Ext/job/X_R2"
-    assert notify.workday_apply_url(site) == site
-    assert notify.workday_apply_url("https://www.indeed.com/viewjob?jk=1") is None
+def test_click_target_is_the_stored_url():
+    assert notify.click_target(URL) == URL
+    assert notify.click_target("javascript:alert(1)") is None
+    assert notify.click_target("") is None
 
 
-def test_non_workday_skipped(env):
-    res = notify.notify_accounts([need(url="https://indeed.com/viewjob?jk=1")], TOPIC, 5, now=NOW)
-    assert res["pushed"] == 0 and res["skipped_non_workday"] == 1 and not env
+def test_non_http_skipped(env):
+    res = notify.notify_accounts([need(url="ftp://x.test/1")], TOPIC, 5, now=NOW)
+    assert res["pushed"] == 0 and res["skipped"] == 1 and not env
 
 
 def test_state_and_repush_after_3_days(env):
@@ -93,7 +94,7 @@ def test_cap_and_summary(env):
     res = notify.notify_accounts(needed, TOPIC, 2, now=NOW)
     assert res["pushed"] == 2 and res["summary_push"] is True
     assert len(env) == 3
-    assert json.loads(env[2].data)["message"] == "2 more companies need a Workday account"
+    assert json.loads(env[2].data)["message"] == "2 more companies need an account"
     assert set(notify.load_account_state()["tenants"]) == {"t0", "t1"}
 
 
@@ -125,7 +126,7 @@ def test_ack_poll_accepts_pushed_only(env, monkeypatch, capsys):
     monkeypatch.setattr(notify.urllib.request, "urlopen", fake)
     res = notify.ack_poll(TOPIC)
     assert res["recorded"] == ["acme"] and res["ignored"] == 3
-    assert seen[0] == f"https://ntfy.sh/{TOPIC}-ack/json?poll=1&since=7d"
+    assert seen[0] == f"https://ntfy.sh/{TOPIC}-ack/json?poll=1&since=168h"
     assert at.workday_accounts(notify.WORK) == {"acme"}
     out = capsys.readouterr().out
     assert "account recorded: acme" in out and TOPIC not in out
@@ -165,7 +166,7 @@ def test_no_topic_noop(monkeypatch, capsys):
 def test_accounts_main_uses_needed(env, monkeypatch, capsys):
     monkeypatch.setattr(notify.config, "load_env", lambda: None)
     monkeypatch.setattr(notify.q, "need_tab", lambda sh, name: type("T", (), {"rows": []})())
-    monkeypatch.setattr(at, "workday_accounts_needed", lambda rows, work: [need()])
+    monkeypatch.setattr(at, "accounts_needed", lambda rows, work: [need()])
     assert notify.main(["accounts", "--max", "1"], sh=object()) == 0
     assert "pushed 1" in capsys.readouterr().out
 
