@@ -48,7 +48,7 @@ KNOWN_ATS_DOMAINS = (
     "jazzhr.com", "applytojob.com", "rippling.com", "dover.com", "wellfound.com", "ycombinator.com",
     "workatastartup.com",
 )
-GMAIL_HOST = "mail.google.com"
+MAIL_HOST = "mail.google.com"  # always denied in the browser
 SECOND_LEVEL = {"co", "com", "org", "gov", "ac", "net", "edu"}
 STATUSES = ("applied", "needs_human", "dry_done", "awaiting_go")
 SOURCES = ("profile", "answer_bank", "rish", "resume", "generated")
@@ -135,12 +135,8 @@ def url_allowed(url: str, job_url: str, ats: str) -> tuple[bool, str]:
         return False, "numeric host is not allowed"
     if _under(host, "linkedin.com"):
         return False, "linkedin.com is never allowed"
-    if host == GMAIL_HOST:
-        if str(ats).strip().lower() != "workday":
-            return False, "mail.google.com is only allowed for workday"
-        if parsed.path != "/mail" and not parsed.path.startswith("/mail/"):
-            return False, "mail.google.com is only allowed under /mail/"
-        return True, "gmail allowed for workday verification codes"
+    if _under(host, MAIL_HOST):
+        return False, "mail is read by the supervisor via the Gmail connector, never in the browser"
     job_host = _host(job_url)
     if job_host and registrable(host) == registrable(job_host):
         return True, "same domain as the job posting"
@@ -153,8 +149,6 @@ def url_allowed(url: str, job_url: str, ats: str) -> tuple[bool, str]:
 def allowed_domains(job_url: str, ats: str) -> list[str]:
     out = [registrable(_host(job_url))] if _host(job_url) else []
     out += [d for d in KNOWN_ATS_DOMAINS if d not in out]
-    if str(ats).strip().lower() == "workday":
-        out.append(GMAIL_HOST + " (search from:myworkday for a verification code only)")
     return out
 
 

@@ -54,7 +54,7 @@ JOB = "https://careers.acme.com/jobs/1"
     ("https://greenhouse.io@evil.com/x", "greenhouse", False),
     ("https://www.linkedin.com/jobs/view/1", "greenhouse", False),
     ("https://linkedin.com/x", "greenhouse", False),
-    ("https://mail.google.com/mail/u/0/#search", "workday", True),
+    ("https://mail.google.com/mail/u/0/#search", "workday", False),
     ("https://mail.google.com/mail/u/0/", "greenhouse", False),
     ("https://google.com/", "workday", False),
     ("javascript:alert(1)", "greenhouse", False),
@@ -494,11 +494,17 @@ def test_url_allowed_normalizes_real_hosts(url):
     assert at.url_allowed(url, JOB, "greenhouse")[0] is True
 
 
-def test_gmail_only_under_mail_path_for_workday():
-    assert at.url_allowed("https://mail.google.com/mail/u/0/", JOB, "workday")[0]
-    assert not at.url_allowed("https://mail.google.com/", JOB, "workday")[0]
-    assert not at.url_allowed("https://mail.google.com/mailer/x", JOB, "workday")[0]
-    assert not at.url_allowed("https://mail.google.com/mail/u/0/", JOB, "greenhouse")[0]
+def test_gmail_denied_in_browser_for_every_ats():
+    for ats in ("workday", "greenhouse", "lever", ""):
+        for url in ("https://mail.google.com/mail/u/0/", "https://mail.google.com/", "https://mail.google.com/mailer/x"):
+            ok, why = at.url_allowed(url, JOB, ats)
+            assert not ok and "Gmail connector" in why
+    # even when the job itself is hosted on that host
+    assert not at.url_allowed("https://mail.google.com/mail/u/0/", "https://mail.google.com/x", "workday")[0]
+
+
+def test_allowed_domains_has_no_mail_entry_for_workday():
+    assert not any("mail" in d for d in at.allowed_domains(JOB, "workday"))
 
 
 def test_safe_key_has_no_collisions_and_is_short():

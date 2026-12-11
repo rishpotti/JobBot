@@ -83,8 +83,9 @@ bank, and re-run the row with `--job <key>`.
 set under `action_cap` in `targets.yaml`) in the packet. For a new tenant the applier creates an account with the profile
 email; Chrome's password manager generates and saves the password (the bot never types, sees or stores one) and the
 tenant is recorded in `work/apply/workday_accounts.jsonl` (tenant and date only) via
-`python -m scripts.apply_tools workday-account TENANT --created`. Email verification opens one Gmail search tab
-(`from:myworkday newer_than:1h`), reads the newest message's code or link and closes it. If Chrome does not offer to save
+`python -m scripts.apply_tools workday-account TENANT --created`. Email verification never happens in the browser
+(`mail.google.com` is always denied): the applier returns `awaiting_code`, the `/apply-batch` session reads the newest
+Workday email through the read-only Gmail connector tools and relays only the code or link back. If Chrome does not offer to save
 the password, or sign-in needs a password it cannot autofill, the row stops `needs_human` ("workday sign-in"); sign in
 yourself once and re-run it.
 
@@ -94,7 +95,7 @@ yourself once and re-run it.
 fails closed (exit 2) and enforces: only single `apply_tools` (check-url, presubmit, check, workday-account) or
 `sheet add-question` commands with no chaining or redirection; Read/Write/Edit only inside the current job dir;
 browser URLs through `url_allowed`; `file_upload` only of the packet's resume/cover; the action cap (counted in
-`<job dir>/actions.count`); every other tool (Gmail, WebFetch, ...) blocked. Decisions are logged to `guard.log`.
+`<job dir>/actions.count`); every other tool (Gmail, WebFetch, ...) blocked, and `mail.google.com` URLs denied. Decisions are logged to `guard.log`.
 It cannot see what a click does: clicking a link to another site, or clicking Submit early, is not caught. Also restrict
 the Claude in Chrome extension's site permissions to the job and ATS domains. Run from the repo root so `-m` resolves
 (a failed import exits 1, which does not block).
