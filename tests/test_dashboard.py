@@ -319,3 +319,42 @@ def test_apply_not_windows_is_501(served, monkeypatch):
 def test_static_page_has_no_actions():
     page = dash.render(dash.collect(seeded(), TODAY))
     assert "data-act" not in page and "Start apply session" not in page
+
+
+WD_URL = "https://acme.wd5.myworkdayjobs.com/en-US/c/job/1"
+
+
+def test_workday_panel_static_and_hidden_when_empty(tmp_path):
+    sh = FakeSheet()
+    sh.add("Jobs", **job("w1", ats="workday", url=WD_URL, company="Acme"))
+    d = dash.collect(sh, TODAY, work=tmp_path / "work")
+    assert [t["tenant"] for t in d["workday_needed"]] == ["acme"]
+    page = dash.render(d)
+    assert "Workday accounts needed" in page and "open job" in page and "Account created" not in page
+    assert "Workday accounts needed" not in dash.render(dash.collect(FakeSheet(), TODAY, work=tmp_path / "work"))
+    (tmp_path / "work" / "apply").mkdir(parents=True)
+    (tmp_path / "work" / "apply" / "workday_accounts.jsonl").write_text('{"tenant": "acme"}\n', encoding="utf-8")
+    assert dash.collect(sh, TODAY, work=tmp_path / "work")["workday_needed"] == []
+
+
+def test_workday_panel_survives_failure(monkeypatch):
+    monkeypatch.setattr(dash.apply_tools, "workday_accounts_needed", lambda *a: 1 / 0)
+    assert dash.workday_needed([{"status": "ready"}]) == []
+
+
+def test_workday_account_button_and_action(served, tmp_path):
+    sh, call, _, _ = served
+    sh.add("Jobs", **job("wd1", ats="workday", url=WD_URL, company="Acme"))
+    page = call("GET")[1].decode()
+    assert 'data-tenant="acme"' in page and "Account created" in page
+    assert post(call, {"action": "workday_account", "tenant": "nope"})[0] == 409
+    assert post(call, {"action": "workday_account"})[0] == 400
+    assert post(call, {"action": "workday_account", "tenant": "acme"}, token="wrong")[0] == 403
+    assert not (tmp_path / "work" / "apply" / "workday_accounts.jsonl").exists()
+    status, body = post(call, {"action": "workday_account", "tenant": "ACME"})
+    assert status == 200 and body["tenant"] == "acme"
+    assert '"acme"' in (tmp_path / "work" / "apply" / "workday_accounts.jsonl").read_text(encoding="utf-8")
+    logged = [json.loads(x) for x in (tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert logged[-1]["action"] == "workday_account" and logged[-1]["tenant"] == "acme"
+    assert post(call, {"action": "workday_account", "tenant": "acme"})[0] == 409  # no longer needed
+    assert 'data-tenant="acme"' not in call("GET")[1].decode()

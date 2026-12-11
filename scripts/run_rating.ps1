@@ -111,6 +111,12 @@ if (-not $Dry) {
         } catch {
             Write-Log "WARNING: backfill_text failed: $($_.Exception.Message)"
         }
+        try {
+            & python -m scripts.notify ack-poll 2>&1 | ForEach-Object { Write-Log "accounts: $_" }
+            if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: notify ack-poll failed with exit $LASTEXITCODE" }
+        } catch {
+            Write-Log "WARNING: notify ack-poll failed: $($_.Exception.Message)"
+        }
     }
 }
 for ($chunk = 1; $chunk -le $MaxChunks; $chunk++) {
@@ -228,6 +234,19 @@ if ($status -ne 'ok') {
     break
 }
 if ($nothingLeft) { Write-Log "stopping: nothing left to rate"; break }
+}
+
+# ---- Workday account pushes (live runs only, never while paused; a failure only logs a warning) ----
+if (-not $Dry) {
+    & python -m scripts.pause check 2>&1 | ForEach-Object { Write-Log "pause: $_" }
+    if ($LASTEXITCODE -ne 10) {
+        try {
+            & python -m scripts.notify accounts 2>&1 | ForEach-Object { Write-Log "accounts: $_" }
+            if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: notify accounts failed with exit $LASTEXITCODE" }
+        } catch {
+            Write-Log "WARNING: notify accounts failed: $($_.Exception.Message)"
+        }
+    }
 }
 
 } finally {

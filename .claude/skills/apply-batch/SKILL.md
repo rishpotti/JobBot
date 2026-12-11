@@ -2,7 +2,7 @@
 name: apply-batch
 description: Supervised application session. Claims ready jobs, has the applier subagent fill each form in Chrome, asks Rish before every submit, and records results. Interactive (claude --chrome); pass "dry" for a rehearsal that never submits.
 argument-hint: "N [--ats X] [--job KEY] [dry]"
-allowed-tools: Bash(python -m scripts.sheet *) Bash(python -m scripts.apply_tools *) PowerShell(python -m scripts.sheet *) PowerShell(python -m scripts.apply_tools *) Read Agent SendMessage mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread mcp__claude_ai_Gmail__get_message
+allowed-tools: Bash(python -m scripts.sheet *) Bash(python -m scripts.apply_tools *) PowerShell(python -m scripts.sheet *) PowerShell(python -m scripts.apply_tools *) Bash(python -m scripts.notify ack-poll*) PowerShell(python -m scripts.notify ack-poll*) Read Agent SendMessage mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread mcp__claude_ai_Gmail__get_message
 model: haiku
 ---
 
@@ -16,15 +16,21 @@ names. Run every command as its own tool call (one `python -m scripts...` per ca
 If a step fails with a usage-limit error, or 3 jobs in a row end `needs_human` from tool failures (not from the form),
 stop the whole batch and go to step 3.
 
-1. `python -m scripts.sheet reclaim DRY` (the only place that reclaims: rows `applying` for over 12h go back to ready, or to
+1. `python -m scripts.notify ack-poll DRY` (records "Created" taps from the phone for Workday accounts; a no-op without
+   a topic), then `python -m scripts.sheet reclaim DRY` (the only place that reclaims: rows `applying` for over 12h go back to ready, or to
    needs_human when no claim stamp or `work/apply/<key>/` files exist), then `python -m scripts.sheet expire --limit 150 DRY`.
 2. Repeat up to N times (with `--job KEY`, once):
-   a. `python -m scripts.sheet claim [--ats X] [--job-key KEY] DRY --out work/apply/claim.json`. Exit 3 means nothing
-      is left: leave the loop. In a dry rehearsal nothing is claimed in the Sheet, so also pass
+   a. `python -m scripts.sheet claim [--ats X] [--job-key KEY] --skip-workday-without-account DRY --out work/apply/claim.json`
+      (omit the flag only with `--job-key`). Exit 3 means nothing is left: leave the loop. In a dry rehearsal nothing is claimed in the Sheet, so also pass
       `--exclude KEY1 KEY2 ...` with every job_key already handled this session, or it returns the same top row again.
    b. `python -m scripts.apply_tools prepare work/apply/claim.json [--allow-example] DRY`. It prints one JSON line
       `{"job_key","packet","resume","auto_submit","dir"}`. On non-zero exit run
       `python -m scripts.sheet finish KEY --status needs_human --reason "<error>" DRY` and continue with the next job.
+      Workday account check (before dispatching): if the packet (`work/apply/<safe_key>/packet.md`) has
+      `Workday tenant: X (account: none)`, do NOT dispatch an applier and do not open the browser. Run
+      `python -m scripts.sheet release KEY --note "workday account needed: X" DRY` (back to ready), add KEY to the
+      exclude list (pass it in `--exclude` on every later claim this session), and continue with the next job. Rish
+      creates Workday accounts himself and marks them on the dashboard.
    c. Dispatch a fresh `applier` subagent (Agent tool, model `haiku`). Prompt:
       "Apply using packet <packet path>. Mode: <live|dry>." Remember the agent id from the result.
    d. Read the applier's last line `APPLY_RESULT: {...}` and act on `status`:
@@ -42,7 +48,7 @@ stop the whole batch and go to step 3.
         Then, live: on go SendMessage "go" to the same applier and handle its new `APPLY_RESULT`; on skip run
         `python -m scripts.sheet release KEY` (back to ready) or finish as `needs_human` with Rish's reason.
         Dry: SendMessage "close" to the applier, then do the `dry_done` record/finish below.
-      - `awaiting_code` (Workday email verification; never record or finish on this status): this session reads the
+      - `awaiting_code` (Workday email verification during SIGN-IN only; never record or finish on this status): this session reads the
         email, READ ONLY, with `mcp__claude_ai_Gmail__search_threads`, query like
         `from:(myworkday.com OR workday.com) newer_than:30m` (add the tenant or company name if helpful). Open only the
         newest matching thread or message (`get_thread` / `get_message`). Accept it only if the sender domain ends in

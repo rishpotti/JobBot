@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-SKILLS = ["rate-jobs", "tailor-resume", "apply-batch", "find-contacts", "outreach-drafts"]
+SKILLS = ["rate-jobs", "tailor-resume", "apply-batch", "find-contacts", "outreach-drafts", "weekly-audit"]
 CMD_RE = re.compile(r"python -m scripts\.(\w+)((?: [a-z][a-z-]*)?)")
 
 

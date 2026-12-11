@@ -11,6 +11,8 @@ Deterministic glue for the supervised /apply-batch session. No LLM calls; the ap
     python -m scripts.apply_tools scorecard [--min-n 10] [--min-accuracy 0.95] [--json]
     python -m scripts.apply_tools audit [--rate R] [--seed S]
     python -m scripts.apply_tools workday-account TENANT [--created] [--dry-run]
+    python -m scripts.apply_tools efficiency [--days 14] [--out work/apply/efficiency.md] [--dry-run]
+    python -m scripts.apply_tools workday-accounts-needed [--json]
 
 Files: work/apply/<safe_key>/{claim.json, packet.md, result.json, presubmit.md}; records go to
 applications/<safe_key>.md (work/applications_dry/ with --dry-run).
@@ -239,18 +241,47 @@ def _ledger(work: Path) -> Path:
     return work / "apply" / ACCOUNTS_LEDGER
 
 
-def workday_account_exists(work: Path, tenant: str) -> bool:
+def workday_accounts(work: Path) -> set[str]:
+    """Tenants with a ledger entry (lowercase)."""
     path = _ledger(work)
-    if not tenant or not path.is_file():
-        return False
+    out: set[str] = set()
+    if not path.is_file():
+        return out
     for ln in path.read_text(encoding="utf-8").splitlines():
         try:
             rec = json.loads(ln)
         except json.JSONDecodeError:
             continue
-        if isinstance(rec, dict) and str(rec.get("tenant", "")).lower() == tenant.lower():
-            return True
-    return False
+        if isinstance(rec, dict) and str(rec.get("tenant", "")).strip():
+            out.add(str(rec["tenant"]).strip().lower())
+    return out
+
+
+def workday_account_exists(work: Path, tenant: str) -> bool:
+    return bool(tenant) and tenant.lower() in workday_accounts(work)
+
+
+def workday_accounts_needed(rows: list[dict], work: Path) -> list[dict]:
+    """Tenants of ready Workday rows with no ledger entry: tenant, company, jobs, best_priority, example_url.
+    Sorted by number of waiting jobs, then best priority. Pure: `rows` are Jobs rows already read."""
+    have = workday_accounts(work)
+    groups: dict[str, list[dict]] = {}
+    for r in rows:
+        if str(r.get("status", "")).strip().lower() != "ready" or str(r.get("ats", "")).strip().lower() != "workday":
+            continue
+        tenant = workday_tenant(str(r.get("url", "")))
+        if tenant and tenant not in have:
+            groups.setdefault(tenant, []).append(r)
+    out = []
+    for tenant, rs in groups.items():
+        rs = sorted(rs, key=lambda r: -(q.num(r.get("priority")) if q.num(r.get("priority")) is not None
+                                        else float("-inf")))
+        pri = q.num(rs[0].get("priority"))
+        out.append({"tenant": tenant, "company": one_line(rs[0].get("company")), "jobs": len(rs),
+                    "best_priority": pri, "example_url": str(rs[0].get("url", ""))})
+    out.sort(key=lambda t: (-t["jobs"], -(t["best_priority"] if t["best_priority"] is not None else float("-inf")),
+                            t["tenant"]))
+    return out
 
 
 def cmd_workday_account(work: Path, tenant: str, created: bool, dry: bool) -> tuple[bool, str]:
@@ -841,6 +872,136 @@ def cmd_audit(work: Path, apps_dir: Path, rate: float, seed: int | None, root: P
     return out, text, n
 
 
+# ── efficiency report (from guard.log + result.json) ─────────────────────────
+
+ACTING = {"navigate", "click", "type", "form_input", "upload"}
+READS = {"read_page", "get_page_text"}
+BROWSER = ACTING | READS | {"find", "screenshot", "tabs"}
+
+
+def _guard_action(rec: dict) -> str:
+    """The logged `action`; older log lines (no action field) are classified from the tool name."""
+    act = rec.get("action")
+    if isinstance(act, str) and act:
+        return act
+    from scripts.applier_guard import CHROME, CHROME_ACTIONS
+
+    tool = str(rec.get("tool", ""))
+    if tool.startswith(CHROME):
+        return CHROME_ACTIONS.get(tool[len(CHROME):], "other")
+    return {"Bash": "bash", "PowerShell": "bash", "Read": "read", "Write": "write", "Edit": "write"}.get(tool, "other")
+
+
+def job_efficiency(jdir: Path) -> dict | None:
+    """Metrics for one job dir from guard.log (+ result.json); None when there is no usable log."""
+    log = jdir / "guard.log"
+    if not log.is_file():
+        return None
+    recs: list[tuple[datetime, dict]] = []
+    for ln in log.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            rec = json.loads(ln)
+        except json.JSONDecodeError:
+            continue
+        ts = q.parse_ts(rec.get("ts")) if isinstance(rec, dict) else None
+        if ts is not None:
+            recs.append((ts, rec))
+    if not recs:
+        return None
+    result, claim = _read_opt(jdir / "result.json"), _read_opt(jdir / "claim.json")
+    calls = browser = denied = shots = reads = rereads = 0
+    cap_hit = False
+    read_since_act = False
+    gaps: list[tuple[float, str]] = []
+    prev_ts = None
+    for i, (ts, rec) in enumerate(recs):
+        act = _guard_action(rec)
+        allowed = rec.get("decision") == "allow"
+        calls += 1
+        if not allowed:
+            denied += 1
+            if "action cap" in str(rec.get("reason", "")):
+                cap_hit = True
+        if i > 0:
+            gaps.append(((ts - prev_ts).total_seconds(), act))
+        prev_ts = ts
+        if act in BROWSER and allowed:
+            browser += act in ACTING
+        if act == "screenshot":
+            shots += 1
+        if act in READS:
+            reads += act == "read_page"
+            if read_since_act:
+                rereads += 1
+            read_since_act = True
+        elif act in ACTING:
+            read_since_act = False
+    gaps.sort(key=lambda g: -g[0])
+    return {"job": jdir.name, "ats": str(result.get("ats") or claim.get("ats") or "(unknown)").lower() or "(unknown)",
+            "calls": calls, "browser_actions": browser, "wall_s": int((recs[-1][0] - recs[0][0]).total_seconds()),
+            "denied": denied, "screenshots": shots, "read_pages": reads, "rereads": rereads,
+            "longest_gaps": [(int(s), a) for s, a in gaps[:3]], "last_ts": recs[-1][0],
+            "status": str(result.get("status") or "(no result)"), "reason": one_line(result.get("reason", ""), 80),
+            "result_actions": result.get("actions"), "cap_hit": cap_hit}
+
+
+def _med(values: list) -> str:
+    import statistics
+
+    vals = [v for v in values if isinstance(v, (int, float))]
+    return f"{statistics.median(vals):g}" if vals else "n/a"
+
+
+def cmd_efficiency(work: Path, days: int, out: Path | None, now: datetime | None = None) -> tuple[str, dict]:
+    """Deterministic markdown report over work/apply/*/guard.log in the window. Writes `out` when given."""
+    now = now or q.now()
+    cutoff = now.timestamp() - days * 86400
+    jobs = []
+    for d in sorted((work / "apply").glob("*/")):
+        m = job_efficiency(d) if d.is_dir() else None
+        if m and m["last_ts"].timestamp() >= cutoff:
+            jobs.append(m)
+    by_ats: dict[str, list[dict]] = {}
+    for m in jobs:
+        by_ats.setdefault(m["ats"], []).append(m)
+    L = [f"# Applier efficiency (last {days} days)", "",
+         f"Jobs with a guard log: {len(jobs)}. Wall time is first to last guard.log line "
+         "(a duration proxy: the hook sees calls, not durations).", "", "## Per job", ""]
+    if jobs:
+        L += ["| job | ats | calls | browser | wall s | denied | shots | read_page | re-reads "
+              "| longest gaps (s, next call) | ended |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+        for m in sorted(jobs, key=lambda m: m["last_ts"]):
+            gaps = ", ".join(f"{s} ({a})" for s, a in m["longest_gaps"]) or "-"
+            end = (m["status"] + (f": {m['reason']}" if m["reason"] else "")
+                   + (" [action cap hit]" if m["cap_hit"] else ""))
+            L.append(f"| {m['job']} | {m['ats']} | {m['calls']} | {m['browser_actions']} | {m['wall_s']} | "
+                     f"{m['denied']} | {m['screenshots']} | {m['read_pages']} | {m['rereads']} | {gaps} | "
+                     f"{end.replace('|', '/')} |")
+    else:
+        L.append("No guard logs in the window.")
+    L += ["", "## Per ATS (medians)", ""]
+    if by_ats:
+        L += ["| ats | jobs | calls | browser | wall s | denied | shots | read_page | re-reads | cap hits "
+              "| top stop reasons |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+        for ats, ms in sorted(by_ats.items()):
+            reasons: dict[str, int] = {}
+            for m in ms:
+                if m["status"] != "applied" and m["reason"]:
+                    reasons[m["reason"]] = reasons.get(m["reason"], 0) + 1
+            top = "; ".join(f"{k} ({v})" for k, v in sorted(reasons.items(), key=lambda x: (-x[1], x[0]))[:3]) or "-"
+            L.append(f"| {ats} | {len(ms)} | " + " | ".join(_med([m[k] for m in ms]) for k in (
+                "calls", "browser_actions", "wall_s", "denied", "screenshots", "read_pages", "rereads"))
+                + f" | {sum(m['cap_hit'] for m in ms)} | {top.replace('|', '/')} |")
+    text = "\n".join(L) + "\n"
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+    summary = {"jobs": len(jobs), "ats": len(by_ats), "denied": sum(m["denied"] for m in jobs),
+               "rereads": sum(m["rereads"] for m in jobs), "cap_hits": sum(m["cap_hit"] for m in jobs),
+               "median_wall_s": _med([m["wall_s"] for m in jobs])}
+    return text, summary
+
+
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
 def build_parser() -> argparse.ArgumentParser:
@@ -886,7 +1047,22 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("tenant")
     sp.add_argument("--created", action="store_true", help="record that an account was created for the tenant")
     sp.add_argument("--dry-run", action="store_true")
+    sp = sub.add_parser("efficiency")
+    sp.add_argument("--days", type=int, default=14)
+    sp.add_argument("--out", type=Path, default=None, help="default: <work>/apply/efficiency.md")
+    sp.add_argument("--dry-run", action="store_true", help="print the report; write nothing")
+    sp = sub.add_parser("workday-accounts-needed")
+    sp.add_argument("--json", action="store_true")
+    sp.add_argument("--dry-run", action="store_true", help="accepted for symmetry; this command is read-only")
     return p
+
+
+def _open_sheet():
+    from jobbot import config
+    from jobbot.sinks.sheet import open_sheet
+
+    config.load_env()
+    return open_sheet()
 
 
 def _targets() -> dict:
@@ -932,6 +1108,30 @@ def run(args) -> int:
         ok, text = cmd_workday_account(work, args.tenant, args.created, args.dry_run)
         print(text)
         return 0 if ok else 6
+    elif cmd == "efficiency":
+        if args.days < 1:
+            raise ToolError("--days must be at least 1")
+        out = args.out or work / "apply" / "efficiency.md"
+        if not out.is_absolute():
+            out = work.parent / out
+        text, s = cmd_efficiency(work, args.days, None if args.dry_run else out)
+        print(f"{'[dry-run] ' if args.dry_run else ''}efficiency, last {args.days} days: {s['jobs']} jobs across "
+              f"{s['ats']} ATS; median wall {s['median_wall_s']}s; denied calls {s['denied']}; re-reads "
+              f"{s['rereads']}; action-cap hits {s['cap_hits']}")
+        if args.dry_run:
+            print(text, end="")
+        else:
+            print(f"(written to {posix_rel(out, work.parent)})")
+    elif cmd == "workday-accounts-needed":
+        needed = workday_accounts_needed(q.need_tab(_open_sheet(), "Jobs").rows, work)
+        if args.json:
+            print(json.dumps(needed, ensure_ascii=False, indent=2))
+        else:
+            for t in needed:
+                pri = "-" if t["best_priority"] is None else t["best_priority"]
+                print(f"{t['tenant']:24} {t['jobs']:>3} jobs  pri {pri}  {t['company']}  {t['example_url']}")
+            if not needed:
+                print("No Workday account needed for any ready job.")
     else:
         _, text = cmd_presubmit(args.result, work, args.packet)
         print(text, end="")

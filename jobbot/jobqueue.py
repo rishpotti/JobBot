@@ -905,9 +905,12 @@ def _claim_time(notes) -> datetime | None:
 
 
 def claim(sh, ats: str | None, dry_run: bool, targets: dict | None = None, job_key: str | None = None,
-          exclude: list[str] | None = None) -> dict | None:
+          exclude: list[str] | None = None, skip_workday_without_account: bool = False,
+          work: Path | None = None) -> dict | None:
     """Claims the best ready row (or the row `job_key`). A dry run with job_key returns any non-applied row.
-    `exclude`: job_keys never returned (a dry run changes nothing, so it would hand back the same top row)."""
+    `exclude`: job_keys never returned (a dry run changes nothing, so it would hand back the same top row).
+    `skip_workday_without_account`: ready Workday rows whose tenant has no entry in the accounts ledger
+    (work/apply/workday_accounts.jsonl) are not returned."""
     targets = targets or get_targets()
     at = now()
     jobs = need_tab(sh, "Jobs")  # fresh read just before choosing
@@ -936,6 +939,12 @@ def claim(sh, ats: str | None, dry_run: bool, targets: dict | None = None, job_k
             return None
     else:
         skip = set(exclude or [])
+        if skip_workday_without_account:
+            from scripts import apply_tools as wd_tools  # lazy: apply_tools imports this module
+
+            have = wd_tools.workday_accounts(work or ROOT / "work")
+            skip |= {r["job_key"] for r in jobs.rows if str(r.get("ats", "")).strip().lower() == "workday"
+                     and wd_tools.workday_tenant(str(r.get("url", ""))) not in have}
         row = pick_claim([r for r in jobs.rows if r["job_key"] not in skip], ats, applied_counts(sh, at),
                          targets["per_company_per_30d"], targets)
     if row is None:

@@ -10,8 +10,10 @@
   Daily start time of the contacts task, default 07:15 (local time).
 .PARAMETER FreshAt
   Start of the fresh-rating window, default 08:00; it repeats every 2 hours for 14 hours (last run 22:00).
+.PARAMETER AuditAt
+  Sunday start time of the "JobBot Weekly Audit" task, default 10:00 (local time).
 .PARAMETER CandidateDir
-  Passed to run_rating.ps1 and run_contacts.ps1 as -CandidateDir.
+  Passed to run_rating.ps1, run_contacts.ps1 and run_audit.ps1 as -CandidateDir.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -19,6 +21,7 @@ param(
     [string]$At = '06:30',
     [string]$ContactsAt = '07:15',
     [string]$FreshAt = '08:00',
+    [string]$AuditAt = '10:00',
     [string]$CandidateDir = ''
 )
 
@@ -31,7 +34,9 @@ $Tasks = @(
        Description = 'JobBot: find alumni contacts and draft outreach (claude -p /find-contacts)' },
     @{ Name = 'JobBot Fresh Rating'; Script = 'run_rating.ps1'; Time = $FreshAt; ExtraArgs = '-Fresh'
        RepeatHours = 2; DurationHours = 14
-       Description = 'JobBot: rate brand-new postings every 2 hours, 08:00-22:00 (claude -p "/rate-jobs fresh")' }
+       Description = 'JobBot: rate brand-new postings every 2 hours, 08:00-22:00 (claude -p "/rate-jobs fresh")' },
+    @{ Name = 'JobBot Weekly Audit'; Script = 'run_audit.ps1'; Time = $AuditAt; Weekly = 'Sunday'
+       Description = 'JobBot: weekly review of applier efficiency and a ratings sample, proposals only (claude -p /weekly-audit)' }
 )
 
 if ($Uninstall) {
@@ -61,7 +66,8 @@ foreach ($t in $Tasks) {
     if ($CandidateDir) { $taskArgs += " -CandidateDir `"$CandidateDir`"" }
 
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $taskArgs -WorkingDirectory $Repo
-    $trigger = New-ScheduledTaskTrigger -Daily -At $t.Time
+    $trigger = if ($t.Weekly) { New-ScheduledTaskTrigger -Weekly -DaysOfWeek $t.Weekly -At $t.Time }
+               else { New-ScheduledTaskTrigger -Daily -At $t.Time }
     if ($t.RepeatHours) {  # repeat every N hours for the day's window (the repetition comes from a Once trigger)
         $rep = New-ScheduledTaskTrigger -Once -At $t.Time -RepetitionInterval (New-TimeSpan -Hours $t.RepeatHours) `
             -RepetitionDuration (New-TimeSpan -Hours $t.DurationHours)
@@ -74,7 +80,7 @@ foreach ($t in $Tasks) {
     if ($PSCmdlet.ShouldProcess($TaskName, "Register-ScheduledTask daily at $($t.Time)")) {
         Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
             -Principal $principal -Description $t.Description -Force | Out-Null
-        Write-Host "Registered '$TaskName': daily at $($t.Time), wake to run, run as soon as possible if missed,"
+        Write-Host "Registered '$TaskName': $(if ($t.Weekly) { 'weekly on ' + $t.Weekly } else { 'daily' }) at $($t.Time), wake to run, run as soon as possible if missed,"
         Write-Host "interactive logon only ($user), start in $Repo."
         Write-Host "Command: powershell.exe $taskArgs"
     }

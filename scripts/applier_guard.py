@@ -192,12 +192,61 @@ def decide(payload: dict, work: Path | None = None) -> tuple[bool, str]:
     return False, f"tool {tool} is not allowed for the applier"
 
 
-def _log(work: Path, tool: str, allow: bool, reason: str) -> None:
+CHROME_ACTIONS = {"navigate": "navigate", "form_input": "form_input", "read_page": "read_page", "find": "find",
+                  "file_upload": "upload", "get_page_text": "get_page_text", "tabs_context_mcp": "tabs",
+                  "tabs_create_mcp": "tabs", "tabs_close_mcp": "tabs"}
+COMPUTER_ACTIONS = {"screenshot": "screenshot", "zoom": "screenshot", "left_click": "click", "right_click": "click",
+                    "double_click": "click", "triple_click": "click", "middle_click": "click", "click": "click",
+                    "type": "type", "key": "type", "scroll": "other", "mouse_move": "other"}
+LOG_SUB_RE = re.compile(r"^\s*python -m scripts\.(?:apply_tools|sheet) ([a-z][a-z-]*)")
+
+
+def _host_only(url) -> str:
+    """Host of an http(s) URL, nothing else (no path, query, port or userinfo)."""
+    try:
+        from urllib.parse import urlparse
+
+        p = urlparse(str(url).strip())
+        return (p.hostname or "").lower() if p.scheme.lower() in ("http", "https") else ""
+    except ValueError:
+        return ""
+
+
+def describe_call(tool: str, inp: dict | None) -> dict:
+    """Audit fields for one call: action kind, host (navigations only) and the apply_tools/sheet subcommand name.
+    Never returns typed text, form values, file contents, URL paths or queries."""
+    inp = inp if isinstance(inp, dict) else {}
+    out: dict = {}
+    if tool.startswith(CHROME):
+        name = tool[len(CHROME):]
+        if name == "computer":
+            out["action"] = COMPUTER_ACTIONS.get(str(inp.get("action", "")).lower(), "other")
+        else:
+            out["action"] = CHROME_ACTIONS.get(name, "other")
+        if name in ("navigate", "tabs_create_mcp") and inp.get("url") is not None:
+            host = _host_only(inp.get("url"))
+            if host:
+                out["host"] = host
+    elif tool in ("Bash", "PowerShell"):
+        out["action"] = "bash"
+        m = LOG_SUB_RE.match(str(inp.get("command", "")))
+        if m:
+            out["sub"] = m.group(1)
+    elif tool == "Read":
+        out["action"] = "read"
+    elif tool in ("Write", "Edit"):
+        out["action"] = "write"
+    else:
+        out["action"] = "other"
+    return out
+
+
+def _log(work: Path, tool: str, allow: bool, reason: str, inp: dict | None = None) -> None:
     try:
         cur = load_current(work)
         d = job_dir(cur, work)
         line = {"ts": datetime.now(UTC).isoformat(timespec="seconds"), "tool": tool,
-                "decision": "allow" if allow else "deny", "reason": reason[:300]}
+                "decision": "allow" if allow else "deny", "reason": reason[:300], **describe_call(tool, inp)}
         with (d / "guard.log").open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(line, ensure_ascii=False) + "\n")
     except Exception:  # noqa: BLE001 - logging must never change the decision
@@ -212,7 +261,7 @@ def main() -> int:
             raise ValueError("payload is not an object")
         work = work_dir().resolve()
         allow, reason = decide(payload, work)
-        _log(work, str(payload.get("tool_name")), allow, reason)
+        _log(work, str(payload.get("tool_name")), allow, reason, payload.get("tool_input"))
         if allow:
             return 0
         print(f"applier_guard: blocked: {reason}", file=sys.stderr)

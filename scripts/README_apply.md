@@ -80,14 +80,42 @@ bank, and re-run the row with `--job <key>`.
 `auto_submit_ats` until fixed.
 
 **Workday.** `prepare` puts `Workday tenant: X (account: exists|none)` and an `Action cap` line (default 40, Workday 70,
-set under `action_cap` in `targets.yaml`) in the packet. For a new tenant the applier creates an account with the profile
-email; Chrome's password manager generates and saves the password (the bot never types, sees or stores one) and the
-tenant is recorded in `work/apply/workday_accounts.jsonl` (tenant and date only) via
-`python -m scripts.apply_tools workday-account TENANT --created`. Email verification never happens in the browser
+set under `action_cap` in `targets.yaml`) in the packet. The applier never creates a Workday account and never types a
+password (see "Workday accounts" below). Email verification during sign-in never happens in the browser
 (`mail.google.com` is always denied): the applier returns `awaiting_code`, the `/apply-batch` session reads the newest
-Workday email through the read-only Gmail connector tools and relays only the code or link back. If Chrome does not offer to save
-the password, or sign-in needs a password it cannot autofill, the row stops `needs_human` ("workday sign-in"); sign in
-yourself once and re-run it.
+Workday email through the read-only Gmail connector tools and relays only the code or link back.
+
+### Workday accounts
+
+Create Workday accounts yourself: open the job, make the account in Brave and let Brave save the password. Then click
+**Account created** next to the tenant in the dashboard's "Workday accounts needed" panel (live dashboard; or run
+`python -m scripts.apply_tools workday-account TENANT --created`). That records the tenant (tenant and date only) in
+`work/apply/workday_accounts.jsonl`. `python -m scripts.apply_tools workday-accounts-needed [--json]` lists the tenants of
+ready Workday jobs that still have no account (jobs waiting, best priority, an example link). `/apply-batch` claims with
+`--skip-workday-without-account`, and releases any Workday row whose packet says `account: none` back to ready without
+opening the browser.
+
+From the phone: after each rating run `python -m scripts.notify accounts` sends one push per tenant that needs an
+account (capped by `notify_max_per_run`; a tenant is pushed again only after 3 days). Turn on Brave Sync with passwords on
+both phone and desktop, and make Brave the default mobile browser (or long-press the link, Open in Brave). Tap the
+push, create the account with Brave's suggested password, verify the email, then tap **Created**. That posts
+`created:<tenant>` to the ack topic, which is derived from your private topic (`NTFY_TOPIC` + `-ack`; never printed or
+logged). `python -m scripts.notify ack-poll` (run by the rating script and at the start of `/apply-batch`) records those
+replies in the ledger; replies for tenants never pushed are ignored.
+
+For a tenant with an account, unattended runs sign in only if the browser autofills the password;
+otherwise the row stops `needs_human` ("workday sign-in: password not autofilled").
+
+## Efficiency and weekly audit
+
+The guard hook logs one JSON line per call to `work/apply/<job>/guard.log` (time, tool, decision, reason, plus `action`,
+the host of navigations and the apply_tools subcommand; never typed text, form values, file contents or URL paths).
+`python -m scripts.apply_tools efficiency [--days 14] [--out work/apply/efficiency.md]` summarizes calls, wall time,
+denied calls, screenshots vs read_page, re-reads and stop reasons per job and per ATS (the time between lines is the
+duration proxy). The "JobBot Weekly Audit" task (Sunday 10:00, `scripts/run_audit.ps1`, `/weekly-audit`) turns that and a
+12-job ratings sample (`python -m scripts.audit_tools ratings-sample`, drawn from `work/audit/history/`, which
+`rating_tools finalize` fills and prunes at 30 days) into `logs/audit-YYYY-MM-DD.md` with proposed instruction changes
+(proposals only) and one ntfy push with the counts.
 
 ## Applier guard hook
 `.claude/agents/applier.md` runs `python -m scripts.applier_guard` as a PreToolUse hook while the applier is active.
@@ -133,6 +161,7 @@ added by the next scraper run (or by `notify hot` itself).
 - **Mark applied**: only for applications you did by hand. Sets `applied`, `applied_at` now and adds `manual-apply:<date>` to `apply_notes` (also `python -m scripts.sheet mark-applied KEY`). Works from ready, manual, rated, new and needs_human.
 - **Not interested**: status `skip`, `fit_notes` prefixed `user: not interested` (also `sheet not-interested KEY`). Not allowed on applied rows.
 - **Undo** (shown after either action) puts the previous status, notes and applied_at back.
+- **Account created** (panel "Workday accounts needed", only shown when ready Workday jobs lack an account): records the tenant like `workday-account TENANT --created`; the tenant must be on the current list. The static page shows the list without the button, and nothing at all if the Sheet cannot be read for it.
 - **Start apply session** (header, 1-10 jobs, optional dry run) opens a new PowerShell window running `claude --chrome "/apply-batch <n>"`. That terminal is where you approve each submit; the dashboard never submits anything. Windows only.
 
 Safety: bad `Host` headers are rejected (DNS rebinding), actions are POST-only with a per-process random token and a same-origin check, and every action is appended to `logs/dashboard_actions.jsonl` with the prior values. The static `work/dashboard.html` stays read-only.

@@ -376,6 +376,31 @@ def fit_notes(rec: dict) -> str:
     return " | ".join(parts)
 
 
+AUDIT_KEEP_DAYS = 30
+AUDIT_TEXT_CHARS = 2500
+
+
+def archive_for_audit(work: Path, full: list[dict], jobs: dict[str, dict], now: datetime | None = None) -> None:
+    """Copies this chunk's ratings plus the posting text (trimmed) into work/audit/history/<stamp>.jsonl for the
+    weekly audit, and prunes files older than AUDIT_KEEP_DAYS. Never raises: the audit is optional."""
+    try:
+        now = now or datetime.now()
+        hist = work / "audit" / "history"
+        hist.mkdir(parents=True, exist_ok=True)
+        rows = [{**r, "text": str(jobs.get(r["job_key"], {}).get("description", ""))[:AUDIT_TEXT_CHARS]}
+                for r in full]
+        write_jsonl(hist / f"{now:%Y-%m-%d_%H%M%S}.jsonl", rows)
+        cutoff = now.timestamp() - AUDIT_KEEP_DAYS * 86400
+        for f in hist.glob("*.jsonl"):
+            try:
+                if datetime.strptime(f.stem, "%Y-%m-%d_%H%M%S").timestamp() < cutoff:
+                    f.unlink()
+            except (ValueError, OSError):
+                continue
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def cmd_finalize(work: Path, targets: dict | None = None) -> dict:
     jobs = {j["job_key"]: j for j in read_jsonl(work / "to_rate.jsonl")}
     p1 = {r["job_key"]: {**r, "pass": 1} for r in read_jsonl(work / "ratings_pass1.jsonl")}
@@ -405,6 +430,7 @@ def cmd_finalize(work: Path, targets: dict | None = None) -> dict:
     out += [{"job_key": k, "rate_attempt": True} for k in failed]
     write_jsonl(work / "ratings_full.jsonl", full)
     write_jsonl(work / "ratings.jsonl", out)
+    archive_for_audit(work, full, jobs)
     return {"rated": len(merged), "from_pass2": len(p2), "disqualified": sum(1 for r in full if r["disqualified"]),
             "failed_attempts": len(failed)}
 

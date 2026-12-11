@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from jobbot import jobqueue as q
-from scripts import pause, runlock
+from scripts import apply_tools, pause, runlock
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = ROOT / "work" / "dashboard.html"
@@ -77,7 +77,15 @@ def _day(value) -> date | None:
     return q.local_date(ts) if ts else None  # New York calendar date, like every other daily boundary
 
 
-def collect(sh, today: date | None = None) -> dict:
+def workday_needed(rows: list[dict], work: Path | None = None) -> list[dict]:
+    """Tenants of ready Workday rows without a recorded account. Never raises: shows nothing on any failure."""
+    try:
+        return apply_tools.workday_accounts_needed(rows, work or ROOT / "work")
+    except Exception:  # noqa: BLE001 - a broken ledger or odd row must not break the dashboard
+        return []
+
+
+def collect(sh, today: date | None = None, work: Path | None = None) -> dict:
     """Groups Sheet rows into the dashboard sections. Read-only."""
     today = today or q.local_date(datetime.now(UTC))
     jobs = q.need_tab(sh, "Jobs").rows
@@ -133,6 +141,7 @@ def collect(sh, today: date | None = None) -> dict:
         "weeks": list(counts.items()), "applied_week": counts[week_start],
         "expired": len(by.get("expired", [])), "below": below, "outreach": outreach,
         "backlog": len(by.get("new", [])),
+        "workday_needed": workday_needed(jobs, work),
     }
 
 
@@ -250,6 +259,26 @@ def needs_html(d: dict, actions: bool = False) -> str:
     return "".join(out)
 
 
+def workday_html(tenants: list[dict], actions: bool = False) -> str:
+    if not tenants:
+        return ""
+    head = "<th>Tenant</th><th>Company</th><th>Jobs waiting</th><th>Best priority</th><th>Top job</th>"
+    extra = "<th>Actions</th>" if actions else ""
+    out = [f'<details open><summary>Workday accounts needed<span class="badge">{len(tenants)}</span></summary>'
+           '<div class="body"><p class="hint">Create the account yourself in the browser (it saves the password), '
+           'then mark it here. Pushes go to your phone after each rating run.</p>'
+           f'<table><thead><tr>{head}{extra}</tr></thead><tbody>']
+    for t in tenants:
+        pri = "" if t.get("best_priority") is None else f"{t['best_priority']:g}"
+        cells = (f'<td>{esc(t["tenant"])}</td><td>{esc(t["company"])}</td><td class="n">{esc(t["jobs"])}</td>'
+                 f'<td class="n">{esc(pri)}</td><td>{_link(t.get("example_url"), "open job")}</td>')
+        if actions:
+            cells += f'<td class="wd"><button data-tenant="{esc(t["tenant"])}">Account created</button></td>'
+        out.append(f'<tr data-q="{esc(t["tenant"])} {esc(str(t["company"]).lower())}">{cells}</tr>')
+    out.append("</tbody></table></div></details>")
+    return "".join(out)
+
+
 def outreach_html(rows: list[dict]) -> str:
     if not rows:
         return '<p class="empty">Nothing here.</p>'
@@ -323,6 +352,11 @@ function bind(td){td.querySelectorAll('button[data-act]').forEach(b=>b.addEventL
     done(tr,act==='applied'?'Marked applied':'Not interested',orig);}
   catch(err){msg.textContent='Failed: '+err.message;}}));}
 document.querySelectorAll('td.act').forEach(bind);
+document.querySelectorAll('td.wd button').forEach(b=>b.addEventListener('click',async()=>{
+  const tr=b.closest('tr');
+  try{await post({action:'workday_account',tenant:b.dataset.tenant});msg.textContent='';
+    tr.classList.add('done');b.disabled=true;b.textContent='Recorded';}
+  catch(err){msg.textContent='Failed: '+err.message;}}));
 document.getElementById('refresh').addEventListener('click',()=>location.reload());
 document.getElementById('applyGo').addEventListener('click',async()=>{
   const n=parseInt(document.getElementById('applyN').value,10);
@@ -381,6 +415,7 @@ def render(d: dict, generated: datetime | None = None, token: str | None = None)
             f'<h1>JobBot dashboard</h1><div class="sub">Generated {esc(generated.strftime("%Y-%m-%d %H:%M"))}'
             f' · scheduled runs: {esc(pause_state)}</div>'
             f'{bar}<div class="tiles">{tile_html}</div>'
+            f'{workday_html(d.get("workday_needed", []), live)}'
             f'<input id="filter" type="search" placeholder="Filter by company or title" autocomplete="off">'
             f'{cards}<script>{JS}</script>{live_js}</body></html>')
 
@@ -442,6 +477,9 @@ class DashboardState:
                 raise ActionError(400, "job_key is required")
             with self.lock:
                 return getattr(self, f"_do_{action}")(key.strip())
+        if action == "workday_account":
+            with self.lock:
+                return self._do_workday_account(body.get("tenant"))
         if action == "apply":
             return self._do_apply(body.get("n"), body.get("dry", False))
         if action == "pause":
@@ -489,6 +527,19 @@ class DashboardState:
         res = self._queue_call(q.restore_row, key, entry["prior"])
         self.log({"action": "undo", "job_key": key, "prior": res["prior"], "restored": entry["prior"]})
         return {"ok": True, "job_key": key, "status": res["status"]}
+
+    def _do_workday_account(self, tenant) -> dict:
+        """Records that Rish created the account (same as `apply_tools workday-account TENANT --created`)."""
+        if not isinstance(tenant, str) or not tenant.strip():
+            raise ActionError(400, "tenant is required")
+        tenant = tenant.strip().lower()
+        work = self.root / "work"
+        needed = {t["tenant"] for t in workday_needed(q.need_tab(self.sh, "Jobs").rows, work)}
+        if tenant not in needed:
+            raise ActionError(409, f"{tenant} is not in the current Workday accounts-needed list")
+        _, text = apply_tools.cmd_workday_account(work, tenant, True, False)
+        self.log({"action": "workday_account", "job_key": None, "tenant": tenant})
+        return {"ok": True, "tenant": tenant, "result": text}
 
     def _do_apply(self, n, dry) -> dict:
         if isinstance(n, str) and n.strip().isdigit():
@@ -557,7 +608,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.split("?", 1)[0] not in ("/", "/index.html"):
             return self._json(404, {"error": "not found"})
         try:
-            page = render(collect(self.state.sh), token=self.state.token)
+            page = render(collect(self.state.sh, work=self.state.root / "work"), token=self.state.token)
         except Exception as exc:  # noqa: BLE001 - show the failure instead of a dropped connection
             return self._send(500, f"Could not read the Sheet: {esc(exc)}".encode(), "text/plain; charset=utf-8")
         self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")

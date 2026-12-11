@@ -8,6 +8,7 @@ Deterministic Sheet operations between pipeline stages. Every subcommand takes -
     python -m scripts.sheet hot --json [--all]              (hot rows not yet applied)
     python -m scripts.sheet import-ratings work/ratings.jsonl
     python -m scripts.sheet claim [--ats workday] [--job-key KEY] [--exclude KEY ...] [--out PATH]
+                                  [--skip-workday-without-account]
     python -m scripts.sheet release JOB_KEY [--note "..."]
     python -m scripts.sheet finish JOB_KEY --status applied --confirmation "..." [--force]
     python -m scripts.sheet mark-applied JOB_KEY            (an application Rish did by hand)
@@ -68,6 +69,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--out", type=Path, default=None, help="also write the claimed row JSON here")
     sp.add_argument("--exclude", nargs="*", default=[], metavar="JOB_KEY",
                     help="never return these keys (a dry run changes nothing, so it repeats the top row otherwise)")
+    sp.add_argument("--skip-workday-without-account", action="store_true",
+                    help="skip ready Workday rows whose tenant is not in work/apply/workday_accounts.jsonl")
     sp = add("release")
     sp.add_argument("job_key")
     sp.add_argument("--note", default="")
@@ -156,7 +159,8 @@ def run(args, sh) -> int:
         for ln, why in res["rejected"]:
             print(f"  line {ln}: {why}", file=sys.stderr)
     elif cmd == "claim":
-        row = q.claim(sh, args.ats, dry, job_key=args.job_key, exclude=args.exclude)
+        row = q.claim(sh, args.ats, dry, job_key=args.job_key, exclude=args.exclude,
+                      skip_workday_without_account=args.skip_workday_without_account)
         if row is None:
             print("null")
             return 3

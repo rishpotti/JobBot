@@ -726,3 +726,20 @@ def test_import_notes_only_keeps_manual_status_and_referral_tag(tmp_path):
     assert m["contact_plan"] == "UNC alumni"
     assert sh.jobs()["r"]["apply_notes"] == "founder note" and sh.jobs()["r"]["status"] == "ready"
     assert sh.jobs()["x"]["status"] == "rated"
+
+
+def test_claim_skip_workday_without_account(tmp_path):
+    ledger = tmp_path / "apply"
+    ledger.mkdir()
+    (ledger / "workday_accounts.jsonl").write_text('{"tenant": "have"}\n', encoding="utf-8")
+    sh = FakeSheet()
+    ready(sh, "noacct", 0.99, ats="workday", url="https://acme.wd5.myworkdayjobs.com/en-US/c/job/1")
+    ready(sh, "acct", 0.90, ats="workday", url="https://have.wd5.myworkdayjobs.com/en-US/c/job/2")
+    ready(sh, "g", 0.10)
+    kw = {"targets": TARGETS, "work": tmp_path}
+    assert q.claim(sh, "workday", True, skip_workday_without_account=True, **kw)["job_key"] == "acct"
+    assert q.claim(sh, "workday", True, **kw)["job_key"] == "noacct"  # flag off: unchanged behaviour
+    got = q.claim(sh, "workday", False, skip_workday_without_account=True, **kw)
+    assert got["job_key"] == "acct"
+    assert q.claim(sh, "workday", False, skip_workday_without_account=True, **kw) is None
+    assert sh.jobs()["noacct"]["status"] == "ready"
