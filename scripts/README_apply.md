@@ -90,7 +90,10 @@ wait for `python -m scripts.backfill_text --resolve-links [--max N] [--max-minut
 `run_rating.ps1`, log prefix `links:`), which swaps Indeed/aggregator URLs for the company's own posting link when the
 job_key carries an ATS id (`workday:<tenant>:<REQ>`, `greenhouse:<id>`, `ashby:<uuid>`, `lever:<uuid>`) and the board is
 known from another row of the same company. Indeed itself is never fetched; the new link is verified through the ATS and
-must name the company. The old URL goes to the `source_url` column; status is never touched.
+must name the company. The old URL goes to the `source_url` column; status is never touched. Rows without an ATS id
+(`indeed:` keys) are matched by one unambiguous same-title posting on a board found by company-name slugs (cached in
+`work/board_cache.json`, 14 days). An id match whose live title is more senior than the rated title (for example
+"Senior Software Engineer" for a "New Grad" row) is flagged in the `links:` log and never written or retried.
 
 ### Accounts
 

@@ -356,6 +356,8 @@ def links(tmp_path, monkeypatch):
     monkeypatch.setattr(b, "_sleep", lambda s: None)
     monkeypatch.setattr(b, "HOST_DELAY", 0)
     monkeypatch.setattr(b, "LINK_STATE_FILE", tmp_path / "links.json")
+    monkeypatch.setattr(b, "BOARD_CACHE_FILE", tmp_path / "board_cache.json")
+    monkeypatch.setattr(b, "_load_known", lambda: {})
     fetched: list[str] = []
     monkeypatch.setattr(b, "http_get", lambda u, **k: fetched.append(u) or JR(None, 404))
     monkeypatch.setattr(b, "http_post", lambda u, **k: fetched.append(u) or JR(None, 404))
