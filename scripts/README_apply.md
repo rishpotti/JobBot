@@ -150,3 +150,7 @@ Scheduled runs (daily rating, fresh rating, contacts) share your Claude usage li
 - The live dashboard (`python -m scripts.dashboard serve`) has a Pause/Resume button (4 hours).
 
 While paused, a rating run stops before its next chunk and the contacts run skips. The flag is the file `work/PAUSE`.
+
+## Reclaim and dry runs
+
+Only `/apply-batch` runs `sheet reclaim` (scheduled rating runs never do). An `applying` row is handed back after 12 hours (`RECLAIM_HOURS`); a row with no claim stamp, or with any file under `work/apply/<key>/` (the applier may have submitted), goes to `needs_human` ("possible submit before crash; check") instead of back to `ready`. `finish --status applied` clears a stale `needs_human_reason`. A dry `claim` changes nothing, so pass `--exclude KEY ...` with the keys already handled to move on to the next row. The dashboard "Start apply session" button refuses while JobBot is paused, while a rating/contacts run holds `work/rating.lock`, or while an apply session it launched is still open.

@@ -156,6 +156,14 @@ def set_cell(sh, key, col, value):
     row[header.index(col)] = value
 
 
+@pytest.fixture(autouse=True)
+def _no_real_pause_or_lock(tmp_path, monkeypatch):
+    from scripts import runlock
+
+    monkeypatch.setattr(dash.pause, "PAUSE_FILE", tmp_path / "PAUSE")
+    monkeypatch.setattr(runlock, "LOCK_FILE", tmp_path / "rating.lock")
+
+
 @pytest.fixture
 def served(tmp_path):
     sh = WritableSheet()

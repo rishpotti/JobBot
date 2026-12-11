@@ -306,6 +306,9 @@ def _keywords_cmd(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from jobbot.config import utf8_stdio
+
+    utf8_stdio()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     kw = sub.add_parser("keywords")

@@ -14,7 +14,7 @@ Never read `candidate/` files; use `work/outreach/brief.md`. Use WebSearch only:
 never LinkedIn pages (result titles and snippets only). No LinkedIn automation. Never send email: Gmail drafts only
 (never use send_message, reply or forward). Invent nothing: facts and numbers come only from the brief. On ANY non-zero
 exit, validation error or malformed output: stop, state the failing command and error in one line, run
-`python -m scripts.sheet log-run --mode contacts --status error --note "<short>"` (skip when dry), and end. Do not
+`python -m scripts.sheet log-run --mode contacts --status error --note "<short>" --unless-scheduled` (skip when dry), and end. Do not
 retry more than once, and never skip a step.
 Run every command as its own tool call, exactly as written (one `python -m scripts...` per call). Never chain commands
 with `;`, `&&`, `|`, `if (...)` or `cd`: unattended runs pre-approve single commands only.
@@ -46,8 +46,8 @@ with `;`, `&&`, `|`, `if (...)` or `cd`: unattended runs pre-approve single comm
    `python -m scripts.sheet outreach-mark KEY "NAME" --gmail-draft-id ID` (for `kind: followup` entries use
    `--followup-draft-id ID --status followup_drafted` instead). If the tool is unavailable, say the drafts are pending for `/outreach-drafts`.
 9. Print a summary of at most 10 lines: companies searched, contacts found, emails found, drafts valid, Gmail drafts
-   created, problems. On success run `python -m scripts.sheet log-run --mode contacts --status ok --note "<summary>"`
-   (skip when dry).
+   created, problems. On success run `python -m scripts.sheet log-run --mode contacts --status ok --note "<summary>" --unless-scheduled`
+   (skip when dry; a scheduled run is logged by run_contacts.ps1, so this call then does nothing).
 
 The LAST line of your final message must be exactly `RUN_STATUS: ok` if every step completed, or
 `RUN_STATUS: error: <one-line reason>` otherwise (also in dry runs). The scheduler reads this line.

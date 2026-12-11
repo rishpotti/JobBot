@@ -30,7 +30,7 @@ DEFAULTS = {
     "pay_floor_by_currency": {}, "pay_stretch_by_currency": {}, "regions": ["us"],
     "manual_top_n": 5, "manual_companies": [], "consulting_penalty": 0.15, "blocklist": [], "company_tiers": {},
     "min_fit_ready": 6, "prescore_min": 0.15, "prescore_terms": [],
-    "fresh_max_per_run": 10, "hot_min_fit": 7, "hot_max_age_hours": 48,
+    "fresh_max_per_run": 10, "hot_min_fit": 7, "hot_max_age_hours": 48, "notify_max_per_run": 5,
     "action_cap": {"default": 40, "workday": 70},
     "audit_rate": 0.1, "timezone": "America/New_York",
     "weights": {"fit": 0.50, "tier": 0.25, "pay": 0.15, "recency": 0.10},
@@ -40,7 +40,8 @@ TIER_NAMES = {"big_tech": 1.0, "priority": 0.8, "yc": 0.7, "services": 0.3, "lis
 PREFERRED_ATS = ("greenhouse", "lever", "ashby")
 RATE_STATUSES = {"skip", "rated", "ready"}
 RATABLE_FROM = {"", "new", "rated"}
-RECLAIM_HOURS = 2
+RECLAIM_HOURS = 12  # an apply session is interactive and can be long; only /apply-batch reclaims
+MAX_RATE_ATTEMPTS = 3
 ARCHIVE_DAYS = 30
 CLAIM_POOL = 30
 NO_TEXT_GRACE_DAYS = 5
@@ -64,19 +65,30 @@ def iso(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def is_date_only(value) -> bool:
+    return bool(DATE_ONLY_RE.match(str(value or "").strip()))
+
+
 def parse_ts(value) -> datetime | None:
+    """Aware datetime. A date-only value ("2026-12-11", what the scraper stores as posted_at) is local (New York)
+    midnight of that date, not UTC midnight; other naive values are UTC."""
     s = str(value or "").strip()
     if not s:
         return None
+    date_only = is_date_only(s)
     s = s.replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(s)
     except ValueError:
         try:
             dt = datetime.fromisoformat(s[:10])
+            date_only = True
         except ValueError:
             return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+    return dt if dt.tzinfo else dt.replace(tzinfo=local_tz() if date_only else UTC)
 
 
 def local_tz(targets: dict | None = None):
@@ -90,6 +102,17 @@ def local_tz(targets: dict | None = None):
 def local_date(dt: datetime, targets: dict | None = None) -> date:
     """The calendar date of `dt` in the configured zone (daily caps reset at local midnight)."""
     return dt.astimezone(local_tz(targets)).date()
+
+
+def within_hours(row: dict, hours: float, at: datetime, targets: dict | None = None) -> bool:
+    """Posted (else scraped) no more than `hours` ago. A date-only posted_at carries no time of day, so it counts
+    when its local date is at most ceil(hours / 24) days before today's local date (24h: today or yesterday)."""
+    posted = str(row.get("posted_at") or "").strip()
+    if posted and is_date_only(posted) and parse_ts(posted) is not None:
+        days = -(-int(hours) // 24) if hours >= 1 else 0
+        return local_date(parse_ts(posted), targets) >= local_date(at, targets) - timedelta(days=days)
+    ts = parse_ts(posted) or parse_ts(row.get("scraped_at"))
+    return ts is not None and (at - ts).total_seconds() / 3600 <= hours
 
 
 def get_targets() -> dict:
@@ -175,7 +198,19 @@ def append_rows(sh, title: str, records: list[dict], columns: list[str], dry_run
     if not records or dry_run:
         return len(records)
     tab = need_tab(sh, title)
-    header = tab.header or columns
+    header = list(tab.header)
+    while header and not header[-1]:
+        header.pop()
+    if not header:
+        header = list(columns)
+    else:
+        missing = [c for c in columns if c not in header]
+        if missing:  # a Sheet that predates these columns: add them (never reorder), instead of dropping the fields
+            needed = len(header) + len(missing)
+            if getattr(tab.ws, "col_count", needed) < needed:
+                tab.ws.add_cols(needed - tab.ws.col_count)
+            tab.ws.update(values=[missing], range_name=sink._cell(1, len(header) + 1))
+            header += missing
     rows = [[sink._cell_value(r.get(c), keep_float=True) for c in header] for r in records]
     for i in range(0, len(rows), BATCH):
         tab.ws.append_rows(rows[i : i + BATCH], value_input_option="RAW", table_range="A1")
@@ -469,6 +504,18 @@ def skip_reason(row: dict, targets: dict, at: datetime) -> str | None:
     return None
 
 
+RATE_ATTEMPT_RE = re.compile(r"^rate-attempt:(\d+):(\d{4}-\d{2}-\d{2})$")
+
+
+def rate_attempts(row: dict) -> tuple[int, date | None]:
+    """(failed scoring attempts, local date of the last one) from the `rate-attempt:N:DATE` tag in apply_notes."""
+    for seg in _segments(row.get("apply_notes")):
+        m = RATE_ATTEMPT_RE.match(seg)
+        if m:
+            return int(m.group(1)), date.fromisoformat(m.group(2))
+    return 0, None
+
+
 def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = None, guard=None,
                fresh_hours: float | None = None) -> dict:
     targets = targets or get_targets()
@@ -480,6 +527,9 @@ def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = 
     today = local_date(at, targets)
     rated_today = sum(1 for r in jobs.rows
                       if (ts := parse_ts(r.get("rated_at"))) is not None and local_date(ts, targets) == today)
+    rated_today += sum(1 for r in jobs.rows  # a scorer attempt that failed today still cost a scoring call
+                       if str(r.get("status", "")).strip().lower() in ("", "new")
+                       and rate_attempts(r)[1] == today)
     max_n = max(0, min(max_n, int(targets.get("rate_max_per_day", max_n)) - rated_today))
     if fresh_hours:  # fresh run: its own, smaller per-run cap on top of the daily one
         max_n = min(max_n, int(targets.get("fresh_max_per_run", DEFAULTS["fresh_max_per_run"])))
@@ -495,10 +545,11 @@ def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = 
         if str(r.get("status", "")).strip().lower() not in ("", "new"):
             continue
         if fresh_hours:  # only rows posted (else scraped) within the window; the rest stay new for the daily run
-            age = _age_days(r, at)
-            if age is None or age * 24 > fresh_hours:
+            if not within_hours(r, fresh_hours, at, targets):
                 continue
         reason = skip_reason(r, targets, at)
+        if not reason and rate_attempts(r)[0] >= MAX_RATE_ATTEMPTS:
+            reason = f"scorer failed {MAX_RATE_ATTEMPTS}x"
         if not reason and done.get(str(r.get("company", "")).strip().lower(), 0) >= cap:
             reason = f"company cap {cap}/30d reached"
         verdict = {}
@@ -558,6 +609,63 @@ def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = 
             "deferred_no_text": no_text_deferred, "export_limit": max_n, "cell_writes": writes}
 
 
+# ── tailor backlog ───────────────────────────────────────────────────────────
+
+VARIANT_RE = re.compile(r"\bvariant=(ml|as|swe|ds)\b")
+
+
+def _split_list(value) -> list[str]:
+    return [p.strip() for p in str(value or "").split(";") if p.strip()]
+
+
+def export_tailor_backlog(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = None, guard=None,
+                          hot_only: bool = False) -> dict:
+    """Rated rows that never got a resume (fit >= min_fit_ready, not disqualified, no resume_file), best priority
+    first, written to `out` in the shape `rating_tools tailor-plan` merges with a chunk's own rows. The rating
+    fields come from the Sheet; best_variant is the `variant=` note `finalize` wrote into fit_notes. The posting text
+    is re-screened by the guard like export_new (a row the guard cannot screen is held back). `hot_only`: just rows
+    with a hot stamp (fresh runs). The file is local scratch, so a dry run writes it too."""
+    targets = targets or get_targets()
+    guard = guard or get_guard()
+    jobs = need_tab(sh, "Jobs")
+    floor = fit_floor(targets)
+    cands = []
+    for r in jobs.rows:
+        if str(r.get("status", "")).strip().lower() != "rated" or str(r.get("resume_file", "")).strip():
+            continue
+        fit = num(r.get("fit_score"))
+        if fit is None or fit < floor or "DQ:" in str(r.get("fit_notes", "")):
+            continue
+        if hot_only and not str(r.get("hot", "")).strip():
+            continue
+        cands.append((fit, r))
+    cands.sort(key=lambda c: (_prio(c[1]), c[0]), reverse=True)
+    records, held = [], 0
+    for fit, r in cands:
+        if len(records) >= max(0, max_n):
+            break
+        verdict = guard(r.get("description", ""), "text")
+        if verdict.get("exit_code") != 0:
+            held += 1
+            continue
+        notes = str(r.get("fit_notes", ""))
+        m = VARIANT_RE.search(notes)
+        records.append({
+            "job_key": r["job_key"], "company": r["company"], "title": r["title"], "location": r.get("location", ""),
+            "url": r.get("url", ""), "ats": r.get("ats", ""), "posted_at": r.get("posted_at", ""),
+            "apply_channel": r.get("apply_channel", ""), "flags": r.get("flags", ""),
+            "guard": verdict.get("verdict_line", ""),
+            "description": trim_jd(verdict.get("clean_text", ""), JD_CAP),
+            "fit": fit, "must_haves": _split_list(r.get("must_haves")),
+            "nice_to_haves": _split_list(r.get("nice_to_haves")), "missing": _split_list(r.get("missing_reqs")),
+            "best_variant": m.group(1) if m else "ml", "reason": notes.split(" | ")[0] if notes else "",
+            "priority": _prio(r), "disqualified": False, "hot": bool(str(r.get("hot", "")).strip()),
+        })
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in records), encoding="utf-8")
+    return {"exported": records, "candidates": len(cands), "held_guard_failed": held}
+
+
 # ── import-ratings ───────────────────────────────────────────────────────────
 
 LIST_FIELDS = ("must_haves", "nice_to_haves", "missing_reqs")
@@ -593,9 +701,8 @@ def _becomes_hot(row: dict, fit, status: str, disqualified: bool, targets: dict)
         return False
     if fit < max(float(targets.get("hot_min_fit", DEFAULTS["hot_min_fit"])), fit_floor(targets)):
         return False
-    ts = parse_ts(row.get("posted_at")) or parse_ts(row.get("scraped_at"))
     max_h = float(targets.get("hot_max_age_hours", DEFAULTS["hot_max_age_hours"]))
-    return ts is not None and (now() - ts).total_seconds() / 3600 <= max_h
+    return within_hours(row, max_h, now(), targets)
 
 
 NOTES_ONLY_KEYS = {"job_key", "status", "apply_notes", "contact_plan"}
@@ -621,7 +728,7 @@ def import_ratings(sh, path: Path, dry_run: bool, targets: dict | None = None) -
     targets = targets or get_targets()
     jobs = need_tab(sh, "Jobs")
     by_key = {r["job_key"]: r for r in jobs.rows}
-    ok, rejected = 0, []
+    ok, rejected, failed_attempts = 0, [], 0
     for ln, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
@@ -629,6 +736,18 @@ def import_ratings(sh, path: Path, dry_run: bool, targets: dict | None = None) -
             rec = json.loads(line)
         except json.JSONDecodeError:
             rejected.append((ln, "invalid JSON"))
+            continue
+        if isinstance(rec, dict) and rec.get("rate_attempt"):  # the scorer returned nothing usable for this row
+            row = by_key.get(rec.get("job_key"))
+            if row is None:
+                rejected.append((ln, "unknown job_key"))
+            elif str(row.get("status", "")).strip().lower() not in ("", "new"):
+                rejected.append((ln, f"row status is {row.get('status')!r}"))
+            else:
+                n = rate_attempts(row)[0] + 1
+                tag = f"rate-attempt:{n}:{local_date(now(), targets).isoformat()}"
+                jobs.set(row, "apply_notes", _join(*_drop(row.get("apply_notes"), "rate-attempt:"), tag))
+                failed_attempts += 1
             continue
         if isinstance(rec, dict) and _is_notes_only(rec):
             row = by_key.get(rec.get("job_key"))
@@ -644,8 +763,12 @@ def import_ratings(sh, path: Path, dry_run: bool, targets: dict | None = None) -
         row = by_key.get(rec.get("job_key")) if not err else None
         if not err and row is None:
             err = "unknown job_key"
-        if not err and str(row.get("status", "")).strip().lower() not in RATABLE_FROM | {"ready"}:
+        current = str(row.get("status", "")).strip().lower() if row else ""
+        if not err and current not in RATABLE_FROM | {"ready"}:
             err = f"row status is {row.get('status')!r}"
+        if not err and current == "ready" and rec.get("status", "rated") != "ready":
+            # a rated/skip record never downgrades a ready row (reserve_manual demotes stale ready rows itself)
+            err = "row is ready; a rated/skip record cannot downgrade it"
         if err:
             rejected.append((ln, err))
             continue
@@ -678,7 +801,7 @@ def import_ratings(sh, path: Path, dry_run: bool, targets: dict | None = None) -
             jobs.set(row, "hot", iso(now()))
         ok += 1
     writes = jobs.flush(dry_run)
-    return {"rated": ok, "rejected": rejected, "cell_writes": writes}
+    return {"rated": ok, "rejected": rejected, "cell_writes": writes, "failed_attempts": failed_attempts}
 
 
 # ── log-run ──────────────────────────────────────────────────────────────────
@@ -781,8 +904,10 @@ def _claim_time(notes) -> datetime | None:
     return None
 
 
-def claim(sh, ats: str | None, dry_run: bool, targets: dict | None = None, job_key: str | None = None) -> dict | None:
-    """Claims the best ready row (or the row `job_key`). A dry run with job_key returns any non-applied row."""
+def claim(sh, ats: str | None, dry_run: bool, targets: dict | None = None, job_key: str | None = None,
+          exclude: list[str] | None = None) -> dict | None:
+    """Claims the best ready row (or the row `job_key`). A dry run with job_key returns any non-applied row.
+    `exclude`: job_keys never returned (a dry run changes nothing, so it would hand back the same top row)."""
     targets = targets or get_targets()
     at = now()
     jobs = need_tab(sh, "Jobs")  # fresh read just before choosing
@@ -810,7 +935,9 @@ def claim(sh, ats: str | None, dry_run: bool, targets: dict | None = None, job_k
         if not dry_run and counts.get(str(row.get("company", "")).strip().lower(), 0) >= targets["per_company_per_30d"]:
             return None
     else:
-        row = pick_claim(jobs.rows, ats, applied_counts(sh, at), targets["per_company_per_30d"], targets)
+        skip = set(exclude or [])
+        row = pick_claim([r for r in jobs.rows if r["job_key"] not in skip], ats, applied_counts(sh, at),
+                         targets["per_company_per_30d"], targets)
     if row is None:
         return None
     stamp = f"claimed:{iso(at)}:{secrets.token_hex(4)}"
@@ -860,6 +987,8 @@ def finish(sh, job_key: str, status: str, reason: str, confirmation: str, record
         jobs.set(row, "applied_at", iso(now()))
     if reason:
         jobs.set(row, "needs_human_reason", reason)
+    elif status == "applied" and str(row.get("needs_human_reason", "")).strip():
+        jobs.set(row, "needs_human_reason", "")  # a stale reason from an earlier needs_human round
     if confirmation:
         jobs.set(row, "confirmation", confirmation)
     if record_file:
@@ -941,7 +1070,22 @@ def apply_result_status(job_key: str, work_dir: Path | None = None) -> str:
     return str(data.get("status", "")).strip().lower() if isinstance(data, dict) else ""
 
 
+def apply_artifacts_exist(job_key: str, work_dir: Path | None = None) -> bool:
+    """True when work/apply/<safe_key>/ holds any file (packet, result...): the applier may have submitted."""
+    from scripts.rating_tools import safe_key  # resolved at call time
+
+    base = Path(work_dir) if work_dir is not None else ROOT / "work" / "apply"
+    folder = base / safe_key(job_key)
+    try:
+        return folder.is_dir() and any(p.is_file() for p in folder.rglob("*"))
+    except OSError:
+        return True  # cannot tell: assume it may have been submitted
+
+
 def reclaim(sh, dry_run: bool, work_dir: Path | None = None) -> list[str]:
+    """Hands back `applying` rows whose claim is older than RECLAIM_HOURS. Called only by /apply-batch (never by a
+    scheduled run, which could free a row Rish is applying to right now). A row with no claim stamp, or with any
+    work/apply/<safe_key>/ file (the applier may have submitted before the crash), goes to needs_human, never ready."""
     at = now()
     jobs = need_tab(sh, "Jobs")
     freed = []
@@ -949,10 +1093,14 @@ def reclaim(sh, dry_run: bool, work_dir: Path | None = None) -> list[str]:
         if str(r.get("status", "")).lower() != "applying":
             continue
         ts = _claim_time(r.get("apply_notes"))
-        if ts is None or at - ts > timedelta(hours=RECLAIM_HOURS):
-            kept = _drop(r.get("apply_notes"), "claimed:")
-            if apply_result_status(r["job_key"], work_dir) in ("applied", "awaiting_go"):
-                # the applier may have submitted before the crash: never hand it back for a second submit
+        kept = _drop(r.get("apply_notes"), "claimed:")
+        if ts is None:
+            jobs.set(r, "status", "needs_human")
+            jobs.set(r, "needs_human_reason", "applying row has no claim stamp; check by hand")
+            jobs.set(r, "apply_notes", _join(*kept, f"reclaim-held:{iso(at)}"))
+            freed.append(r["job_key"])
+        elif at - ts > timedelta(hours=RECLAIM_HOURS):
+            if apply_artifacts_exist(r["job_key"], work_dir):
                 jobs.set(r, "status", "needs_human")
                 jobs.set(r, "needs_human_reason", POSSIBLE_SUBMIT)
                 jobs.set(r, "apply_notes", _join(*kept, f"reclaim-held:{iso(at)}"))
@@ -1227,19 +1375,19 @@ def outreach_import(sh, path: Path, dry_run: bool) -> dict:
         rec = {**rec, "status": rec.get("status") or "drafted", "channel": rec.get("channel", "linkedin")}
         sent = parse_ts(rec.get("sent_on"))
         if sent and not rec.get("follow_up_on"):
-            rec["follow_up_on"] = follow_up_date(sent.date()).isoformat()
+            rec["follow_up_on"] = follow_up_date(local_date(sent)).isoformat()
         add.append(rec)
     n = append_rows(sh, "Outreach", add, sink.OUTREACH_COLUMNS, dry_run)
     return {"added": n, "rejected": rejected}
 
 
 def followups(sh, today: date | None = None) -> list[dict]:
-    today = today or now().date()
+    today = today or local_date(now())
     tab = need_tab(sh, "Outreach")
     out = []
     for r in tab.rows:
         due = parse_ts(r.get("follow_up_on"))
-        if str(r.get("status", "")).lower() == "sent" and due and due.date() <= today:
+        if str(r.get("status", "")).lower() == "sent" and due and local_date(due) <= today:
             out.append({k: r.get(k, "") for k in
                         ("job_key", "company", "name", "channel", "email", "sent_on", "follow_up_on",
                          "draft_followup")})
@@ -1277,9 +1425,9 @@ def outreach_mark(sh, job_key: str, name: str, gmail_draft_id: str | None = None
         ts = parse_ts(sent_on)
         if ts is None:
             raise ValueError(f"bad --sent-on date {sent_on!r}")
-        sent_dt = ts.date()
+        sent_dt = local_date(ts)
     if status == "sent" and sent_dt is None:
-        sent_dt = today or now().date()
+        sent_dt = today or local_date(now())
     if sent_dt is not None:
         changes["sent_on"] = sent_dt.isoformat()
     if status:

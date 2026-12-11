@@ -299,6 +299,9 @@ def run(only: str | None = None, max_companies: int | None = None, dry_run: bool
 
 
 def main(argv: list[str] | None = None) -> int:
+    from jobbot.config import utf8_stdio
+
+    utf8_stdio()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--only", choices=("yc", "companies"))
     ap.add_argument("--max-companies", type=int)

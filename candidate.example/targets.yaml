@@ -15,6 +15,7 @@ prescore_terms: []             # empty = your skill names and aliases from resum
 fresh_max_per_run: 10          # cap for a `/rate-jobs fresh` run (rows posted in the last 24h)
 hot_min_fit: 7                 # fit at or above this, posted within hot_max_age_hours: marked hot (claimed first, phone push)
 hot_max_age_hours: 48
+notify_max_per_run: 5          # individual phone pushes per run; any more hot jobs become one "N more" push
 # Referral companies: applied by hand with a referral. When one becomes ready it is marked manual
 # (apply_notes tag referral:<date>), does not count toward manual_top_n, and is never claimed.
 # Whole-word match on name or aliases ("Intel" does not match "Intelligence"). AWS also matches Amazon postings titled AWS.

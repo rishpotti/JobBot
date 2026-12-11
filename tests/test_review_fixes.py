@@ -69,23 +69,26 @@ def test_closed_text_only_visible_and_needs_phrase():
     assert q.is_expired(row, fetch=lambda u: (404, u, "")) is True
 
 
-# 3. reclaim checks for a result.json
+# 3. reclaim: any work/apply/<key>/ file means a possible submit
 def test_reclaim_holds_rows_with_possible_submit(tmp_path, monkeypatch):
     from scripts import rating_tools
 
     monkeypatch.setattr(rating_tools, "safe_key", lambda k: k)
     sh = FakeSheet()
-    for key in ("sub", "wait", "plain", "dry"):
-        notes = "founder note | claimed:2026-06-10T09:00:00Z:ab12cd34"
+    for key in ("sub", "wait", "plain", "dry", "packet"):
+        notes = "founder note | claimed:2026-06-09T09:00:00Z:ab12cd34"  # 27h old
         sh.add("Jobs", **job(key, status="applying", apply_notes=notes))
     for key, status in (("sub", "applied"), ("wait", "awaiting_go"), ("dry", "dry_done")):
         (tmp_path / key).mkdir()
         (tmp_path / key / "result.json").write_text(json.dumps({"status": status}), encoding="utf-8")
-    assert sorted(q.reclaim(sh, False, work_dir=tmp_path)) == ["dry", "plain", "sub", "wait"]
+    (tmp_path / "packet").mkdir()
+    (tmp_path / "packet" / "packet.md").write_text("x", encoding="utf-8")
+    assert sorted(q.reclaim(sh, False, work_dir=tmp_path)) == ["dry", "packet", "plain", "sub", "wait"]
     jobs = sh.jobs()
-    assert jobs["sub"]["status"] == "needs_human" and jobs["wait"]["status"] == "needs_human"
-    assert jobs["sub"]["needs_human_reason"] == "possible submit before crash; check"
-    assert jobs["plain"]["status"] == "ready" and jobs["dry"]["status"] == "ready"
+    for key in ("sub", "wait", "dry", "packet"):
+        assert jobs[key]["status"] == "needs_human"
+        assert jobs[key]["needs_human_reason"] == "possible submit before crash; check"
+    assert jobs["plain"]["status"] == "ready"
     assert jobs["plain"]["apply_notes"].startswith("founder note | reclaimed:")
 
 

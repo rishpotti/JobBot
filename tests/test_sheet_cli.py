@@ -46,6 +46,19 @@ class FakeWS:
     def row_values(self, n):
         return list(self.rows[n - 1])
 
+    def update(self, values=None, range_name=None, **kw):
+        row = int("".join(c for c in range_name if c.isdigit()))
+        col = 0
+        for ch in "".join(c for c in range_name if c.isalpha()):
+            col = col * 26 + ord(ch) - 64
+        for i, rv in enumerate(values):
+            while len(self.rows) < row + i:
+                self.rows.append([])
+            line = self.rows[row + i - 1]
+            while len(line) < col - 1 + len(rv):
+                line.append("")
+            line[col - 1 : col - 1 + len(rv)] = list(rv)
+
     def append_row(self, row, **kw):
         self.rows.append(list(row))
 
@@ -306,12 +319,22 @@ def test_finish_and_notes_preserved():
         q.finish(sh, "e", "applied", "", "", "", "", False)
 
 
-def test_reclaim_only_stale():
+def test_reclaim_only_stale(tmp_path):
     sh = FakeSheet()
-    sh.add("Jobs", **job("old", status="applying", apply_notes="claimed:2026-06-10T09:00:00Z"))
+    sh.add("Jobs", **job("old", status="applying", apply_notes="claimed:2026-06-09T09:00:00Z"))  # 27h
+    sh.add("Jobs", **job("mid", status="applying", apply_notes="claimed:2026-06-10T03:00:00Z"))  # 9h: in flight
     sh.add("Jobs", **job("new", status="applying", apply_notes="claimed:2026-06-10T11:00:00Z"))
-    assert q.reclaim(sh, False) == ["old"]
-    assert sh.jobs()["old"]["status"] == "ready" and sh.jobs()["new"]["status"] == "applying"
+    assert q.reclaim(sh, False, work_dir=tmp_path) == ["old"]
+    assert sh.jobs()["old"]["status"] == "ready"
+    assert sh.jobs()["mid"]["status"] == "applying" and sh.jobs()["new"]["status"] == "applying"
+
+
+def test_reclaim_missing_claim_stamp_is_needs_human(tmp_path):
+    sh = FakeSheet()
+    sh.add("Jobs", **job("nostamp", status="applying", apply_notes="founder note"))
+    assert q.reclaim(sh, False, work_dir=tmp_path) == ["nostamp"]
+    row = sh.jobs()["nostamp"]
+    assert row["status"] == "needs_human" and "no claim stamp" in row["needs_human_reason"]
 
 
 MANUAL = {**TARGETS, "manual_companies": [

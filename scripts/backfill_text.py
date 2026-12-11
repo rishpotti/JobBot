@@ -1,6 +1,6 @@
 """Backfills posting text for Sheet rows that are still `new` with an empty description.
 
-    python -m scripts.backfill_text [--max N] [--dry-run]
+    python -m scripts.backfill_text [--max N] [--max-minutes M] [--dry-run]
 
 The scraper leaves descriptions empty after rate limits and for list sources; `export-new` defers such rows
 for NO_TEXT_GRACE_DAYS and then skips them as "no posting text". This fetches the text from the public
@@ -11,6 +11,10 @@ Routing by URL host: the ATS detail fetchers (workday, greenhouse, lever, ashby,
 `jobbot.details`), amazon.jobs (HTML), public LinkedIn job pages (`jobspy_src.fetch_linkedin_details`, capped and
 paced by config like `pipeline.enrich_linkedin`), and any other page: JSON-LD JobPosting, else a link out to a known
 ATS, else the page's readable main text when it is long enough to be a posting. indeed/google are left alone.
+A JSON-LD posting or a followed-out one must name the row's company (in its text, URL or hiringOrganization).
+
+Progress is saved every FLUSH_EVERY attempted rows (Sheet cells and work/backfill_state.json), at the end, and on an
+interrupt or crash; --max-minutes stops cleanly once the wall-clock budget is used up.
 """
 
 from __future__ import annotations
@@ -34,6 +38,8 @@ from jobbot.sources.common import RateLimited, http_get
 from jobbot.text import html_to_text
 
 DEFAULT_MAX = 150
+DEFAULT_MAX_MINUTES = 20.0      # wall-clock budget per run; the rest waits for the next run
+FLUSH_EVERY = 20                # attempted rows between Sheet flushes and state saves
 MIN_TEXT_CHARS = 400            # readable-text fallback must reach this to count as a posting
 HOST_FAIL_STOP = 5              # consecutive failures on one host stop it for the run
 HOST_DELAY = 1.0                # floor on seconds between requests to one host (http_get also throttles)
@@ -132,14 +138,22 @@ _CO_STOP = {"inc", "llc", "corp", "corporation", "co", "company", "ltd", "the", 
             "technology", "labs", "ai", "careers", "at", "and", "of"}
 
 
-def _mentions_company(job: dict, cand: dict) -> bool:
-    """A followed-out posting must name the row's company (in its text or URL), so a stray footer link to some other
-    board never supplies the wrong description. Rows without a company name pass."""
+def _org_name(node) -> str:
+    org = node.get("hiringOrganization") if isinstance(node, dict) else None
+    if isinstance(org, dict):
+        return str(org.get("name") or "")
+    return str(org or "") if isinstance(org, str) else ""
+
+
+def _mentions_company(job: dict, cand: dict, extra: str = "") -> bool:
+    """A posting taken from a generic page or a followed-out link must name the row's company (in its text, URL or
+    `extra`, e.g. the JSON-LD hiringOrganization), so a stray footer link or an aggregator's other listing never
+    supplies the wrong description. Rows without a company name pass."""
     raw = re.findall(r"[a-z0-9]+", str(job.get("company", "")).lower())
     words = [w for w in raw if w not in _CO_STOP and len(w) > 1]
     if not words:
         return True
-    hay = (str(cand.get("description", "")) + " " + str(cand.get("url", ""))).lower()
+    hay = (str(cand.get("description", "")) + " " + str(cand.get("url", "")) + " " + extra).lower()
     return any(re.search(r"\b" + re.escape(w), hay) for w in words)
 
 
@@ -149,7 +163,8 @@ def fetch_generic(job: dict, label: str) -> dict | None:
         return None
     probe = dict(job)
     node = details.extract_jobposting(r.text)
-    if node and details.fill_from_jobposting(probe, node):
+    if node and details.fill_from_jobposting(probe, node) \
+            and _mentions_company(job, {**probe, "url": f"{job['url']} {r.url}"}, _org_name(node)):
         return probe
     for name, cand in follow_out(r.text, r.url, job):
         if details.fetch(name, cand) and cand.get("description") and _mentions_company(job, cand):
@@ -253,7 +268,8 @@ def apply_fetched(tab, row: dict, got: dict) -> list[str]:
 # ── run ──────────────────────────────────────────────────────────────────────
 
 def run(sh, max_n: int = DEFAULT_MAX, dry_run: bool = False, targets: dict | None = None,
-        state_path: Path | None = None) -> dict:
+        state_path: Path | None = None, max_minutes: float | None = DEFAULT_MAX_MINUTES,
+        clock=time.monotonic) -> dict:
     targets = targets or q.get_targets()
     state_path = state_path or STATE_FILE
     at = q.now()
@@ -265,55 +281,72 @@ def run(sh, max_n: int = DEFAULT_MAX, dry_run: bool = False, targets: dict | Non
     last: dict[str, float] = {}
     li_done = 0
     attempted = 0
-    for row in todo:
-        job = _job_dict(row)
-        label = host_label(job["url"])
-        if label in blocked:
-            continue
-        if "linkedin.com" in label:
-            if li_done >= config.LINKEDIN_DETAIL_MAX:
+    writes = 0
+    out_of_time = False
+    deadline = clock() + max_minutes * 60 if max_minutes else None
+
+    def checkpoint() -> None:
+        nonlocal writes
+        writes += tab.flush(dry_run)
+        if not dry_run:
+            save_state(state_path, state)
+
+    try:
+        for row in todo:
+            if deadline is not None and clock() >= deadline:
+                out_of_time = True
+                print(f"   time budget of {max_minutes:g} min used up; stopping cleanly", flush=True)
+                break
+            job = _job_dict(row)
+            label = host_label(job["url"])
+            if label in blocked:
                 continue
-            if li_done:
-                _sleep(random.uniform(*config.LINKEDIN_DETAIL_SLEEP))
-            li_done += 1
-        elif label in last and (wait := HOST_DELAY - (time.monotonic() - last[label])) > 0:
-            _sleep(wait)
-        last[label] = time.monotonic()
-        attempted += 1
-        try:
-            got = fetch_one(job, label)
-        except HostBlocked as e:
-            blocked[label] = str(e)
-            print(f"   {label}: stopped ({e})", flush=True)
-            continue
-        except Exception as e:  # noqa: BLE001 - one bad page must not stop the run
-            print(f"   {label}: {row['job_key']}: {e}", flush=True)
-            got = None
-        cols = apply_fetched(tab, row, got) if got else []
-        if cols:
-            filled[label] += 1
-            consec[label] = 0
-            state.pop(row["job_key"], None)
-        else:
-            failed[label] += 1
-            consec[label] += 1
-            st = state.setdefault(row["job_key"], {"n": 0})
-            st["n"] += 1
-            st["t"] = q.iso(at)
-            if consec[label] >= HOST_FAIL_STOP:
-                blocked[label] = f"{HOST_FAIL_STOP} failures in a row"
-                print(f"   {label}: stopped ({blocked[label]})", flush=True)
-    writes = tab.flush(dry_run)
-    if not dry_run:
-        save_state(state_path, state)
+            if "linkedin.com" in label:
+                if li_done >= config.LINKEDIN_DETAIL_MAX:
+                    continue
+                if li_done:
+                    _sleep(random.uniform(*config.LINKEDIN_DETAIL_SLEEP))
+                li_done += 1
+            elif label in last and (wait := HOST_DELAY - (time.monotonic() - last[label])) > 0:
+                _sleep(wait)
+            last[label] = time.monotonic()
+            attempted += 1
+            try:
+                got = fetch_one(job, label)
+            except HostBlocked as e:
+                blocked[label] = str(e)
+                print(f"   {label}: stopped ({e})", flush=True)
+                continue
+            except Exception as e:  # noqa: BLE001 - one bad page must not stop the run
+                print(f"   {label}: {row['job_key']}: {e}", flush=True)
+                got = None
+            cols = apply_fetched(tab, row, got) if got else []
+            if cols:
+                filled[label] += 1
+                consec[label] = 0
+                state.pop(row["job_key"], None)
+            else:
+                failed[label] += 1
+                consec[label] += 1
+                st = state.setdefault(row["job_key"], {"n": 0})
+                st["n"] += 1
+                st["t"] = q.iso(at)
+                if consec[label] >= HOST_FAIL_STOP:
+                    blocked[label] = f"{HOST_FAIL_STOP} failures in a row"
+                    print(f"   {label}: stopped ({blocked[label]})", flush=True)
+            if attempted % FLUSH_EVERY == 0:
+                checkpoint()
+    finally:  # an interrupt or crash still keeps everything fetched so far
+        checkpoint()
     return {"candidates": len(todo), "attempted": attempted, "filled": dict(filled), "failed": dict(failed),
-            "blocked": blocked, "cell_writes": writes, "dry_run": dry_run}
+            "blocked": blocked, "cell_writes": writes, "dry_run": dry_run, "out_of_time": out_of_time}
 
 
 def summary(res: dict) -> str:
     def per(d: dict) -> str:
         return ", ".join(f"{h}={n}" for h, n in sorted(d.items())) or "none"
     tag = " (dry run: nothing written)" if res["dry_run"] else ""
+    tag += " (time budget used up)" if res.get("out_of_time") else ""
     lines = [f"backfill_text: attempted {res['attempted']} of {res['candidates']} candidates; "
              f"filled {sum(res['filled'].values())}{tag}",
              f"  filled per host: {per(res['filled'])}",
@@ -329,13 +362,15 @@ def main(argv: list[str] | None = None, sh=None) -> int:
             s.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description="Backfill posting text for new Sheet rows with an empty description.")
     ap.add_argument("--max", type=int, default=DEFAULT_MAX, help=f"rows to attempt this run (default {DEFAULT_MAX})")
+    ap.add_argument("--max-minutes", type=float, default=DEFAULT_MAX_MINUTES,
+                    help=f"wall-clock budget; stops cleanly after it (default {DEFAULT_MAX_MINUTES:g}, 0 = none)")
     ap.add_argument("--dry-run", action="store_true", help="fetch and report, but write nothing")
     args = ap.parse_args(argv)
     if sh is None:
         from jobbot.sinks.sheet import open_sheet
         config.load_env()
         sh = open_sheet()
-    print(summary(run(sh, args.max, args.dry_run)), flush=True)
+    print(summary(run(sh, args.max, args.dry_run, max_minutes=args.max_minutes)), flush=True)
     return 0
 
 

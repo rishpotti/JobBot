@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from jobbot import jobqueue as q
-from scripts import pause
+from scripts import pause, runlock
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = ROOT / "work" / "dashboard.html"
@@ -74,12 +74,12 @@ def _sort_key(r: dict):
 
 def _day(value) -> date | None:
     ts = q.parse_ts(value)
-    return ts.date() if ts else None
+    return q.local_date(ts) if ts else None  # New York calendar date, like every other daily boundary
 
 
 def collect(sh, today: date | None = None) -> dict:
     """Groups Sheet rows into the dashboard sections. Read-only."""
-    today = today or datetime.now(UTC).date()
+    today = today or q.local_date(datetime.now(UTC))
     jobs = q.need_tab(sh, "Jobs").rows
     by = {}
     for r in jobs:
@@ -411,6 +411,7 @@ class DashboardState:
         self.log_path = Path(log_path)
         self.root = Path(root)
         self.lock = threading.Lock()
+        self.apply_proc = None  # Popen of the last launched apply session
 
     # -- log --
     def log(self, entry: dict) -> None:
@@ -500,6 +501,13 @@ class DashboardState:
             raise ActionError(400, "dry must be true or false")
         if not _is_windows():
             raise ActionError(501, "starting an apply session is only supported on Windows")
+        if pause.state()[0]:
+            raise ActionError(409, f"JobBot is {pause.describe()}; resume it before starting an apply session")
+        if runlock.lock_is_live():
+            raise ActionError(409, "a rating or contacts run is active right now; try again when it has finished")
+        proc = self.apply_proc
+        if proc is not None and getattr(proc, "poll", None) and proc.poll() is None:
+            raise ActionError(409, "an apply session started from this dashboard is still running; finish it first")
         claude = shutil.which("claude")
         if not claude:
             raise ActionError(500, "claude was not found on PATH")
@@ -507,7 +515,7 @@ class DashboardState:
         command = f"& {_ps_quote(claude)} --chrome {_ps_quote(prompt)}"
         args = [shutil.which("powershell") or "powershell.exe", "-NoExit", "-Command", command]
         flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10)
-        subprocess.Popen(args, cwd=str(self.root), creationflags=flags)  # noqa: S603 - fixed list, validated n/dry
+        self.apply_proc = subprocess.Popen(args, cwd=str(self.root), creationflags=flags)  # noqa: S603 - fixed list
         self.log({"action": "apply", "job_key": None, "n": n, "dry": dry})
         return {"started": True}
 
@@ -652,6 +660,9 @@ def run(args, sh) -> int:
 
 
 def main(argv: list[str] | None = None, sh=None) -> int:
+    from jobbot.config import utf8_stdio
+
+    utf8_stdio()
     argv = sys.argv[1:] if argv is None else argv
     serving = bool(argv) and argv[0] == "serve"
     args = build_serve_parser().parse_args(argv[1:]) if serving else build_parser().parse_args(argv)

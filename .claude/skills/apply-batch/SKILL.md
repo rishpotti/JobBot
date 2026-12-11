@@ -16,10 +16,12 @@ names. Run every command as its own tool call (one `python -m scripts...` per ca
 If a step fails with a usage-limit error, or 3 jobs in a row end `needs_human` from tool failures (not from the form),
 stop the whole batch and go to step 3.
 
-1. `python -m scripts.sheet reclaim DRY`, then `python -m scripts.sheet expire --limit 150 DRY`.
+1. `python -m scripts.sheet reclaim DRY` (the only place that reclaims: rows `applying` for over 12h go back to ready, or to
+   needs_human when no claim stamp or `work/apply/<key>/` files exist), then `python -m scripts.sheet expire --limit 150 DRY`.
 2. Repeat up to N times (with `--job KEY`, once):
    a. `python -m scripts.sheet claim [--ats X] [--job-key KEY] DRY --out work/apply/claim.json`. Exit 3 means nothing
-      is left: leave the loop.
+      is left: leave the loop. In a dry rehearsal nothing is claimed in the Sheet, so also pass
+      `--exclude KEY1 KEY2 ...` with every job_key already handled this session, or it returns the same top row again.
    b. `python -m scripts.apply_tools prepare work/apply/claim.json [--allow-example] DRY`. It prints one JSON line
       `{"job_key","packet","resume","auto_submit","dir"}`. On non-zero exit run
       `python -m scripts.sheet finish KEY --status needs_human --reason "<error>" DRY` and continue with the next job.

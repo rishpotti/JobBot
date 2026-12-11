@@ -50,6 +50,13 @@ $AllowedTools = @(
 # -------------------------------------------------------------------------------------------------------
 
 $ErrorActionPreference = 'Continue'
+# UTF-8 end to end: Sheet text (company names, titles) otherwise crashes python's cp1252 stdout and garbles the log.
+$env:PYTHONUTF8 = '1'
+$env:PYTHONIOENCODING = 'utf-8'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$OutputEncoding = [Text.Encoding]::UTF8
+$env:JOBBOT_SCHEDULED = '1'   # the skill's log-run is skipped (--unless-scheduled): this script logs the run with cost/turns
+. (Join-Path $PSScriptRoot 'runlock.ps1')
 $Repo = Split-Path -Parent $PSScriptRoot
 Set-Location $Repo
 $day = Get-Date -Format 'yyyy-MM-dd'
@@ -81,19 +88,15 @@ $finalExit = 0
 # ---- One rating run at a time: daily and fresh runs share work/ files ----
 $LockFile = Join-Path $Repo 'work\rating.lock'
 New-Item -ItemType Directory -Force -Path (Join-Path $Repo 'work') | Out-Null
-if (Test-Path $LockFile) {
-    $lockPid = 0
-    [void][int]::TryParse(((Get-Content $LockFile -ErrorAction SilentlyContinue | Select-Object -First 1) -as [string]), [ref]$lockPid)
-    $holder = if ($lockPid -gt 0) { Get-Process -Id $lockPid -ErrorAction SilentlyContinue } else { $null }
-    if ($holder -and $holder.ProcessName -match 'powershell|pwsh') {
-        Write-Log "skipped: another rating run is active (pid $lockPid)"
-        exit 0
-    }
-    Write-Log "removing stale lock (pid $lockPid)"
+# Atomic acquire; a lock whose PID is gone or whose process start time differs (killed run, reused PID) is stale.
+if (-not (Enter-JobBotLock $LockFile)) {
+    Write-Log "skipped: another rating or contacts run is active (work\rating.lock)"
+    exit 0
 }
-Set-Content -Path $LockFile -Value $PID -Encoding ASCII
 $ProbeFile = Join-Path $Repo 'work\export_probe.jsonl'
+$BacklogProbe = Join-Path $Repo 'work\backlog_probe.jsonl'
 $MinChunkRows = 10
+$lastBacklogSig = $null
 
 try {
 # ---- Posting-text backfill (live runs only, never while paused; a failure only logs a warning) ----
@@ -101,8 +104,9 @@ if (-not $Dry) {
     & python -m scripts.pause check 2>&1 | ForEach-Object { Write-Log "pause: $_" }
     if ($LASTEXITCODE -ne 10) {
         $backfillMax = $(if ($Fresh) { 25 } else { 150 })
+        $backfillMinutes = $(if ($Fresh) { 5 } else { 15 })   # wall-clock budget; it flushes and stops cleanly
         try {
-            & python -m scripts.backfill_text --max $backfillMax 2>&1 | ForEach-Object { Write-Log "backfill: $_" }
+            & python -m scripts.backfill_text --max $backfillMax --max-minutes $backfillMinutes 2>&1 | ForEach-Object { Write-Log "backfill: $_" }
             if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: backfill_text failed with exit $LASTEXITCODE" }
         } catch {
             Write-Log "WARNING: backfill_text failed: $($_.Exception.Message)"
@@ -118,12 +122,38 @@ if ($Fresh) { $probeArgs += @('--fresh-hours', '24') }
 $probe = (& python @probeArgs 2>&1 | ForEach-Object { "$_" }) -join "`n"
 $probeN = -1
 if ($LASTEXITCODE -eq 0 -and $probe -match 'exported (\d+) rows') { $probeN = [int]$Matches[1] }
-Write-Log "pre-check: $probeN rows to rate"
-if ($probeN -eq 0) { Write-Log "stopping before chunk ${chunk}: nothing to rate"; break }
-if ($probeN -gt 0 -and $probeN -lt $MinChunkRows -and $chunk -gt 1) {
-    Write-Log "stopping before chunk ${chunk}: only $probeN rows left (rest wait for the daily cap, per-company limit or posting text)"
-    break
+if ($probeN -lt 0) {
+    Write-Log ("WARNING: pre-check failed (exit $LASTEXITCODE): " + $probe.Substring(0, [Math]::Min(300, $probe.Length)))
 }
+# Rated rows that never got a resume (daily: all of them; fresh: hot ones only) also count as work for the chunk.
+$backlogArgs = @('-m', 'scripts.sheet', 'export-tailor-backlog', '--max', '50', '--out', $BacklogProbe, '--dry-run')
+if ($Fresh) { $backlogArgs += '--hot-only' }
+$backlogOut = (& python @backlogArgs 2>&1 | ForEach-Object { "$_" }) -join "`n"
+$backlogN = 0
+$backlogSig = ''
+if ($LASTEXITCODE -eq 0 -and $backlogOut -match 'backlog (\d+) rows') {
+    $backlogN = [int]$Matches[1]
+    if ($backlogN -gt 0) {
+        $backlogSig = ((Get-Content $BacklogProbe -Encoding UTF8 | ForEach-Object { ($_ | ConvertFrom-Json).job_key }) -join ',')
+    }
+} elseif ($LASTEXITCODE -ne 0) {
+    Write-Log ("WARNING: backlog pre-check failed (exit $LASTEXITCODE): " + $backlogOut.Substring(0, [Math]::Min(300, $backlogOut.Length)))
+}
+Write-Log "pre-check: $probeN rows to rate, $backlogN rated rows waiting for a resume"
+if ($probeN -eq 0 -and $backlogN -le 0) { Write-Log "stopping before chunk ${chunk}: nothing to rate"; break }
+# A chunk that leaves the same backlog behind made no progress (e.g. its rows cannot be tailored): do not loop on it.
+$tinyNew = ($probeN -le 0 -or ($probeN -gt 0 -and $probeN -lt $MinChunkRows))
+if ($chunk -gt 1 -and $tinyNew) {
+    if ($backlogN -le 0) {
+        Write-Log "stopping before chunk ${chunk}: only $probeN rows left (rest wait for the daily cap, per-company limit or posting text)"
+        break
+    }
+    if ($backlogSig -eq $lastBacklogSig) {
+        Write-Log "stopping before chunk ${chunk}: the previous chunk made no progress on the $backlogN backlog rows"
+        break
+    }
+}
+$lastBacklogSig = $backlogSig
 $started = Get-Date
 $nothingLeft = $false
 Write-Log "start: $prompt chunk $chunk/$MaxChunks (candidate dir: $(if ($env:JOBBOT_CANDIDATE_DIR) { $env:JOBBOT_CANDIDATE_DIR } else { 'default' }))"
@@ -160,8 +190,9 @@ if (-not $ClaudePath -or -not (Test-Path $ClaudePath)) {
         $cost = $result.total_cost_usd
         $turns = $result.num_turns
         $isError = [bool]$result.is_error
-        $runOk = "$($result.result)" -match 'RUN_STATUS: ok\s*$'
-        $nothingLeft = "$($result.result)" -match 'nothing to rate'
+        # a dedicated marker line; the words "nothing to rate" anywhere in the message no longer count
+        $nothingLeft = "$($result.result)" -match '(?m)^\s*RUN_STATUS: nothing_to_rate\s*$'
+        $runOk = ("$($result.result)" -match 'RUN_STATUS: ok\s*$') -or ("$($result.result)" -match 'RUN_STATUS: nothing_to_rate\s*$')
         if (-not $runOk) {
             $isError = $true
             Write-Log "skill did not finish with 'RUN_STATUS: ok'"
@@ -200,7 +231,7 @@ if ($nothingLeft) { Write-Log "stopping: nothing left to rate"; break }
 }
 
 } finally {
-    Remove-Item -Path $LockFile -ErrorAction SilentlyContinue
+    Exit-JobBotLock $LockFile
 }
 
 Write-Log "done: status=$finalStatus"

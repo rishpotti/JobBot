@@ -639,6 +639,9 @@ def _load_candidate() -> tuple[dict, dict, dict, dict]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from jobbot.config import utf8_stdio
+
+    utf8_stdio()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("plan")
     ap.add_argument("--out-dir", default=str(ROOT / "resumes"))

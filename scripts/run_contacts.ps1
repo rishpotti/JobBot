@@ -34,6 +34,13 @@ $AllowedTools = @(
 # -------------------------------------------------------------------------------------------------------
 
 $ErrorActionPreference = 'Continue'
+# UTF-8 end to end: Sheet text (names, companies) otherwise crashes python's cp1252 stdout and garbles the log.
+$env:PYTHONUTF8 = '1'
+$env:PYTHONIOENCODING = 'utf-8'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$OutputEncoding = [Text.Encoding]::UTF8
+$env:JOBBOT_SCHEDULED = '1'   # the skill's log-run is skipped (--unless-scheduled): this script logs the run
+. (Join-Path $PSScriptRoot 'runlock.ps1')
 $Repo = Split-Path -Parent $PSScriptRoot
 Set-Location $Repo
 $day = Get-Date -Format 'yyyy-MM-dd'
@@ -59,6 +66,22 @@ if (-not $ClaudePath) {
 & python -m scripts.pause check 2>&1 | ForEach-Object { Write-Log "pause: $_" }
 if ($LASTEXITCODE -eq 10) { Write-Log "skipped: paused (python -m scripts.pause off to resume)"; exit 0 }
 $prompt = if ($Dry) { '/find-contacts dry' } else { '/find-contacts' }
+
+# ---- Share the rating run's lock (work\rating.lock): wait for a running rating run, then hold it ourselves ----
+$LockFile = Join-Path $Repo 'work\rating.lock'
+$waitedMin = 0
+$haveLock = Enter-JobBotLock $LockFile
+while (-not $haveLock -and $waitedMin -lt 45) {
+    if ($waitedMin -eq 0) { Write-Log "waiting for the running rating run to finish (up to 45 min)" }
+    Start-Sleep -Seconds 60
+    $waitedMin++
+    $haveLock = Enter-JobBotLock $LockFile
+}
+if (-not $haveLock) {
+    Write-Log "skipped: the rating run still holds work\rating.lock after 45 min"
+    exit 0
+}
+try {
 $started = Get-Date
 Write-Log "start: $prompt (candidate dir: $(if ($env:JOBBOT_CANDIDATE_DIR) { $env:JOBBOT_CANDIDATE_DIR } else { 'default' }))"
 
@@ -123,4 +146,7 @@ if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: log-run failed with exit $LASTEXI
 if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: dashboard failed with exit $LASTEXITCODE" }
 
 Write-Log "done: status=$status $note"
+} finally {
+    Exit-JobBotLock $LockFile
+}
 if ($status -eq 'ok') { exit 0 } else { exit $(if ($exit) { $exit } else { 1 }) }

@@ -31,6 +31,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from jobbot.sources.common import local_today  # noqa: E402
 from scripts.rating_tools import ToolError  # noqa: E402
 
 API = "https://api.hunter.io/v2"
@@ -232,7 +233,7 @@ def lookup(contacts: list[dict], path: Path, targets: dict, key: str = "", sessi
     cfg = {**DEFAULT_HUNTER, **((targets or {}).get("hunter") or {})}
     cache = load_cache(path)
     hunter = Hunter(key, cache, int(cfg["max_lookups_per_day"]), max_lookups, session, sleep,
-                    today=at.date().isoformat())
+                    today=local_today(at).isoformat())
     results, stopped, fresh = [], "", set()
     try:
         for c in contacts:
@@ -267,9 +268,9 @@ def stats(path: Path, at: datetime | None = None) -> dict:
     at = at or datetime.now(UTC)
     cache = load_cache(path)
     credits = cache.get("_credits") or {}
-    month = at.strftime("%Y-%m")
+    month = local_today(at).strftime("%Y-%m")
     return {"domains_cached": sum(1 for k in cache if not k.startswith("_")),
-            "credits_today": credits_today(cache, at.date().isoformat()),
+            "credits_today": credits_today(cache, local_today(at).isoformat()),
             "credits_this_month": sum(int(v) for k, v in credits.items() if k.startswith(month))}
 
 
@@ -288,6 +289,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None, session=None, sleep=time.sleep) -> int:
+    from jobbot.config import utf8_stdio
+
+    utf8_stdio()
     args = build_parser().parse_args(argv)
     try:
         if args.cmd == "stats":

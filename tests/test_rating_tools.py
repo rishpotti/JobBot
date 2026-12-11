@@ -132,7 +132,7 @@ def test_finalize_pass2_overrides_and_import_format(work):
     put(work, "ratings_pass1.jsonl", [score("a", 6), score("b", 8), score("c", 9, disqualifiers_confirmed=["PhD"])])
     put(work, "ratings_pass2.jsonl", [score("a", 9, best_variant="swe", pay_estimate_usd=150000)])
     res = rt.cmd_finalize(work, TARGETS)
-    assert res == {"rated": 3, "from_pass2": 1, "disqualified": 1}
+    assert res == {"rated": 3, "from_pass2": 1, "disqualified": 1, "failed_attempts": 0}
     out = {r["job_key"]: r for r in rt.read_jsonl(work / "ratings.jsonl")}
     assert out["a"]["fit_score"] == 9 and out["a"]["status"] == "rated" and out["a"]["missing_reqs"] == []
     assert "variant=swe" in out["a"]["fit_notes"] and "pay_est=$150000" in out["a"]["fit_notes"]

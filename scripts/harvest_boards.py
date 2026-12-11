@@ -109,6 +109,9 @@ def run(dry_run: bool = False, limit: int | None = None, lists: dict | None = No
 
 
 def main(argv: list[str] | None = None) -> int:
+    from jobbot.config import utf8_stdio
+
+    utf8_stdio()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dry-run", action="store_true", help="print counts, write nothing")
     ap.add_argument("--limit", type=int, help="verify at most N new boards")

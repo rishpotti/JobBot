@@ -942,6 +942,9 @@ def run(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from jobbot.config import utf8_stdio
+
+    utf8_stdio()
     args = build_parser().parse_args(argv)
     try:
         return run(args)

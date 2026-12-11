@@ -1,6 +1,7 @@
 """
 Deterministic glue for the /rate-jobs loop. No LLM calls; the model only judges.
 
+    python -m scripts.rating_tools reset
     python -m scripts.rating_tools batches   [--size 10]
     python -m scripts.rating_tools merge     --pass 1|2
     python -m scripts.rating_tools top       [--n 20] [--size 10]
@@ -14,6 +15,11 @@ Files (all under work/ unless noted): to_rate.jsonl -> batches/batch_NN.jsonl + 
 scores/pass1_NN.json -> ratings_pass1.jsonl -> batches/rescore_NN.jsonl -> scores/pass2_NN.json ->
 ratings_pass2.jsonl -> ratings_full.jsonl + ratings.jsonl (import-ratings format) -> leftovers.jsonl ->
 judgments.json -> decisions.jsonl + to_tailor.jsonl -> ready.jsonl -> notes.jsonl.
+`reset` (first step of a run) and `batches` delete the previous chunk's stage files so nothing stale carries over.
+
+work/backlog.jsonl (`python -m scripts.sheet export-tailor-backlog`): rated rows that never got a resume. tailor-plan
+adds them after this chunk's own rows (same top-N cap); decide, collect and notes read them too, so a chunk with
+no new rows can still tailor the backlog.
 
 judgments.json: {"<job_key>": {"<requirement>": "implied" | "supported:<ID>" | "unsupported"}} (a flat
 {"<requirement>": judgment} map is also accepted and applied to every job).
@@ -90,6 +96,60 @@ def chunks(items: list, size: int) -> list[list]:
     return [items[i : i + size] for i in range(0, len(items), size)]
 
 
+# Per-chunk files a later stage reads; a stale one from the previous chunk would be merged into this chunk's results.
+STAGE_FILES = ("ratings_pass1.jsonl", "ratings_pass2.jsonl", "ratings_full.jsonl", "ratings.jsonl", "ready.jsonl",
+               "notes.jsonl", "notes_todo.jsonl", "notes.json", "decisions.jsonl", "tailor_plan.jsonl",
+               "to_tailor.jsonl", "judgments.json", "leftovers.jsonl")
+STAGE_DIRS = ("diffs", "plans")
+
+
+def clear_stage_files(work: Path) -> None:
+    """Deletes the previous chunk's stage files. Not to_rate.jsonl or backlog.jsonl (the export steps own those)."""
+    for name in STAGE_FILES:
+        (work / name).unlink(missing_ok=True)
+    for d in STAGE_DIRS:
+        if (work / d).is_dir():
+            shutil.rmtree(work / d, ignore_errors=True)
+
+
+def cmd_reset(work: Path) -> dict:
+    """Start of a run: clear every stage file plus the export outputs, so a failed export cannot leave old rows."""
+    clear_stage_files(work)
+    for name in ("to_rate.jsonl", "backlog.jsonl"):
+        (work / name).unlink(missing_ok=True)
+    clear(work / "batches", "*.jsonl")
+    clear(work / "scores", "*.json")
+    return {"reset": True}
+
+
+def read_jsonl_opt(path: Path) -> list[dict]:
+    """Like read_jsonl, but a missing file is an empty list (a chunk with no new rows has no to_rate.jsonl rows)."""
+    return read_jsonl(path) if Path(path).is_file() else []
+
+
+def load_jobs(work: Path) -> dict[str, dict]:
+    """job_key -> posting fields: this chunk's to_rate rows, then the tailor backlog's."""
+    jobs = {j["job_key"]: j for j in read_jsonl_opt(work / "backlog.jsonl")}
+    jobs.update({j["job_key"]: j for j in read_jsonl_opt(work / "to_rate.jsonl")})
+    return jobs
+
+
+def load_full(work: Path) -> dict[str, dict]:
+    """job_key -> rating record: ratings_full.jsonl (this chunk), then backlog rows not rated in this chunk."""
+    full = {r["job_key"]: r for r in read_jsonl_opt(work / "ratings_full.jsonl")}
+    for b in read_jsonl_opt(work / "backlog.jsonl"):
+        if b["job_key"] in full:
+            continue
+        full[b["job_key"]] = {
+            "job_key": b["job_key"], "fit": float(b.get("fit") or 0), "must_haves": list(b.get("must_haves") or []),
+            "nice_to_haves": list(b.get("nice_to_haves") or []), "missing": list(b.get("missing") or []),
+            "best_variant": b.get("best_variant") or "ml", "reason": b.get("reason", ""),
+            "disqualifiers_confirmed": [], "disqualified": False, "priority": float(b.get("priority") or 0),
+            "company": b.get("company", ""), "title": b.get("title", ""), "backlog": True,
+        }
+    return full
+
+
 def clear(directory: Path, pattern: str) -> None:
     for f in Path(directory).glob(pattern):
         f.unlink()
@@ -162,8 +222,7 @@ def cmd_batches(work: Path, size: int, loaders=None, allow_example: bool = False
     sdir.mkdir(parents=True, exist_ok=True)
     clear(bdir, "*.jsonl")
     clear(sdir, "*.json")
-    for name in ("ratings_pass1.jsonl", "ratings_pass2.jsonl", "ratings_full.jsonl", "ratings.jsonl"):
-        (work / name).unlink(missing_ok=True)
+    clear_stage_files(work)
     keep = ("job_key", "company", "title", "location", "ats", "posted_at", "salary_min", "salary_max",
             "salary_currency", "flags", "apply_channel", "description")
     parts = chunks(jobs, size)
@@ -340,9 +399,14 @@ def cmd_finalize(work: Path, targets: dict | None = None) -> dict:
         if dq:
             item["disqualified"] = True
         out.append(item)
+    # rows sent to the scorer that came back unusable: record the attempt so a row the scorer keeps mangling
+    # is skipped after MAX_RATE_ATTEMPTS instead of being rescored forever
+    failed = [k for k in jobs if k not in merged]
+    out += [{"job_key": k, "rate_attempt": True} for k in failed]
     write_jsonl(work / "ratings_full.jsonl", full)
     write_jsonl(work / "ratings.jsonl", out)
-    return {"rated": len(out), "from_pass2": len(p2), "disqualified": sum(1 for r in full if r["disqualified"])}
+    return {"rated": len(merged), "from_pass2": len(p2), "disqualified": sum(1 for r in full if r["disqualified"]),
+            "failed_attempts": len(failed)}
 
 
 # ── tailor-plan ──────────────────────────────────────────────────────────────
@@ -401,13 +465,15 @@ def cmd_tailor_plan(work: Path, top: int | None, dry_run: bool, targets: dict | 
 
     targets = targets or targets_or_defaults()
     top = int(top if top is not None else targets.get("tailor_top_n", 25))
-    jobs = {j["job_key"]: j for j in read_jsonl(work / "to_rate.jsonl")}
+    jobs = load_jobs(work)
     floor = q.fit_floor(targets)
-    full = [r for r in read_jsonl(work / "ratings_full.jsonl")
+    all_full = load_full(work)
+    full = [r for r in all_full.values()
             if not r.get("disqualified") and r["fit"] >= floor]  # below min_fit_ready: stays rated, never tailored
     if only is not None:  # fresh run: tailor just these job_keys (the hot rows)
         full = [r for r in full if r["job_key"] in set(only)]
-    full.sort(key=lambda r: -r["priority"])
+    # this chunk's rows first (by priority), then the backlog of earlier rated rows (by priority), capped at top
+    full.sort(key=lambda r: (1 if r.get("backlog") else 0, -r["priority"]))
     picked = full[: max(0, top)]
     base_dir = work / "base_dry" if dry_run else (base_root or ROOT) / "resumes" / "base"
     pdfs = ensure_base_pdfs({r["best_variant"] for r in picked}, base_dir, work, renderer)
@@ -425,7 +491,8 @@ def cmd_tailor_plan(work: Path, top: int | None, dry_run: bool, targets: dict | 
                      "company": r.get("company") or jobs.get(r["job_key"], {}).get("company", "")})
     write_jsonl(work / "leftovers.jsonl", leftovers)
     write_jsonl(work / "tailor_plan.jsonl", plan)
-    return {"rows": len(plan), "min_fit_ready": floor, "leftovers": len(leftovers),
+    return {"rows": len(plan), "from_backlog": sum(1 for r in picked if r.get("backlog")),
+            "min_fit_ready": floor, "leftovers": len(leftovers),
             "base_pdfs": {v: str(p) for v, p in pdfs.items()}, "dry_run": dry_run}
 
 
@@ -471,9 +538,13 @@ def cmd_decide(work: Path, judgments_path: Path, dry_run: bool, targets: dict | 
     text_fn = text_fn or _pdf_text
     vocab = _candidate_vocab()
     plan = read_jsonl(work / "tailor_plan.jsonl")
-    full = {r["job_key"]: r for r in read_jsonl(work / "ratings_full.jsonl")}
-    jobs = {j["job_key"]: j for j in read_jsonl(work / "to_rate.jsonl")}
+    full = load_full(work)
+    jobs = load_jobs(work)
     floor = q.fit_floor(targets)
+    unknown = [p["job_key"] for p in plan if p["job_key"] not in full]
+    if unknown:
+        raise ToolError(f"tailor_plan.jsonl has job_key(s) with no rating in ratings_full.jsonl or backlog.jsonl "
+                        f"(stale plan? rerun tailor-plan): {', '.join(unknown[:5])}")
     plan = [p for p in plan if full[p["job_key"]]["fit"] >= floor]  # a stale plan row below min_fit_ready is dropped
     judg = load_judgments(judgments_path, [p["job_key"] for p in plan])
     texts: dict[str, str] = {}
@@ -551,9 +622,9 @@ def cmd_collect(work: Path) -> dict:
 
 def cmd_notes_list(work: Path, targets: dict | None = None) -> dict:
     targets = targets or targets_or_defaults()
-    jobs = {j["job_key"]: j for j in read_jsonl(work / "to_rate.jsonl")}
+    jobs = load_jobs(work)
     ready = {r["job_key"] for r in read_jsonl(work / "ready.jsonl")}
-    full = {r["job_key"]: r for r in read_jsonl(work / "ratings_full.jsonl")}
+    full = load_full(work)
     founder, outreach = [], []
     for key in ready:
         job, r = jobs.get(key, {}), full.get(key, {})
@@ -619,6 +690,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--n", type=int, default=20)
     sp.add_argument("--size", type=int, default=10)
     sub.add_parser("finalize")
+    sub.add_parser("reset")
     sp = sub.add_parser("tailor-plan")
     sp.add_argument("--top", type=int, help="default: tailor_top_n from targets.yaml")
     sp.add_argument("--only", nargs="*", default=None, metavar="JOB_KEY",
@@ -638,6 +710,8 @@ def build_parser() -> argparse.ArgumentParser:
 def run(args) -> dict:
     work: Path = args.work_dir
     cmd = args.cmd
+    if cmd == "reset":
+        return cmd_reset(work)
     if cmd == "batches":
         return cmd_batches(work, args.size, allow_example=args.allow_example)
     if cmd == "merge":
@@ -658,6 +732,9 @@ def run(args) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from jobbot.config import utf8_stdio
+
+    utf8_stdio()
     args = build_parser().parse_args(argv)
     try:
         report = run(args)

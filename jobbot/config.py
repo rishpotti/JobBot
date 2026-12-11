@@ -20,6 +20,16 @@ def load_env() -> None:
     load_dotenv(ROOT / ".env")
 
 
+def utf8_stdio() -> None:
+    """Makes stdout/stderr UTF-8 (undecodable output becomes `?`), so Sheet text never crashes a cp1252 console."""
+    import sys
+
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)  # absent on a StringIO under test
+        if reconfigure:
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
 

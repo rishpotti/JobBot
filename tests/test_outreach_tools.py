@@ -178,7 +178,9 @@ def test_import_maps_new_columns_by_live_header():
         f = Path(d) / "x.jsonl"
         f.write_text(json.dumps({"job_key": "k", "name": "Pat", "profile_url": "u", "email_subject": "S"}) + "\n")
         assert q.outreach_import(sh, f, False)["added"] == 1
-    assert ws.rows[1] == ["Pat", "k", "", "drafted", "S"]
+    assert ws.rows[1][:5] == ["Pat", "k", "", "drafted", "S"]
+    assert "linkedin_message" in ws.rows[0][5:]  # columns the live header lacked are added at the end, not dropped
+    assert ws.rows[0][:5] == ["name", "job_key", "gmail_draft_id", "status", "email_subject"]
 
 
 def test_outreach_mark_sent_sets_follow_up_skipping_weekend():

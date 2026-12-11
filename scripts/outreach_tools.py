@@ -249,7 +249,7 @@ def job_statuses(sh) -> dict[str, str]:
 
 def cmd_validate(src: Path, work: Path, month_used: int = 0, sh=None, out: Path | None = None,
                  today: date | None = None) -> dict:
-    today = today or q.now().date()
+    today = today or q.local_date(q.now())
     brief_file = out_dir(work) / "brief.md"
     if not brief_file.is_file():
         raise ToolError(f"{brief_file} not found; run `outreach_tools todo` first")
@@ -341,6 +341,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None, sh=None) -> int:
+    from jobbot.config import utf8_stdio
+
+    utf8_stdio()
     args = build_parser().parse_args(argv)
     work = args.work_dir
     try:

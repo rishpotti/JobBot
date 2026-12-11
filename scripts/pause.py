@@ -87,6 +87,9 @@ def stop_tasks() -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from jobbot.config import utf8_stdio
+
+    utf8_stdio()
     p = argparse.ArgumentParser(prog="python -m scripts.pause", description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     on = sub.add_parser("on", help="pause scheduled runs")

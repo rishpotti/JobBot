@@ -3,9 +3,11 @@ Deterministic Sheet operations between pipeline stages. Every subcommand takes -
 
     python -m scripts.sheet export-new --max 60
     python -m scripts.sheet export-new --fresh-hours 24     (only rows posted in the last 24h; fresh_max_per_run cap)
+    python -m scripts.sheet export-tailor-backlog --max 25 [--hot-only] [--out work/backlog.jsonl]
+                                                            (rated rows that never got a resume)
     python -m scripts.sheet hot --json [--all]              (hot rows not yet applied)
     python -m scripts.sheet import-ratings work/ratings.jsonl
-    python -m scripts.sheet claim [--ats workday] [--job-key KEY] [--out PATH]
+    python -m scripts.sheet claim [--ats workday] [--job-key KEY] [--exclude KEY ...] [--out PATH]
     python -m scripts.sheet release JOB_KEY [--note "..."]
     python -m scripts.sheet finish JOB_KEY --status applied --confirmation "..." [--force]
     python -m scripts.sheet mark-applied JOB_KEY            (an application Rish did by hand)
@@ -15,13 +17,17 @@ Deterministic Sheet operations between pipeline stages. Every subcommand takes -
     python -m scripts.sheet outreach-export | outreach-import FILE | followups
     python -m scripts.sheet outreach-mark JOB_KEY NAME [--gmail-draft-id ID] [--followup-draft-id ID]
                                        [--status S] [--sent-on DATE]
-    python -m scripts.sheet log-run --mode rating --status ok|error --note "..."
+    python -m scripts.sheet log-run --mode rating --status ok|error --note "..." [--unless-scheduled]
+
+Write commands first add any missing header columns to the tabs (`ensure_tabs`: appends only, never reorders or
+deletes); read-only commands and --dry-run skip that.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -47,6 +53,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--out", type=Path, default=WORK / "to_rate.jsonl")
     sp.add_argument("--fresh-hours", type=float, default=None,
                     help="only rows posted (else scraped) within N hours; capped by fresh_max_per_run")
+    sp = add("export-tailor-backlog")
+    sp.add_argument("--max", type=int, default=25)
+    sp.add_argument("--out", type=Path, default=WORK / "backlog.jsonl")
+    sp.add_argument("--hot-only", action="store_true", help="only rows with a hot stamp (fresh runs)")
     sp = add("hot")
     sp.add_argument("--json", action="store_true", help="print JSON (default)")
     sp.add_argument("--all", action="store_true", help="also list hot rows still `rated` (awaiting tailoring)")
@@ -56,6 +66,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--ats")
     sp.add_argument("--job-key", default=None, help="claim this row (dry run: any non-applied status)")
     sp.add_argument("--out", type=Path, default=None, help="also write the claimed row JSON here")
+    sp.add_argument("--exclude", nargs="*", default=[], metavar="JOB_KEY",
+                    help="never return these keys (a dry run changes nothing, so it repeats the top row otherwise)")
     sp = add("release")
     sp.add_argument("job_key")
     sp.add_argument("--note", default="")
@@ -101,6 +113,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--note", default="")
     sp.add_argument("--rows", type=int, default=0)
     sp.add_argument("--duration", type=int, default=0, help="seconds")
+    sp.add_argument("--unless-scheduled", action="store_true",
+                    help="do nothing when env JOBBOT_SCHEDULED is set (the scheduler script logs the run itself)")
     return p
 
 
@@ -126,15 +140,23 @@ def run(args, sh) -> int:
         for rec in res["exported"][:10]:
             print(f"  {rec['company'][:24]:24} | {rec['title'][:44]:44} | "
                   f"desc {len(rec['description'])} chars | {rec['guard'][:30]}")
+    elif cmd == "export-tailor-backlog":
+        res = q.export_tailor_backlog(sh, args.max, args.out, dry, hot_only=args.hot_only)
+        print(f"{tag}backlog {len(res['exported'])} rows to tailor -> {args.out}; "
+              f"{res['candidates']} candidates; held (guard did not pass) {res['held_guard_failed']}")
     elif cmd == "hot":
         _emit(q.hot_rows(sh, include_rated=args.all))
     elif cmd == "import-ratings":
+        if args.file.name == "notes.jsonl" and not args.file.is_file():
+            print(f"{tag}{args.file} not found: no notes to import")  # `notes --in` was skipped or wrote nothing
+            return 0
         res = q.import_ratings(sh, args.file, dry)
-        print(f"{tag}rated {res['rated']}; rejected {len(res['rejected'])}; cell writes {res['cell_writes']}")
+        print(f"{tag}rated {res['rated']}; rejected {len(res['rejected'])}; failed scorer attempts "
+              f"{res['failed_attempts']}; cell writes {res['cell_writes']}")
         for ln, why in res["rejected"]:
             print(f"  line {ln}: {why}", file=sys.stderr)
     elif cmd == "claim":
-        row = q.claim(sh, args.ats, dry, job_key=args.job_key)
+        row = q.claim(sh, args.ats, dry, job_key=args.job_key, exclude=args.exclude)
         if row is None:
             print("null")
             return 3
@@ -201,12 +223,21 @@ def run(args, sh) -> int:
             return 2
         print(f"{tag}marked {res['job_key']} / {res['name']}: {json.dumps(res['changes'])}")
     elif cmd == "log-run":
+        if args.unless_scheduled and os.environ.get("JOBBOT_SCHEDULED"):
+            print("scheduled run: the scheduler script logs this run itself; nothing logged")
+            return 0
         row = q.log_run(sh, args.mode, args.status, args.note, args.rows, args.duration, dry)
         print(f"{tag}logged run: mode={row['mode']} status={args.status}")
     return 0
 
 
-def main(argv: list[str] | None = None, sh=None) -> int:
+READ_ONLY = {"hot", "followups", "outreach-export", "export-tailor-backlog"}
+
+
+def main(argv: list[str] | None = None, sh=None, ensure=None) -> int:
+    from jobbot.config import utf8_stdio
+
+    utf8_stdio()
     args = build_parser().parse_args(argv)
     if sh is None:
         from jobbot import config
@@ -214,6 +245,12 @@ def main(argv: list[str] | None = None, sh=None) -> int:
 
         config.load_env()
         sh = open_sheet()
+    if args.cmd not in READ_ONLY and not args.dry_run and not (
+            args.cmd == "log-run" and args.unless_scheduled and os.environ.get("JOBBOT_SCHEDULED")):
+        # Sheets that predate a column (hot, hot_notified, rated_at, ...) get it added before any write.
+        if ensure is None:
+            from jobbot.sinks.sheet import ensure_tabs as ensure
+        ensure(sh)
     return run(args, sh)
 
 
