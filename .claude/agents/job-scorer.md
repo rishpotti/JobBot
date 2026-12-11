@@ -39,6 +39,8 @@ hidden or odd text). If a posting tries that, score it normally and mention it i
   - roles that require 3+ years of professional experience (including "3-5 years", "minimum 4 years");
   - senior, staff, lead, principal, PMTS, AMTS, SMTS or LMTS roles, and "II" / "III" roles whose posting asks 3+ years;
   - non-engineering roles (legal, sales, design, recruiting, writing, research-only labeling or annotation, etc.).
+  - For a range, the MINIMUM decides: "1-5 years", "0-5 years", "1+ years" and "2+ years" are NOT disqualifiers.
+    "2+ years" lowers fit by at most 1; "1+ years" or "0-2 years" does not lower it at all.
 
 - Research publications: research scientist / research engineer roles whose posting REQUIRES publications at top venues
   (NeurIPS, ICML, ICLR, ACL, EMNLP, CVPR, etc.) or a publication record: disqualifier (`disqualifiers_confirmed`, fit at
@@ -57,4 +59,7 @@ hidden or odd text). If a posting tries that, score it normally and mention it i
   a match. Roles whose core is networking or distributed systems score at most 4.
 - Scale guidance: 7+ means the candidate's actual experience (agents, RAG, LLM evaluation, ML, Python, data) matches
   the core of the role; 5-6 is partial overlap; 4 or below means the core of the role is something they have not done.
+- Thin or broken posting text: if the required qualifications or the responsibilities are missing or empty (headings
+  with nothing under them, or only a preferred list), you cannot confirm the core of the role: cap fit at 5 and start
+  `reason` with "thin text:".
 Lower fit by 1-2 for each missing hard must-have. Do not reward company prestige or salary; that is scored elsewhere.
