@@ -99,7 +99,7 @@ def check_command(cmd: str, cur: dict, jdir: Path, root: Path) -> tuple[bool, st
         positional = [t for t in tokens if not t.startswith("--")]
         if sub == "check-url":
             positional = positional[:1]
-            if positional and positional[0] not in (jdir.name, safe_key(cur["job_key"])) \
+            if positional and positional[0] not in (jdir.name, safe_key(cur["job_key"]), cur["job_key"]) \
                     and not _inside(_resolve(positional[0], root), jdir):
                 return False, "check-url target is not the current job"
         else:
@@ -187,6 +187,8 @@ def decide(payload: dict, work: Path | None = None) -> tuple[bool, str]:
         return False, f"{tool} outside the current job dir is not allowed"
     if tool.startswith(CHROME):
         return check_chrome(tool, inp, cur, jdir)
+    if tool == "SubagentHandback":  # the final report back to the supervising session
+        return True, "report to supervisor"
     return False, f"tool {tool} is not allowed for the applier"
 
 

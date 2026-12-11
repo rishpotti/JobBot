@@ -320,6 +320,7 @@ def build_packet(claim: dict, profile: dict, bank: str, resume: Path, cover: Pat
                  auto_submit: bool, cap: int = MAX_ACTIONS, tenant_line: str = "") -> str:
     regions = _regions(claim)
     L = ["# Apply packet", "", "## Job",
+         f"- Job key (copy exactly into result.json and APPLY_RESULT): {one_line(claim.get('job_key'))}",
          f"- Company: {one_line(claim.get('company'))}", f"- Title: {one_line(claim.get('title'))}",
          f"- URL: {one_line(claim.get('url'))}", f"- ATS: {one_line(claim.get('ats'))}",
          f"- Apply channel: {one_line(claim.get('apply_channel'))}",
@@ -390,7 +391,9 @@ def cmd_prepare(claim_path: Path, work: Path, root: Path, dry: bool, allow_examp
 def cmd_check_url(target: str, url: str, work: Path) -> tuple[bool, str]:
     d = Path(target)
     if not d.is_dir():
-        d = apply_dir(work, target)
+        # the job dir name (what the packet path shows) or the raw job_key
+        named = work / "apply" / target
+        d = named if (named / "claim.json").is_file() else apply_dir(work, target)
     claim_file = d / "claim.json"
     if not claim_file.is_file():
         raise ToolError(f"{claim_file} not found; run prepare first")

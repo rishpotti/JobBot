@@ -151,3 +151,13 @@ def test_subprocess_missing_current(tmp_path):
 def test_prepare_writes_current():
     text = (ROOT / "scripts" / "apply_tools.py").read_text(encoding="utf-8")
     assert '"apply" / "current.json"' in text
+
+
+def test_handback_allowed_and_check_url_accepts_raw_job_key(work):
+    # without the handback the applier's final report never reaches the supervising session
+    assert ok(work, "SubagentHandback", report="APPLY_RESULT: {}")
+    cur = json.loads((work / "apply" / "current.json").read_text(encoding="utf-8"))
+    cur["job_key"] = "workday:acme:R-1"
+    (work / "apply" / "current.json").write_text(json.dumps(cur), encoding="utf-8")
+    assert cmd(work, "python -m scripts.apply_tools check-url workday:acme:R-1 https://boards.greenhouse.io/x")
+    assert cmd(work, "python -m scripts.apply_tools check-url acme_1 https://boards.greenhouse.io/x")

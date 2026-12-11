@@ -577,3 +577,12 @@ def test_prepare_writes_current_json(tmp_path):
     cur = json.loads((tmp_path / "work" / "apply" / "current.json").read_text(encoding="utf-8"))
     assert cur["dir"] == f"work/apply/{GH}" and cur["mode"] == "dry"
     assert Path(cur["resume"]).is_absolute() and cur["action_cap"] > 0 and cur["job_url"]
+
+
+def test_check_url_accepts_the_job_dir_name(tmp_path, capsys):
+    # the packet path shows the dir name; check-url must not hash it a second time
+    make_pdf(tmp_path / "resumes" / "a.pdf")
+    run(tmp_path, "prepare", str(claim_file(tmp_path)), "--allow-example", "--dry-run")
+    capsys.readouterr()
+    assert run(tmp_path, "check-url", GH, "https://boards.greenhouse.io/x") == 0
+    assert capsys.readouterr().out.strip() == "allow"
