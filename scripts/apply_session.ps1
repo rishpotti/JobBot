@@ -81,4 +81,6 @@ $entry = @{ ts = (Get-Date).ToUniversalTime().ToString('s') + 'Z'; action = 'app
 [IO.File]::AppendAllText($log, $entry + "`n", (New-Object Text.UTF8Encoding($false)))  # no BOM: readers parse JSON lines
 
 # The prompt goes first: --allowedTools takes a list and would swallow a prompt placed after it.
-& $ClaudePath $prompt --chrome --permission-mode default --allowedTools ($Allowed -join ',')
+# Remote Control is on from the start, so the session shows up in the Claude app on your phone (answer `go` there).
+$rcName = "JobBot apply " + (Get-Date -Format 'MMM d HH:mm')
+& $ClaudePath $prompt --chrome --remote-control $rcName --permission-mode default --allowedTools ($Allowed -join ',')
