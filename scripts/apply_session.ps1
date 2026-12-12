@@ -70,6 +70,7 @@ $log = Join-Path $Repo 'logs\dashboard_actions.jsonl'
 New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
 $entry = @{ ts = (Get-Date).ToUniversalTime().ToString('s') + 'Z'; action = 'apply_session'; n = $N; ats = $Ats
             job = $Job; dry = [bool]$Dry; unattended = [bool]$Unattended } | ConvertTo-Json -Compress
-Add-Content -Path $log -Value $entry -Encoding utf8
+[IO.File]::AppendAllText($log, $entry + "`n", (New-Object Text.UTF8Encoding($false)))  # no BOM: readers parse JSON lines
 
-& $ClaudePath --chrome --permission-mode default --allowedTools ($Allowed -join ',') $prompt
+# The prompt goes first: --allowedTools takes a list and would swallow a prompt placed after it.
+& $ClaudePath $prompt --chrome --permission-mode default --allowedTools ($Allowed -join ',')
