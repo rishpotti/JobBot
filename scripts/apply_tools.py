@@ -796,8 +796,8 @@ def parse_packet(text: str) -> dict:
 SPONSOR_RE = re.compile(r"sponsor|visa", re.I)
 AUTH_RE = re.compile(r"authoriz|right to work|eligib|legally|work permit", re.I)
 RELOC_RE = re.compile(r"relocat", re.I)
-WITHOUT_SPONSOR_RE = re.compile(r"without\s+(?:the\s+)?(?:need\s+(?:for|of)\s+)?(?:requiring\s+)?(?:any\s+)?"
-                                r"(?:visa\s+)?(?:employer\s+)?sponsor", re.I)
+# "without sponsorship", "without the need for visa sponsorship", "without the company sponsoring a visa", ...
+WITHOUT_SPONSOR_RE = re.compile(r"\bwithout\b[^?.;]{0,40}?\bsponsor", re.I)
 
 
 def _yes_no(value: str) -> str | None:

@@ -34,7 +34,8 @@ stop the whole batch and go to step 3.
       exclude list (pass it in `--exclude` on every later claim this session), and continue with the next job. Rish
       creates accounts himself and marks them on the dashboard or from his phone.
    c. Dispatch a fresh `applier` subagent (Agent tool, model `haiku`). Prompt:
-      "Apply using packet <packet path>. Mode: <live|dry>." Remember the agent id from the result.
+      "Apply using packet <packet path>. Mode: <live|dry>." Remember the agent id from the result. It runs in the
+      background and its report arrives by itself: end your turn and wait. Never start a placeholder or "wait" agent.
    d. Read the applier's last line `APPLY_RESULT: {...}` and act on `status`:
       - `awaiting_go` or `dry_done`: read `work/apply/<safe_key>/presubmit.md` and show it (the CHECKS block first).
         Ask Rish to compare it with the filled form in the open Chrome tab (the tab is the truth; the summary is the

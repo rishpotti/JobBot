@@ -440,6 +440,10 @@ def test_scorecard_eligibility(tmp_path):
     ("Are you currently legally authorized to work in the United States for our company without sponsorship?",
      "No", False),
     ("Are you authorized to work in the US without the need for visa sponsorship?", "Yes", True),
+    ("Are you currently legally authorized to work in the United States for our company without the company "
+     "sponsoring a visa?", "Yes", True),
+    ("Are you currently legally authorized to work in the United States for our company without the company "
+     "sponsoring a visa?", "No", False),
 ])
 def test_check_yes_no_uses_work_authorization_facts(tmp_path, capsys, label, value, ok):
     rp = setup_job(tmp_path, fields=[{"label": label, "value": value, "source": "profile"}])
