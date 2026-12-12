@@ -263,10 +263,13 @@ def accounts_html(tenants: list[dict], actions: bool = False) -> str:
     if not tenants:
         return ""
     head = "<th>Site</th><th>System</th><th>Company</th><th>Jobs waiting</th><th>Best priority</th><th>Top job</th>"
-    extra = "<th>Actions</th>" if actions else ""
+    extra = "<th>Actions</th>" if actions else "<th>Mark created</th>"
+    how = ("then mark it here." if actions else
+           "then mark it: in the live dashboard (<code>python -m scripts.dashboard serve</code>) with the "
+           "Account created button, by tapping Created on the phone push, or with the command in the last column.")
     out = [f'<details open><summary>Accounts needed<span class="badge">{len(tenants)}</span></summary>'
            '<div class="body"><p class="hint">Create the account yourself in the browser (it saves the password), '
-           'then mark it here. Pushes go to your phone after each rating run.</p>'
+           f'{how} Pushes go to your phone after each rating run.</p>'
            f'<table><thead><tr>{head}{extra}</tr></thead><tbody>']
     for t in tenants:
         pri = "" if t.get("best_priority") is None else f"{t['best_priority']:g}"
@@ -275,6 +278,8 @@ def accounts_html(tenants: list[dict], actions: bool = False) -> str:
                  f'<td>{_link(t.get("example_url"), "open job")}</td>')
         if actions:
             cells += f'<td class="wd"><button data-site="{esc(t["site"])}">Account created</button></td>'
+        else:
+            cells += (f'<td><code>python -m scripts.apply_tools account {esc(t["site"])} --created</code></td>')
         out.append(f'<tr data-q="{esc(t["site"])} {esc(str(t["company"]).lower())}">{cells}</tr>')
     out.append("</tbody></table></div></details>")
     return "".join(out)
@@ -563,9 +568,11 @@ class DashboardState:
         claude = shutil.which("claude")
         if not claude:
             raise ActionError(500, "claude was not found on PATH")
-        prompt = f"/apply-batch {n}" + (" dry" if dry else "")
-        command = f"& {_ps_quote(claude)} --chrome {_ps_quote(prompt)}"
-        args = [shutil.which("powershell") or "powershell.exe", "-NoExit", "-Command", command]
+        # always the supervised mode (every click, including Submit, asks first); -Unattended is terminal-only
+        script = self.root / "scripts" / "apply_session.ps1"
+        command = (f"& {_ps_quote(str(script))} -N {n} -ClaudePath {_ps_quote(claude)}" + (" -Dry" if dry else ""))
+        args = [shutil.which("powershell") or "powershell.exe", "-NoExit", "-ExecutionPolicy", "Bypass",
+                "-Command", command]
         flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10)
         self.apply_proc = subprocess.Popen(args, cwd=str(self.root), creationflags=flags)  # noqa: S603 - fixed list
         self.log({"action": "apply", "job_key": None, "n": n, "dry": dry})

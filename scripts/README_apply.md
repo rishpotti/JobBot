@@ -4,8 +4,15 @@ Applying is interactive: Rish watches Chrome and approves every submit. It is ne
 
 ## Run
 
-    claude --chrome
-    /apply-batch 10
+    powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 10              # supervised
+    powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 10 -Unattended  # answer from your phone
+
+Both start `claude --chrome --permission-mode default` with the form-filling tools pre-approved (`-Ats X`, `-Job KEY`,
+`-Dry` pass through to `/apply-batch`). **Supervised** (the default, and what the dashboard button starts): every
+`computer` click asks you first, so the final Submit needs your `go` in the chat AND Allow on the click. **Unattended**
+pre-approves clicks as well: after your `go` (typed here or from the Remote Control app) the applier presses Submit
+itself, and ATSs in `auto_submit_ats` submit without a `go`. Only you start it; scheduled tasks and the dashboard never
+do. A plain `claude --chrome` session in auto mode cannot submit: its classifier blocks the Submit click.
 
 Options: `--ats greenhouse` (only that ATS), `--job <job_key>` (one specific row), `dry` (rehearsal).
 Each job: `sheet claim` -> `apply_tools prepare` (writes `work/apply/<key>/packet.md`) -> a fresh `applier` subagent fills
@@ -182,7 +189,7 @@ added by the next scraper run (or by `notify hot` itself).
 - **Not interested**: status `skip`, `fit_notes` prefixed `user: not interested` (also `sheet not-interested KEY`). Not allowed on applied rows.
 - **Undo** (shown after either action) puts the previous status, notes and applied_at back.
 - **Account created** (panel "Accounts needed", only shown when ready jobs lack an account): records the site like `account SITE --created`; the site must be on the current list. The static page shows the list without the button, and nothing at all if the Sheet cannot be read for it.
-- **Start apply session** (header, 1-10 jobs, optional dry run) opens a new PowerShell window running `claude --chrome "/apply-batch <n>"`. That terminal is where you approve each submit; the dashboard never submits anything. Windows only.
+- **Start apply session** (header, 1-10 jobs, optional dry run) opens a new PowerShell window running `scripts\apply_session.ps1 -N <n>` (supervised mode). That terminal is where you approve each submit; the dashboard never submits anything. Windows only.
 
 Safety: bad `Host` headers are rejected (DNS rebinding), actions are POST-only with a per-process random token and a same-origin check, and every action is appended to `logs/dashboard_actions.jsonl` with the prior values. The static `work/dashboard.html` stays read-only.
 

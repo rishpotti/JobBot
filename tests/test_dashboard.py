@@ -303,11 +303,13 @@ def test_apply_validates_and_launches(served, monkeypatch, tmp_path):
     status, res = post(call, {"action": "apply", "n": 3, "dry": True})
     assert (status, res) == (200, {"started": True})
     ((args, kw),) = calls
-    assert args[0] == ["C:/bin/powershell.exe", "-NoExit", "-Command",
-                       "& 'C:/bin/claude.exe' --chrome '/apply-batch 3 dry'"]
+    script = str(tmp_path / "scripts" / "apply_session.ps1")
+    assert args[0] == ["C:/bin/powershell.exe", "-NoExit", "-ExecutionPolicy", "Bypass", "-Command",
+                       f"& '{script}' -N 3 -ClaudePath 'C:/bin/claude.exe' -Dry"]
     assert kw["cwd"] == str(tmp_path) and kw["creationflags"] == getattr(dash.subprocess, "CREATE_NEW_CONSOLE", 0x10)
     post(call, {"action": "apply", "n": "10"})
-    assert calls[1][0][0][-1] == "& 'C:/bin/claude.exe' --chrome '/apply-batch 10'"
+    last = calls[1][0][0][-1]
+    assert last == f"& '{script}' -N 10 -ClaudePath 'C:/bin/claude.exe'" and "Unattended" not in last
 
 
 def test_apply_not_windows_is_501(served, monkeypatch):
@@ -330,7 +332,8 @@ def test_workday_panel_static_and_hidden_when_empty(tmp_path):
     d = dash.collect(sh, TODAY, work=tmp_path / "work")
     assert [t["site"] for t in d["accounts_needed"]] == ["acme"]
     page = dash.render(d)
-    assert "Accounts needed" in page and "open job" in page and "Account created" not in page
+    assert "Accounts needed" in page and "open job" in page and "<button data-site" not in page
+    assert "scripts.apply_tools account acme --created" in page and "scripts.dashboard serve" in page
     assert "Accounts needed" not in dash.render(dash.collect(FakeSheet(), TODAY, work=tmp_path / "work"))
     (tmp_path / "work" / "apply").mkdir(parents=True)
     (tmp_path / "work" / "apply" / "workday_accounts.jsonl").write_text('{"tenant": "acme"}\n', encoding="utf-8")

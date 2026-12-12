@@ -46,18 +46,20 @@ TABS: dict[str, list[str]] = {
 def open_sheet():
     """Opens the spreadsheet named by JOBS_SHEET_ID with the service account."""
     import gspread
+    from gspread.http_client import BackOffHTTPClient
 
     sheet_id = config.env("JOBS_SHEET_ID")
     if not sheet_id:
         raise RuntimeError("JOBS_SHEET_ID is not set")
+    # BackOffHTTPClient retries 429 (per-minute read/write quota) and 5xx with exponential backoff instead of failing
     raw = config.env("GOOGLE_SERVICE_ACCOUNT")
     if raw:
-        gc = gspread.service_account_from_dict(json.loads(raw))
+        gc = gspread.service_account_from_dict(json.loads(raw), http_client=BackOffHTTPClient)
     else:
         path = config.env("GOOGLE_SERVICE_ACCOUNT_FILE")
         if not path:
             raise RuntimeError("Set GOOGLE_SERVICE_ACCOUNT or GOOGLE_SERVICE_ACCOUNT_FILE")
-        gc = gspread.service_account(filename=path)
+        gc = gspread.service_account(filename=path, http_client=BackOffHTTPClient)
     return gc.open_by_key(sheet_id)
 
 

@@ -71,7 +71,8 @@ def test_validate_accepts_good_row_and_writes_valid_file(tmp_path):
     make_brief(work)
     assert validate(work, [good(), good(name="Sam Roe", email="", profile_url="https://uk.linkedin.com/in/sam")]) == 0
     rows = [json.loads(x) for x in (work / "outreach" / "drafts.valid.jsonl").read_text("utf-8").splitlines()]
-    assert [r["channel"] for r in rows] == ["email", "linkedin"] and rows[0]["drafted_on"] == q.now().date().isoformat()
+    assert [r["channel"] for r in rows] == ["email", "linkedin"]
+    assert rows[0]["drafted_on"] == q.local_date(q.now()).isoformat()
 
 
 @pytest.mark.parametrize("change,needle", [

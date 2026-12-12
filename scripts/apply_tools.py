@@ -790,6 +790,8 @@ def parse_packet(text: str) -> dict:
 SPONSOR_RE = re.compile(r"sponsor|visa", re.I)
 AUTH_RE = re.compile(r"authoriz|right to work|eligib|legally|work permit", re.I)
 RELOC_RE = re.compile(r"relocat", re.I)
+WITHOUT_SPONSOR_RE = re.compile(r"without\s+(?:the\s+)?(?:need\s+(?:for|of)\s+)?(?:requiring\s+)?(?:any\s+)?"
+                                r"(?:visa\s+)?(?:employer\s+)?sponsor", re.I)
 
 
 def _yes_no(value: str) -> str | None:
@@ -800,6 +802,11 @@ def _yes_no(value: str) -> str | None:
 def expected_yes_no(label: str, pk: dict) -> set[str] | None:
     """Allowed yes/no answers for a sponsorship, authorization or relocation question; None when not one of those."""
     auth = pk.get("auth") or {}
+    if AUTH_RE.search(label) and WITHOUT_SPONSOR_RE.search(label):
+        # "authorized to work ... without sponsorship": yes only when authorized and no sponsorship is ever needed
+        return {"yes" if a.get("authorized") == "yes"
+                and not any(v == "yes" for k, v in a.items() if k.startswith("needs_sponsorship")) else "no"
+                for a in auth.values()} or None
     if SPONSOR_RE.search(label):
         return {"yes" if any(v == "yes" for k, v in a.items() if k.startswith("needs_sponsorship")) else "no"
                 for a in auth.values()} or None
