@@ -161,3 +161,41 @@ def test_handback_allowed_and_check_url_accepts_raw_job_key(work):
     (work / "apply" / "current.json").write_text(json.dumps(cur), encoding="utf-8")
     assert cmd(work, "python -m scripts.apply_tools check-url workday:acme:R-1 https://boards.greenhouse.io/x")
     assert cmd(work, "python -m scripts.apply_tools check-url acme_1 https://boards.greenhouse.io/x")
+
+
+def test_tab_close_is_never_capped(work):
+    for _ in range(3):
+        assert ok(work, CH + "form_input", value="x")
+    assert not ok(work, CH + "form_input", value="x")
+    assert ok(work, CH + "tabs_close_mcp", tabId=1)
+
+
+def test_clicks_wait_for_go_after_awaiting_go(work):
+    import time
+
+    from scripts import apply_tools as at
+
+    jd = work / "apply" / "acme_1"
+    assert ok(work, CH + "computer", action="left_click", coordinate=[1, 2])  # filling: clicks fine
+    (jd / "result.json").write_text(json.dumps({"status": "awaiting_go"}), encoding="utf-8")
+    allow, why = g.decide({"tool_name": CH + "computer", "tool_input": {"action": "left_click"}}, work)
+    assert not allow and "waiting for Rish's go" in why
+    assert not ok(work, CH + "computer", action="key", text="Return")
+    assert ok(work, CH + "computer", action="screenshot")  # looking is fine
+    time.sleep(0.02)
+    (jd / g.GO_MARKER).write_text("{}", encoding="utf-8")  # what `apply_tools approve` writes
+    assert ok(work, CH + "computer", action="left_click", coordinate=[1, 2])
+    time.sleep(0.02)
+    (jd / "result.json").write_text(json.dumps({"status": "awaiting_go"}), encoding="utf-8")  # after a fix
+    assert not ok(work, CH + "computer", action="left_click", coordinate=[1, 2])
+    assert at.GO_MARKER == g.GO_MARKER
+
+
+def test_no_go_gate_for_auto_submit_or_dry(work):
+    cur_f = work / "apply" / "current.json"
+    (work / "apply" / "acme_1" / "result.json").write_text(json.dumps({"status": "awaiting_go"}), encoding="utf-8")
+    for extra in ({"auto_submit": True}, {"mode": "dry"}):
+        cur = json.loads(cur_f.read_text(encoding="utf-8"))
+        cur.update(extra)
+        cur_f.write_text(json.dumps(cur), encoding="utf-8")
+        assert ok(work, CH + "computer", action="left_click", coordinate=[1, 2])

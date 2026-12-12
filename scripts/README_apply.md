@@ -5,14 +5,16 @@ Applying is interactive: Rish watches Chrome and approves every submit. It is ne
 ## Run
 
     powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 10              # supervised
-    powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 10 -Unattended  # answer from your phone
+    powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 10 -Unattended  # graduated ATSs auto-submit
 
-Both start `claude --chrome --permission-mode default` with the form-filling tools pre-approved (`-Ats X`, `-Job KEY`,
-`-Dry` pass through to `/apply-batch`). **Supervised** (the default, and what the dashboard button starts): every
-`computer` click asks you first, so the final Submit needs your `go` in the chat AND Allow on the click. **Unattended**
-pre-approves clicks as well: after your `go` (typed here or from the Remote Control app) the applier presses Submit
-itself, and ATSs in `auto_submit_ats` submit without a `go`. Only you start it; scheduled tasks and the dashboard never
+Both start `claude --chrome --permission-mode default` with the apply tools pre-approved, so nothing prompts (`-Ats X`,
+`-Job KEY`, `-Dry` pass through to `/apply-batch`). The submit gate is your `go` in the chat, typed there or from the
+Remote Control app: once the applier reports `awaiting_go`, `applier_guard.py` blocks every click and keypress until the
+supervisor records your word with `apply_tools approve KEY` (`--fix` for a fix). **Supervised** (the default, and what
+the dashboard button starts) sets `JOBBOT_APPLY_SUPERVISED=1`, so every job waits for a go. **Unattended** lets ATSs in
+`auto_submit_ats` that passed the scorecard submit without one. Only you start it; scheduled tasks and the dashboard never
 do. A plain `claude --chrome` session in auto mode cannot submit: its classifier blocks the Submit click.
+`prepare` clears the job dir's action counter, go marker and old result, so every attempt starts fresh.
 
 Options: `--ats greenhouse` (only that ATS), `--job <job_key>` (one specific row), `dry` (rehearsal).
 Each job: `sheet claim` -> `apply_tools prepare` (writes `work/apply/<key>/packet.md`) -> a fresh `applier` subagent fills

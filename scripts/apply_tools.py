@@ -30,6 +30,7 @@ import argparse
 import ipaddress
 import json
 import math
+import os
 import random
 import re
 import sys
@@ -560,6 +561,9 @@ def cmd_prepare(claim_path: Path, work: Path, root: Path, dry: bool, allow_examp
     ats = str(claim.get("ats", "")).strip().lower()
     auto_ats = {str(a).strip().lower() for a in targets.get("auto_submit_ats", [])}
     auto = (not dry) and ats != "workday" and ats in auto_ats  # workday is always supervised
+    if auto and os.environ.get("JOBBOT_APPLY_SUPERVISED") == "1":  # apply_session.ps1 without -Unattended
+        auto = False
+        print("auto-submit off: supervised apply session (every submit waits for go)", file=sys.stderr)
     if auto:
         card = scorecard(work, 10, 0.95, list(auto_ats))["ats"]
         if not any(k.lower() == ats and v.get("eligible") for k, v in card.items()):
@@ -577,13 +581,15 @@ def cmd_prepare(claim_path: Path, work: Path, root: Path, dry: bool, allow_examp
         tenant_line = "- Account site: n/a (account: not needed)"
     out = apply_dir(work, claim["job_key"])
     out.mkdir(parents=True, exist_ok=True)
+    for stale in ("actions.count", GO_MARKER, "result.json", "presubmit.md"):  # a new attempt starts from zero
+        (out / stale).unlink(missing_ok=True)
     (out / "claim.json").write_text(json.dumps(claim, ensure_ascii=False, indent=2), encoding="utf-8")
     packet = out / "packet.md"
     packet.write_text(build_packet(claim, profile, bank, resume_path, cover, dry, auto, cap, tenant_line),
                       encoding="utf-8")
     current = {"job_key": claim["job_key"], "dir": posix_rel(out, root), "resume": str(Path(resume_path).resolve()),
                "cover": str(Path(cover).resolve()) if cover else "", "job_url": str(claim.get("url", "")),
-               "ats": ats, "action_cap": cap, "mode": "dry" if dry else "live"}
+               "ats": ats, "action_cap": cap, "mode": "dry" if dry else "live", "auto_submit": auto}
     (work / "apply" / "current.json").write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"job_key": claim["job_key"], "packet": posix_rel(packet, root), "resume": str(resume_path),
             "auto_submit": auto, "action_cap": cap, "dir": posix_rel(out, root)}
@@ -916,6 +922,19 @@ def cmd_review(work: Path, job_key: str, verdict: str, fixed: str, critical: str
     return rec
 
 
+GO_MARKER = "go.ok"
+
+
+def cmd_approve(work: Path, job_key: str, kind: str) -> str:
+    """Rish's go (or fix) for a job waiting at awaiting_go: unlocks the applier's clicks once (applier_guard blocks
+    clicks and typing after awaiting_go until this marker is newer than result.json)."""
+    d = apply_dir(work, job_key)
+    if not (d / "result.json").is_file():
+        raise ToolError(f"no result.json for {job_key}: nothing is waiting for approval")
+    (d / GO_MARKER).write_text(json.dumps({"ts": q.iso(q.now()), "kind": kind}), encoding="utf-8")
+    return f"{kind} recorded for {job_key}: the applier may click again"
+
+
 def _packet_mode(d: Path) -> str:
     try:
         return "dry" if "Mode: dry" in (d / "packet.md").read_text(encoding="utf-8") else "live"
@@ -1215,6 +1234,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--note", default="")
     sp.add_argument("--dry-run-session", action="store_true", help="the review belongs to a dry rehearsal")
     sp.add_argument("--post-submit", action="store_true", help="audit of an auto-submitted application")
+    sp = sub.add_parser("approve", help="record Rish's go (or fix) so the applier may click past awaiting_go")
+    sp.add_argument("job_key")
+    sp.add_argument("--fix", action="store_true", help="a fix instruction, not the final go")
     sp = sub.add_parser("scorecard")
     sp.add_argument("--min-n", type=int, default=10)
     sp.add_argument("--min-accuracy", type=float, default=0.95)
@@ -1279,6 +1301,8 @@ def run(args) -> int:
     elif cmd == "review":
         print(json.dumps(cmd_review(work, args.job_key, args.verdict, args.fixed, args.critical, args.note,
                                     args.dry_run_session, args.post_submit), ensure_ascii=False))
+    elif cmd == "approve":
+        print(cmd_approve(work, args.job_key, "fix" if args.fix else "go"))
     elif cmd == "scorecard":
         card = scorecard(work, args.min_n, args.min_accuracy, _targets().get("auto_submit_ats", []))
         print(json.dumps(card, ensure_ascii=False, indent=2) if args.json else render_scorecard(card), end="")

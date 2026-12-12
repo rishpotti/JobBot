@@ -19,6 +19,25 @@ CHROME = "mcp__claude-in-chrome__"
 FREE_CHROME = {"tabs_context_mcp", "read_page", "find", "get_page_text"}
 COUNTED_CHROME = {"navigate", "form_input", "file_upload", "computer", "tabs_create_mcp", "tabs_close_mcp"}
 READONLY_COMPUTER = {"screenshot", "zoom"}
+# what could press Submit; after awaiting_go these wait for Rish's go (apply_tools approve)
+SUBMIT_CAPABLE = {"left_click", "right_click", "double_click", "triple_click", "middle_click", "click", "key", "type",
+                  "left_click_drag"}
+GO_MARKER = "go.ok"
+
+
+def _waiting_for_go(jdir: Path, cur: dict) -> bool:
+    """True when the applier reported awaiting_go and Rish has not approved since (marker older or missing)."""
+    if cur.get("auto_submit") or cur.get("mode") == "dry":
+        return False
+    res = jdir / "result.json"
+    try:
+        status = json.loads(res.read_text(encoding="utf-8")).get("status")
+    except (OSError, ValueError, AttributeError):
+        return False
+    if status != "awaiting_go":
+        return False
+    marker = jdir / GO_MARKER
+    return not marker.is_file() or marker.stat().st_mtime < res.stat().st_mtime
 APPLY_SUBS = {"check-url", "presubmit", "check", "account-wall"}
 CMD_RE = re.compile(
     r"^python -m scripts\.(apply_tools (?P<sub>[a-z][a-z-]*)|sheet (?P<sheet>add-question))(?P<rest>(?: .*)?)$", re.S)
@@ -150,8 +169,13 @@ def check_chrome(tool: str, inp: dict, cur: dict, jdir: Path) -> tuple[bool, str
         return True, "read-only browser tool"
     if name not in COUNTED_CHROME:
         return False, f"browser tool {name} is not allowed"
-    if name == "computer" and str(inp.get("action", "")).lower() in READONLY_COMPUTER:
+    if name == "tabs_close_mcp":
+        return True, "closing a tab"  # cleanup is never capped
+    action = str(inp.get("action", "")).lower()
+    if name == "computer" and action in READONLY_COMPUTER:
         return True, "screenshot"
+    if name == "computer" and action in SUBMIT_CAPABLE and _waiting_for_go(jdir, cur):
+        return False, "waiting for Rish's go: no clicks or typing after awaiting_go until the supervisor records it"
     url = inp.get("url")
     if url is not None and not (name == "navigate" and str(url).strip().lower() in ("back", "forward")):
         ok, why = url_allowed(str(url), str(cur["job_url"]), str(cur.get("ats", "")))

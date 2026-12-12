@@ -115,6 +115,21 @@ def test_prepare_unknown_region_lists_both_and_auto_submit(tmp_path):
     rep = at.cmd_prepare(cf, tmp_path / "work", tmp_path, False, False,
                          loaders=(lambda: profile, lambda: "## Q\nA", lambda: {"auto_submit_ats": ["greenhouse"]}))
     assert rep["auto_submit"] is True
+    cur = json.loads((tmp_path / "work" / "apply" / "current.json").read_text(encoding="utf-8"))
+    assert cur["auto_submit"] is True
+    # a supervised session (apply_session.ps1 without -Unattended) never auto-submits; stale attempt files are cleared
+    jd = tmp_path / "work" / "apply" / GH
+    for stale in ("actions.count", "go.ok", "result.json", "presubmit.md"):
+        (jd / stale).write_text("x", encoding="utf-8")
+    import os
+    os.environ["JOBBOT_APPLY_SUPERVISED"] = "1"
+    try:
+        rep = at.cmd_prepare(cf, tmp_path / "work", tmp_path, False, False,
+                             loaders=(lambda: profile, lambda: "## Q\nA", lambda: {"auto_submit_ats": ["greenhouse"]}))
+    finally:
+        del os.environ["JOBBOT_APPLY_SUPERVISED"]
+    assert rep["auto_submit"] is False
+    assert not any((jd / s).exists() for s in ("actions.count", "go.ok", "result.json", "presubmit.md"))
     text = (tmp_path / "work" / "apply" / GH / "packet.md").read_text(encoding="utf-8")
     assert "Work authorization (us)" in text and "Work authorization (europe)" in text
     # dry never auto-submits
