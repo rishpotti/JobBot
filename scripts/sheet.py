@@ -88,6 +88,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("release")
     sp.add_argument("job_key")
     sp.add_argument("--note", default="")
+    sp = add("requeue", help="put a needs_human row back to ready by hand")
+    sp.add_argument("job_key")
+    sp.add_argument("--note", default="")
     sp = add("finish")
     sp.add_argument("job_key")
     sp.add_argument("--status", required=True, choices=["applied", "needs_human"])
@@ -204,6 +207,13 @@ def run(args, sh) -> int:
             return 4
     elif cmd == "release":
         _emit(q.release(sh, args.job_key, args.note, dry))
+    elif cmd == "requeue":
+        try:
+            res = q.requeue(sh, args.job_key, args.note, dry)
+        except (LookupError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+        _emit(res)
     elif cmd == "finish":
         try:
             res = q.finish(sh, args.job_key, args.status, args.reason, args.confirmation, args.record_file,

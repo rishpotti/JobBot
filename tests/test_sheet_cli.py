@@ -482,6 +482,21 @@ def test_requeue_answered_only_question_stops(tmp_path):
     assert q.requeue_answered(sh, False, work_dir=tmp_path) == []
 
 
+def test_requeue_by_hand_only_from_needs_human():
+    sh = FakeSheet()
+    sh.add("Jobs", **job("nh", status="needs_human", needs_human_reason="why"))
+    sh.add("Jobs", **job("done", status="applied"))
+    q.requeue(sh, "nh", "", True)
+    assert cell(sh, "nh", "status") == "needs_human"  # dry run writes nothing
+    q.requeue(sh, "nh", "questions answered", False)
+    assert cell(sh, "nh", "status") == "ready" and cell(sh, "nh", "needs_human_reason") == ""
+    assert "questions answered" in cell(sh, "nh", "apply_notes")
+    with pytest.raises(ValueError):
+        q.requeue(sh, "done", "", False)
+    with pytest.raises(LookupError):
+        q.requeue(sh, "missing", "", False)
+
+
 # ── expire ───────────────────────────────────────────────────────────────────
 
 def test_expire_by_api_and_text():

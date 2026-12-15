@@ -1462,13 +1462,29 @@ def requeue_answered(sh, dry_run: bool, work_dir: Path | None = None) -> list[st
         res = _apply_result(key, work_dir)
         if str(res.get("status", "")).strip().lower() != "needs_human" or not res.get("questions_added"):
             continue
-        jobs.set(r, "status", "ready")
-        if "needs_human_reason" in jobs.index:
-            jobs.set(r, "needs_human_reason", "")
-        jobs.set(r, "apply_notes", _join(*_segments(r.get("apply_notes")), f"requeued:{iso(now())} questions answered"))
+        _to_ready(jobs, r, "questions answered")
         back.append(key)
     jobs.flush(dry_run)
     return back
+
+
+def _to_ready(jobs, row: dict, note: str) -> None:
+    jobs.set(row, "status", "ready")
+    if "needs_human_reason" in jobs.index:
+        jobs.set(row, "needs_human_reason", "")
+    jobs.set(row, "apply_notes", _join(*_segments(row.get("apply_notes")), f"requeued:{iso(now())} {note}".strip()))
+
+
+def requeue(sh, job_key: str, note: str, dry_run: bool) -> dict:
+    """Puts one needs_human row back to ready by hand (the user fixed whatever stopped it)."""
+    jobs = need_tab(sh, "Jobs")
+    row = next((r for r in jobs.rows if r["job_key"] == job_key), None)
+    if row is None:
+        raise LookupError(f"job_key {job_key} not found")
+    if str(row.get("status", "")).strip().lower() != "needs_human":
+        raise ValueError(f"row is {row.get('status')!r}; only a needs_human row can be requeued")
+    _to_ready(jobs, row, note.strip() or "by hand")
+    return {"job_key": job_key, "status": "ready", "cell_writes": jobs.flush(dry_run)}
 
 
 # ── expire ───────────────────────────────────────────────────────────────────

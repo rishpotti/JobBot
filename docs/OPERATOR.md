@@ -26,6 +26,9 @@ GitHub Actions scrapers ──► Google Sheet "Jobs" tab ──► /rate-jobs (
 `new` (scraped) → `rated` (scored; below the ready line or not yet tailored) → `ready` (fit >= `min_fit_ready`, resume
 tailored) → `applying` (claimed by an apply session) → `applied` | `needs_human` | `expired` | `skip`.
 `manual` = the user applies by hand (referral companies, the daily top-N reservation, or the dashboard's "Manual only").
+`needs_human` rows stopped only by unanswered questions go back to `ready` on their own (`sheet bank-sync`, run by
+every apply session and daily rating run); any other `needs_human` row the user has sorted out goes back with
+`python -m scripts.sheet requeue KEY --note "<why>"`.
 Old `skip`/`expired` rows (3 days) and `applied` rows (30 days) move to the Archive tab after each daily rating run;
 dedup reads Jobs and Archive, so archived jobs never come back.
 
