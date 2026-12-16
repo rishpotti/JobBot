@@ -123,26 +123,65 @@ def test_condense_by_merge_key_prefers_indeed_over_linkedin():
     assert out[0]["job_key"] == "indeed:a" and out[0]["description"] == "li desc"
 
 
-def test_two_greenhouse_reqs_same_title_different_cities_stay_two():
-    a = J(native_key="greenhouse:1", location="Austin, TX")
-    b = J(native_key="greenhouse:2", location="New York, NY")
+def test_same_company_title_different_locations_become_one_row():
+    a = J(native_key="greenhouse:1", location="Eagan, MN", url="https://boards.greenhouse.io/acme/jobs/1")
+    b = J(native_key="greenhouse:2", location="Egg Harbor Township, NJ")
     out = dedup.condense([a, b], MATCHER)
-    assert [r["job_key"] for r in out] == ["greenhouse:1", "greenhouse:2"]
+    assert len(out) == 1
+    assert out[0]["job_key"] == "greenhouse:1"
+    assert out[0]["location"] == "Eagan, MN; Egg Harbor Township, NJ"
 
 
-def test_same_ats_different_native_ids_both_kept():
-    a = J(native_key="greenhouse:1", location="Austin, TX")
-    b = J(native_key="greenhouse:2", location="Austin, TX")
-    assert [r["job_key"] for r in dedup.condense([a, b], MATCHER)] == ["greenhouse:1", "greenhouse:2"]
+def test_condense_prefers_company_ats_url_over_indeed_and_merges_locations():
+    ind = J(source="indeed", native_key="indeed:a", location="Austin, TX", url="https://indeed.com/viewjob?jk=a")
+    gh = J(native_key="greenhouse:9", location="Denver, CO", url="https://boards.greenhouse.io/acme/jobs/9")
+    out = dedup.condense([ind, gh], MATCHER)
+    assert len(out) == 1 and out[0]["job_key"] == "greenhouse:9"
+    assert out[0]["location"] == "Denver, CO; Austin, TX"
 
 
-def test_cross_source_or_missing_native_id_still_merges():
-    a = J(native_key="greenhouse:1", location="Austin, TX", source="greenhouse")
-    b = J(native_key="lever:" + "a" * 8 + "-aaaa-aaaa-aaaa-" + "a" * 12, location="Austin, TX", source="lever")
-    assert len(dedup.condense([a, b], MATCHER)) == 1
-    c = J(native_key="linkedin:99", location="Austin, TX", source="linkedin", url="https://www.linkedin.com/jobs/view/99")
-    d = J(native_key="greenhouse:7", location="Austin, TX")
-    assert len(dedup.condense([c, d], MATCHER)) == 1
-    e = J(native_key="greenhouse:8", location="Austin, TX")
-    # linkedin row merges into one greenhouse req only; the other greenhouse req stays separate
-    assert len(dedup.condense([c, d, e], MATCHER)) == 2
+def test_condense_title_suffixes_merge_but_levels_do_not():
+    rows = [J(title="Software Engineer - Austin, TX", native_key="greenhouse:1", location="Austin, TX"),
+            J(title="Software Engineer (Remote)", native_key="greenhouse:2", location="Remote"),
+            J(title="Software Engineer", native_key="greenhouse:3", location="Boston, MA"),
+            J(title="Software Engineer II", native_key="greenhouse:4", location="Boston, MA"),
+            J(title="Software Engineer - Payments", native_key="greenhouse:5", location="Boston, MA")]
+    out = dedup.condense(rows, MATCHER)
+    assert sorted(r["job_key"] for r in out) == ["greenhouse:1", "greenhouse:4", "greenhouse:5"]
+
+
+def test_condense_caps_locations():
+    rows = [J(native_key=f"greenhouse:{i}", location=f"City{i}, TX") for i in range(10)]
+    out = dedup.condense(rows, MATCHER)
+    assert len(out) == 1 and len(out[0]["location"].split("; ")) == dedup.MAX_LOCATIONS
+
+
+def test_condense_different_companies_stay_apart():
+    out = dedup.condense([J(company="Acme", native_key="greenhouse:1"), J(company="Amazon", native_key="greenhouse:2")],
+                         MATCHER)
+    assert len(out) == 2
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("Cyber AI Engineer - Austin, TX", "cyber ai engineer"),
+    ("Software  Engineer (Remote)", "software engineer"),
+    ("Software Engineer (US)", "software engineer"),
+    ("Software Engineer \u2013 Eagan, MN", "software engineer"),
+    ("Software Engineer, Remote", "software engineer"),
+    ("SWE (Remote) - Austin, TX", "swe"),
+    ("ML Engineer | New York, NY", "ml engineer"),
+    ("Engineer - R12345", "engineer"),
+    ("Engineer (Req 1234)", "engineer"),
+    ("Data Engineer II", "data engineer ii"),
+    ("Software Engineer I", "software engineer i"),
+    ("Software Engineer - Payments", "software engineer - payments"),
+    ("Backend Engineer (Platform)", "backend engineer (platform)"),
+    ("Senior Engineer, Data Platform", "senior engineer, data platform"),
+])
+def test_normalize_title(raw, expected):
+    assert dedup.normalize_title(raw) == expected
+
+
+def test_merge_locations_dedups_and_caps():
+    assert dedup.merge_locations("Austin, TX", "austin, tx; Denver, CO", "") == "Austin, TX; Denver, CO"
+    assert dedup.merge_locations("", "") == ""

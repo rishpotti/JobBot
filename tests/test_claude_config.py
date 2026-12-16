@@ -35,14 +35,15 @@ def test_skill_frontmatter(name):
     assert fm.get("model") in {"sonnet", "haiku", "opus", "inherit"}
 
 
-def test_job_scorer_is_read_only():
+def test_job_scorer_writes_only_through_its_guard():
     fm = frontmatter(ROOT / ".claude" / "agents" / "job-scorer.md")
     assert fm["name"] == "job-scorer"
     assert fm["description"]
     tools = {t.strip() for t in str(fm["tools"]).split(",")}
-    assert tools == {"Read", "Grep", "Glob"}
-    assert not tools & {"Write", "Edit", "Bash", "NotebookEdit"}
+    assert tools == {"Read", "Grep", "Glob", "Write"}
+    assert not tools & {"Edit", "Bash", "PowerShell", "NotebookEdit"}
     assert fm["model"] == "haiku"
+    assert "scripts.scorer_guard" in (ROOT / ".claude" / "agents" / "job-scorer.md").read_text(encoding="utf-8")
 
 
 def test_claude_md_has_rules():

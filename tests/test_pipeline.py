@@ -57,6 +57,7 @@ def env(monkeypatch):
     monkeypatch.setattr(jobspy_src, "fetch_linkedin_details", lambda job: False)
     monkeypatch.setattr(sheet, "open_sheet", lambda: fake)
     monkeypatch.setattr(sheet, "existing_keys", lambda sh: set())
+    monkeypatch.setattr(sheet, "drop_known_roles", lambda sh, jobs, matcher, dry_run=False: (jobs, 0))
     monkeypatch.setattr(sheet, "ensure_tabs", lambda sh: setattr(sh, "ensured", True))
     monkeypatch.setattr(sheet, "append_jobs", lambda sh, jobs: sh.appended.extend(jobs) or len(jobs))
     monkeypatch.setattr(sheet, "append_run", lambda sh, row: sh.runs.append(row))

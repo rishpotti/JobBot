@@ -36,10 +36,11 @@ Run every command as its own tool call, exactly as written (one `python -m scrip
    Creates `work/batches/batch_NN.jsonl`, `work/candidate_brief.md` and `work/resume_guide.md`. If it refuses because the
    candidate files are the example, stop (error).
 3. For each `work/batches/batch_NN.jsonl`, dispatch one `job-scorer` subagent (Agent tool, model `haiku`; several in
-   parallel). Prompt: "Score batch file <path> using work/candidate_brief.md. Return only the JSON array." Save each
-   reply verbatim (no edits) to `work/scores/pass1_NN.json` with Write.
+   parallel). Prompt: "Score batch file <path> using work/candidate_brief.md. Write the JSON array to
+   work/scores/pass1_NN.json." The scorer writes the file itself; do not copy its reply. If a scorer reports it could not
+   write, that batch counts as missing.
 4. `python -m scripts.rating_tools merge --pass 1`, then `python -m scripts.rating_tools top --n 20`. Dispatch one
-   `job-scorer` (model `sonnet`) per `work/batches/rescore_NN.jsonl`; save replies to `work/scores/pass2_NN.json`;
+   `job-scorer` (model `sonnet`) per `work/batches/rescore_NN.jsonl`; prompt it to write `work/scores/pass2_NN.json` (it writes the file itself);
    run `python -m scripts.rating_tools merge --pass 2`, then `python -m scripts.rating_tools finalize`.
    A merge report with some `rejected` or `missing` rows is not an error when it exits 0: carry on with the valid rows
    (do not hand-fix or re-score the rejected ones). Those rows stay `new` in the Sheet and are rated by the next run.

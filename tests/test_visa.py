@@ -234,9 +234,18 @@ def test_targets_keys(tmp_path, monkeypatch):
 
 
 def test_brief_states_sponsorship_need():
-    for profile, word in ((STUDENT, "YES"), (CITIZEN, "no")):
-        text = rating_tools.build_brief({"name": "A", **profile}, {}, {}, {"regions": ["us"]})
-        assert f"Needs visa sponsorship: {word}" in text
+    text = rating_tools.build_brief({"name": "A", **STUDENT}, {}, {}, {"regions": ["us"]})
+    assert "Needs visa sponsorship ONLY for jobs located in: us" in text
+    text = rating_tools.build_brief({"name": "A", **CITIZEN}, {}, {}, {"regions": ["us"]})
+    assert "Needs visa sponsorship: no." in text
+
+
+def test_brief_sponsorship_is_per_region():
+    """Needing a visa for Europe must not make a US "no sponsorship" posting a disqualifier."""
+    p = {"work_authorization": {"us": {"authorized": True, "needs_sponsorship_now": False},
+                                "europe": {"authorized": False, "needs_sponsorship": True}}}
+    text = rating_tools.build_brief({"name": "A", **p}, {}, {}, {"regions": ["us", "europe"]})
+    assert "ONLY for jobs located in: europe" in text and 'For jobs in us, "no sponsorship" is NOT' in text
 
 
 def test_auto_needs_a_visa_in_every_region_of_the_job(monkeypatch):

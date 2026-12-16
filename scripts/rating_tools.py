@@ -195,10 +195,15 @@ def build_brief(profile: dict, master: dict, variants: dict, targets: dict) -> s
             parts.append(f"citizenship={entry['citizenship']}")
         L.append(f"- {str(region).upper() if len(str(region)) <= 3 else str(region).title()}: {', '.join(parts)}."
                  + (f" {entry['note']}" if entry.get("note") else ""))
-    needs = candidate.needs_sponsorship(profile)
-    L.append(f"- Needs visa sponsorship: {'YES' if needs else 'no'}."
-             + (" Postings that rule it out (no sponsorship, citizens only, active clearance) are disqualifiers."
-                if needs else ""))
+    # per region: "needs sponsorship in Europe" must not disqualify a US posting that offers none
+    need = [str(r) for r in wa if candidate.needs_sponsorship(profile, r)]
+    free = [str(r) for r in wa if r not in need]
+    if not need:
+        L.append("- Needs visa sponsorship: no. \"No sponsorship\" in a posting is NOT a disqualifier.")
+    else:
+        L.append(f"- Needs visa sponsorship ONLY for jobs located in: {', '.join(need)}. There, postings that rule it "
+                 "out (no sponsorship, citizens only) are disqualifiers."
+                 + (f" For jobs in {', '.join(free)}, \"no sponsorship\" is NOT a disqualifier." if free else ""))
     facts = profile.get("scoring_facts") or []
     if facts:
         L += ["", "## Experience level and limits (scoring facts)"] + [f"- {f}" for f in facts]

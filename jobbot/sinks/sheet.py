@@ -125,6 +125,76 @@ def existing_keys(sh) -> set[str]:
     return keys
 
 
+def existing_title_keys(sh, matcher) -> dict[tuple, tuple[str, int, str, str]]:
+    """(canonical company, normalized title) -> (tab, row number, job_key, status) over Jobs and Archive.
+    Jobs rows win over Archive rows; within a tab the first row wins."""
+    from jobbot import dedup
+
+    found: dict[tuple, tuple[str, int, str, str]] = {}
+    for title in ("Jobs", "Archive"):
+        ws = _find(sh, title)
+        if ws is None:
+            continue
+        values = ws.get_all_values()
+        if not values:
+            continue
+        head = [str(h).strip() for h in values[0]]
+        if "company" not in head or "title" not in head:
+            continue
+        ci, ti = head.index("company"), head.index("title")
+        ki = head.index("job_key") if "job_key" in head else 0
+        si = head.index("status") if "status" in head else -1
+
+        def cell(raw, i):
+            return str(raw[i]) if 0 <= i < len(raw) else ""
+
+        for n, raw in enumerate(values[1:], start=2):
+            key = dedup.title_key({"company": cell(raw, ci), "title": cell(raw, ti)}, matcher)
+            if key[0] and key[1]:
+                found.setdefault(key, (title, n, cell(raw, ki), cell(raw, si)))
+    return found
+
+
+def drop_known_roles(sh, jobs: list[dict], matcher, dry_run: bool = False) -> tuple[list[dict], int]:
+    """Drops jobs whose company + normalized title already has a row in Jobs or Archive (any location), and appends
+    the new location to the matching Jobs row (never an applied/applying one, never an Archive row).
+    Returns (remaining jobs, number dropped)."""
+    from jobbot import dedup
+
+    known = existing_title_keys(sh, matcher)
+    if not known or not jobs:
+        return jobs, 0
+    ws = _find(sh, "Jobs")
+    head = [str(h).strip() for h in ws.row_values(1)] if ws is not None else []
+    loc_col = head.index("location") + 1 if "location" in head else 0
+    pending: dict[int, tuple[str, list[str]]] = {}
+    kept, dropped = [], 0
+    for job in jobs:
+        hit = known.get(dedup.title_key(job, matcher))
+        if hit is None:
+            kept.append(job)
+            continue
+        dropped += 1
+        tab, row, key, status = hit
+        if tab == "Jobs" and loc_col and status.strip().lower() not in ("applied", "applying") and job.get("location"):
+            pending.setdefault(row, (key, []))[1].append(str(job["location"]))
+    if pending and not dry_run:
+        values = ws.get_all_values()
+        keys = [str(r[0]) if r else "" for r in values]
+        updates = []
+        for row, (key, extra) in pending.items():
+            if row - 1 >= len(values) or keys[row - 1] != key:
+                continue  # the row moved since it was read: leave it alone
+            raw = values[row - 1]
+            old = str(raw[loc_col - 1]) if loc_col - 1 < len(raw) else ""
+            new = dedup.merge_locations(old, *extra)
+            if new != old:
+                updates.append({"range": _cell(row, loc_col), "values": [[new]]})
+        if updates:
+            ws.batch_update(updates, value_input_option="RAW")
+    return kept, dropped
+
+
 def _cell_value(value, keep_float: bool = False):
     """Scalar for a Sheet cell. Floats are rounded to whole numbers (salaries) unless `keep_float`."""
     if value is None:

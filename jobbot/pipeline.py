@@ -372,6 +372,13 @@ def run(modes: list[str], slot: str = "all", dry_run: bool = False, email: bool 
         before = len(jobs)
         jobs = [j for j in jobs if j["job_key"] not in seen]
         print(f"Sheet already holds {before - len(jobs)} of these rows.", flush=True)
+        try:
+            jobs, same_role = sheet.drop_known_roles(sh, jobs, matcher, dry_run=dry_run)
+        except Exception as e:  # noqa: BLE001
+            log.error(f"sheet role check failed ({e}); aborting without writing")
+            print(log.summary(), flush=True)
+            return 1
+        print(f"Sheet already holds the same company + title (other location) for {same_role} more.", flush=True)
     else:
         print("WARNING: Sheet not configured.", flush=True)
     log.stage("after_sheet_keys", len(jobs))
