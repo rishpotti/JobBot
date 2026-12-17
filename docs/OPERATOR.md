@@ -31,6 +31,9 @@ every apply session and daily rating run); any other `needs_human` row the user 
 `python -m scripts.sheet requeue KEY --note "<why>"`.
 Old `skip`/`expired` rows (3 days) and `applied` rows (30 days) move to the Archive tab after each daily rating run;
 dedup reads Jobs and Archive, so archived jobs never come back.
+`priority` mixes fit, tier, pay and posting recency; recency decays daily, so each daily rating run recomputes it for
+`rated`/`ready`/`manual`/`needs_human` rows (`python -m scripts.sheet reprioritize`). The dashboard's Fit, Pri and
+Posted headers sort a table on click.
 
 ## Where things live
 

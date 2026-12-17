@@ -592,3 +592,10 @@ def test_doc_route_serves_resumes_and_covers_only(served, tmp_path, monkeypatch)
     html_ = dash._docs(row, live=True)
     assert 'href="/doc?f=resumes/job1/Me_Resume_Acme.pdf"' in html_ and 'href="/doc?f=work/covers/job1.txt"' in html_
     assert dash._docs({"resume_file": "secret.pdf"}, live=True) == ""
+
+
+def test_fit_priority_and_posted_headers_sort():
+    page = dash.render(dash.collect(seeded(), TODAY))
+    for h in ("Fit", "Pri", "Posted"):
+        assert f'title="Sort by {h}">{h}</th>' in page
+    assert 'data-type="num"' in page and "function sortTable" in page

@@ -1361,6 +1361,34 @@ def reclaim(sh, dry_run: bool, work_dir: Path | None = None) -> list[str]:
     return freed
 
 
+REPRIORITIZE_STATUSES = ("rated", "ready", "manual", "needs_human")
+
+
+def reprioritize(sh, dry_run: bool, targets: dict | None = None, at: datetime | None = None) -> dict:
+    """Recomputes `priority` for rated rows still in play: the recency part decays daily, so a stored priority goes
+    stale. Writes only the rows whose value changed. Run once a day by the rating run."""
+    targets = targets or get_targets()
+    at = at or now()
+    jobs = need_tab(sh, "Jobs")
+    if "priority" not in jobs.index:
+        return {"checked": 0, "changed": 0}
+    checked = changed = 0
+    for r in jobs.rows:
+        if str(r.get("status", "")).strip().lower() not in REPRIORITIZE_STATUSES:
+            continue
+        fit = num(r.get("fit_score"))
+        if fit is None:
+            continue
+        checked += 1
+        new = priority(fit, r, targets, at)
+        old = num(r.get("priority"))
+        if old is None or abs(old - new) > 1e-4:
+            jobs.set(r, "priority", new)
+            changed += 1
+    jobs.flush(dry_run)
+    return {"checked": checked, "changed": changed}
+
+
 def reserve_manual(sh, dry_run: bool, targets: dict | None = None) -> dict:
     """Marks today's top `manual_top_n` ready rows (by priority) manual; a same-day rerun adds nothing."""
     targets = targets or get_targets()

@@ -18,6 +18,7 @@ Deterministic Sheet operations between pipeline stages. Every subcommand takes -
     python -m scripts.sheet not-interested JOB_KEY
     python -m scripts.sheet add-question JOB_KEY --question "..." --type text
     python -m scripts.sheet bank-sync | expire | reclaim | reserve-manual | archive
+    python -m scripts.sheet reprioritize                    (recompute priority: recency decays daily)
     python -m scripts.sheet outreach-export | outreach-import FILE | followups
     python -m scripts.sheet outreach-mark JOB_KEY NAME [--gmail-draft-id ID] [--followup-draft-id ID]
                                        [--status S] [--sent-on DATE]
@@ -115,6 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("reclaim")
     add("reserve-manual")
     add("archive")
+    add("reprioritize")
     sp = add("outreach-export")
     sp.add_argument("--out", type=Path, default=WORK / "outreach_todo.jsonl")
     sp = add("outreach-import")
@@ -261,6 +263,9 @@ def run(args, sh) -> int:
             print(f"  {r['priority']:>6}  {r['company']} - {r['title']}  {r['url']}")
     elif cmd == "archive":
         print(f"{tag}archived {q.archive(sh, dry)} rows")
+    elif cmd == "reprioritize":
+        res = q.reprioritize(sh, dry)
+        print(f"{tag}reprioritized {res['changed']} of {res['checked']} rated rows")
     elif cmd == "outreach-export":
         todo = q.outreach_export(sh, args.out, dry)
         print(f"{tag}{len(todo)} jobs need contacts" + ("" if dry else f" -> {args.out}"))

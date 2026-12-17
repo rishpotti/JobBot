@@ -231,6 +231,11 @@ if (-not $Dry -and -not $Fresh) {
     & python -m scripts.sheet bank-sync 2>&1 | ForEach-Object { Write-Log "bank-sync: $_" }
     if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: bank-sync failed with exit $LASTEXITCODE" }
 }
+# Recompute priority for rows still in play: its recency part decays daily, so yesterday's value goes stale.
+if (-not $Dry -and -not $Fresh) {
+    & python -m scripts.sheet reprioritize 2>&1 | ForEach-Object { Write-Log "reprioritize: $_" }
+    if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: reprioritize failed with exit $LASTEXITCODE" }
+}
 # Move old skip/expired (3 days) and applied (30 days) rows to the Archive tab: keeps Jobs small for every reader.
 if (-not $Dry -and -not $Fresh) {
     & python -m scripts.sheet archive 2>&1 | ForEach-Object { Write-Log "archive: $_" }

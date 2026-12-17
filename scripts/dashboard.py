@@ -271,7 +271,7 @@ def job_table(rows: list[dict], kind: str = "job", actions: bool = False, limit:
         head.insert(0, "")
     if actions:
         head.append("Actions")
-    out = ["<table><thead><tr>" + "".join(f"<th>{h}</th>" for h in head) + "</tr></thead><tbody>"]
+    out = ["<table><thead><tr>" + "".join(_th(h) for h in head) + "</tr></thead><tbody>"]
     vt = _visa_targets()
     for r in rows:
         hot = str(r.get("hot", "")).strip()
@@ -303,6 +303,17 @@ def job_table(rows: list[dict], kind: str = "job", actions: bool = False, limit:
                    f"Show all {total}</button></td></tr>")
     out.append("</tbody></table>")
     return "".join(out)
+
+
+SORTABLE = {"Fit": "num", "Pri": "num", "Posted": "text"}
+
+
+def _th(h: str) -> str:
+    """Fit, Pri and Posted headers sort the table on click (highest first, click again to flip)."""
+    kind = SORTABLE.get(h)
+    if not kind:
+        return f"<th>{h}</th>"
+    return f'<th class="sort" data-type="{kind}" title="Sort by {h}">{h}</th>'
 
 
 LIVE_SECTIONS = {"hot": "job", "ready": "job", "manual": "manual", "below": "job"}
@@ -381,16 +392,17 @@ def outreach_html(rows: list[dict]) -> str:
 
 
 CSS = """
-:root{--bg:#f6f7f9;--fg:#1c2330;--card:#fff;--line:#dde1e8;--mut:#667085;--acc:#2456d6;--hot:#c2410c}
-@media(prefers-color-scheme:dark){:root{--bg:#12161c;--fg:#e6e9ef;--card:#1b212b;--line:#2c3441;--mut:#9aa4b5;--acc:#7da2ff;--hot:#fb923c}}
+:root{--bg:#0f0808;--fg:#f1e4e4;--card:#1c0e0f;--line:#3d1a1d;--mut:#b39495;--acc:#e0393e;--hot:#f5b041;
+color-scheme:dark}
 body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,Segoe UI,sans-serif}
-h1{font-size:20px;margin:0 0 2px}.sub{color:var(--mut);margin-bottom:12px}
+h1{font-size:20px;margin:0 0 2px;color:var(--acc);letter-spacing:.02em}.sub{color:var(--mut);margin-bottom:12px}
 .tiles{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
 .tile{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-width:90px}
 .tile b{display:block;font-size:22px}.tile span{color:var(--mut);font-size:12px}
 #filter{width:100%;max-width:420px;padding:7px 10px;border:1px solid var(--line);border-radius:6px;
 background:var(--card);color:var(--fg);margin-bottom:12px}
-details{background:var(--card);border:1px solid var(--line);border-radius:8px;margin-bottom:10px}
+details{background:var(--card);border:1px solid var(--line);border-left:3px solid #8b0000;
+border-radius:8px;margin-bottom:10px}
 summary{cursor:pointer;padding:9px 12px;font-weight:600}
 .badge{background:var(--acc);color:var(--bg);border-radius:10px;padding:1px 8px;margin-left:6px;font-size:12px}
 .body{padding:0 12px 10px;overflow-x:auto}
@@ -401,6 +413,8 @@ td.note{color:var(--mut);max-width:380px}a{color:var(--acc)}
 .pill{border:1px solid var(--line);border-radius:8px;padding:0 6px;font-size:11px}
 .pill.hot{color:var(--hot);border-color:var(--hot)}.pill.visa{color:var(--mut)}.empty{color:var(--mut)}
 tr.hide{display:none}
+th.sort{cursor:pointer;user-select:none}th.sort:hover{color:var(--acc)}
+th.sort[data-dir=desc]::after{content:" \\25BC"}th.sort[data-dir=asc]::after{content:" \\25B2"}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0 12px}
 .bar input[type=number]{width:56px}button{cursor:pointer;border:1px solid var(--line);border-radius:6px;
 background:var(--card);color:var(--fg);padding:3px 9px;font:inherit}button:hover{border-color:var(--acc)}
@@ -412,6 +426,27 @@ const f=document.getElementById('filter');
 function applyFilter(){const v=f.value.trim().toLowerCase();
 document.querySelectorAll('tr[data-q]').forEach(r=>r.classList.toggle('hide',v!==''&&!r.dataset.q.includes(v)));}
 f.addEventListener('input',applyFilter);
+function sortTable(t,col,dir){
+  const h=t.tHead.rows[0].cells[col];if(!h)return;const num=h.dataset.type==='num';
+  const tb=t.tBodies[0];const more=tb.querySelector('tr.more');
+  const val=r=>{const c=r.cells[col];const v=c?c.textContent.trim():'';
+    if(v==='')return null;if(!num)return v;const n=parseFloat(v);return isNaN(n)?null:n;};
+  const rows=[...tb.querySelectorAll('tr[data-q]')];
+  rows.sort((a,b)=>{const x=val(a),y=val(b);if(x===y)return 0;if(x===null)return 1;if(y===null)return -1;
+    return (x<y?-1:1)*dir;});
+  rows.forEach(r=>tb.insertBefore(r,more));
+  t.querySelectorAll('th.sort').forEach(c=>delete c.dataset.dir);h.dataset.dir=dir>0?'asc':'desc';
+}
+function resort(body){const s=body.dataset.sort;const t=body.querySelector('table');
+  if(!s||!t)return;const [c,d]=s.split(':').map(Number);sortTable(t,c,d);}
+document.addEventListener('click',e=>{
+  const h=e.target.closest('th.sort');if(!h)return;const t=h.closest('table');
+  const dir=h.dataset.dir==='desc'?1:-1;const body=t.closest('div.body');
+  if(body)body.dataset.sort=h.cellIndex+':'+dir;
+  const b=t.querySelector('button[data-section]');  // live page: load the whole section, then sort
+  if(b&&typeof showAll==='function'){showAll(b);return;}
+  sortTable(t,h.cellIndex,dir);
+});
 """
 
 
@@ -469,7 +504,7 @@ async function showAll(b){
   b.disabled=true;b.textContent='Loading...';
   try{const r=await fetch('/section?name='+encodeURIComponent(b.dataset.section));
     if(!r.ok)throw new Error('HTTP '+r.status);
-    body.innerHTML=await r.text();wire(body);
+    body.innerHTML=await r.text();wire(body);resort(body);
     body.querySelectorAll('input.pick').forEach(c=>{if(chosen.has(c.value))c.checked=true;});
     applyFilter();updPick();}
   catch(err){b.disabled=false;b.textContent='Show all';msg.textContent='Could not load: '+err.message;}

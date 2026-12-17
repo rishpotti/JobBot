@@ -875,3 +875,20 @@ def test_read_only_command_on_fresh_sheet_is_friendly(capsys):
     assert cli.main(["hot"], sh=Bare()) == 2
     err = capsys.readouterr().err
     assert "Sheet not set up yet" in err and "run the scraper once" in err
+
+
+def test_reprioritize_decays_recency_and_writes_only_changes():
+    sh = FakeSheet()
+    old = job("old", status="ready", fit_score="8", posted_at="2026-06-01")
+    sh.add("Jobs", **old)
+    fresh = job("fresh", status="rated", fit_score="6", posted_at="2026-06-10T06:00:00Z")
+    sh.add("Jobs", **{**fresh, "priority": q.priority(6, fresh, TARGETS, NOW)})
+    sh.add("Jobs", **job("done", status="applied", fit_score="9", priority="0.1"))
+    sh.add("Jobs", **job("unrated", status="new"))
+    res = q.reprioritize(sh, False, targets=TARGETS)
+    assert res == {"checked": 2, "changed": 1}
+    rows = sh.jobs()
+    assert float(rows["old"]["priority"]) == q.priority(8, old, TARGETS, NOW)
+    assert rows["done"]["priority"] == "0.1"
+    later = q.reprioritize(sh, True, targets=TARGETS, at=NOW + timedelta(days=3))
+    assert later["changed"] == 2  # both decay three days on
