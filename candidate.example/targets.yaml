@@ -10,6 +10,7 @@ outreach_min_priority: 0.7
 reword_enabled: false
 manual_top_n: 5
 min_fit_ready: 6               # fit below this stays `rated`: never ready, manual top-N, tailored or referral-tagged
+min_fit_tailor: 8               # fit below this is not tailored automatically (stays `rated`; tailor by hand from the dashboard, which ends `manual`)
 prescore_min: 0.15             # keyword pre-score (0..1) below this skips a row with a description ("low keyword match")
 # Keywords counted by the pre-score. Empty = your own skill names/aliases from resume_master/supplement (and the
 # check is off if you have none). Replace with your field's words, e.g. a nurse: ["telemetry", "patient", "triage"].
@@ -45,5 +46,6 @@ sponsor_boost: 0.1             # 0 to 0.3
 weights: {fit: 0.50, tier: 0.25, pay: 0.15, recency: 0.10}
 audit_rate: 0.1                # share of auto-submitted applications sampled by `apply_tools audit`
 action_cap: {default: 40, workday: 70}   # browser actions per application, by ATS
+screenshot_budget: {default: 8, workday: 15}   # screenshots per application, by ATS (the guard blocks more)
 hunter: {min_confidence: 80, max_lookups_per_day: 25}
 # timezone: America/New_York  # unset = config/search.yaml local_tz. daily caps (apply_max_per_day, rate_max_per_day, manual reserve) reset at local midnight here

@@ -177,8 +177,9 @@ def test_wiring_static_text():
     assert ps1.index("scripts.notify ack-poll") < ps1.index("for ($chunk") < ps1.index("scripts.notify accounts")
     assert '"accounts: $_"' in ps1
     skill = (ROOT / ".claude" / "skills" / "apply-batch" / "SKILL.md").read_text(encoding="utf-8")
-    assert "python -m scripts.notify ack-poll DRY" in skill
-    assert skill.index("notify ack-poll DRY") < skill.index("scripts.sheet claim")
+    assert "session-start" in skill and "ack-poll" in skill  # the wrapper runs ack-poll before the first claim
+    start = (ROOT / "scripts" / "apply_start.py").read_text(encoding="utf-8")
+    assert start.index("def housekeeping") < start.index("q.claim(") and "notify.ack_poll" in start
     head = skill.split("---")[1]
     assert "Bash(python -m scripts.notify ack-poll*)" in head
     assert "PowerShell(python -m scripts.notify ack-poll*)" in head

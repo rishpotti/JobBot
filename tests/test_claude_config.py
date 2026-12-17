@@ -69,7 +69,7 @@ def test_applier_tools_are_restricted():
 
 def test_apply_batch_frontmatter_extras():
     fm = frontmatter(skill_path("apply-batch"))
-    assert fm["model"] == "haiku"
+    assert fm["model"] == "sonnet"  # one pinned supervisor model (the applier subagent stays haiku)
     assert fm["argument-hint"]
     allowed = str(fm["allowed-tools"])
     needed_tools = ("Bash(python -m scripts.apply_tools *)", "PowerShell(python -m scripts.sheet *)",

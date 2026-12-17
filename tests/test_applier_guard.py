@@ -29,6 +29,8 @@ def work(tmp_path):
 
 
 def ok(work, tool, **inp):
+    if tool.endswith("computer"):
+        inp.setdefault("tabId", 1)
     return g.decide({"tool_name": tool, "tool_input": inp}, work)[0]
 
 
@@ -98,13 +100,19 @@ def test_upload(work):
     assert not ok(work, CH + "file_upload", ref="ref_1")
 
 
+def _cur(work, **extra):
+    cf = work / "apply" / "current.json"
+    cf.write_text(json.dumps({**json.loads(cf.read_text(encoding="utf-8")), **extra}), encoding="utf-8")
+
+
 def test_action_cap_and_readonly(work):
+    _cur(work, screenshot_budget=99)
     for _ in range(10):
         assert ok(work, CH + "read_page")
         assert ok(work, CH + "computer", action="screenshot")
         assert ok(work, CH + "tabs_context_mcp")
-    for _ in range(3):
-        assert ok(work, CH + "computer", action="left_click", coordinate=[1, 2])
+    for i in range(3):
+        assert ok(work, CH + "computer", action="left_click", coordinate=[1, i])
     allow, why = g.decide({"tool_name": CH + "form_input", "tool_input": {"value": "x"}}, work)
     assert not allow and "action cap" in why
     assert (work / "apply" / ".guard" / "acme_1" / "actions.count").read_text() == "3"
@@ -195,8 +203,8 @@ def test_handback_allowed_and_check_url_accepts_raw_job_key(work):
 
 
 def test_tab_close_is_never_capped(work):
-    for _ in range(3):
-        assert ok(work, CH + "form_input", value="x")
+    for i in range(3):
+        assert ok(work, CH + "form_input", value=str(i))
     assert not ok(work, CH + "form_input", value="x")
     assert ok(work, CH + "tabs_close_mcp", tabId=1)
 
@@ -215,7 +223,7 @@ def test_clicks_wait_for_go_after_awaiting_go(work):
     cf.write_text(json.dumps({**json.loads(cf.read_text(encoding="utf-8")), "action_cap": 50}), encoding="utf-8")
     assert ok(work, CH + "computer", action="left_click", coordinate=[1, 2])  # filling: clicks fine
     _stamp(work)  # what `apply_tools presubmit` does when the applier reaches the end of the form
-    allow, why = g.decide({"tool_name": CH + "computer", "tool_input": {"action": "left_click"}}, work)
+    allow, why = g.decide({"tool_name": CH + "computer", "tool_input": {"action": "left_click", "tabId": 1}}, work)
     assert not allow and "waiting for the user's go" in why
     assert not ok(work, CH + "computer", action="key", text="Return")
     assert not ok(work, CH + "computer", action="left_click_drag")
@@ -371,3 +379,100 @@ def test_guard_helpers_are_light_and_match_old_names():
     assert at.url_allowed is __import__("scripts.guard_helpers", fromlist=["x"]).url_allowed
     for k in ("a:b", "workday:acme:R_1", "", None, "x" * 80):
         assert rt.safe_key(k) == __import__("scripts.guard_helpers", fromlist=["x"]).safe_key(k)
+
+
+# ── budgets (screenshots, identical calls, Backspace/Delete, missing tabId) ──
+
+def test_screenshot_budget_default_and_per_ats(work):
+    for _ in range(8):
+        assert ok(work, CH + "computer", action="screenshot", scale=0.5)
+    allow, why = g.decide({"tool_name": CH + "computer", "tool_input": {"action": "screenshot", "tabId": 1}}, work)
+    assert not allow and "screenshot budget" in why and "find or read_page" in why
+    assert not ok(work, CH + "computer", action="zoom")  # zoom shares the budget
+    assert ok(work, CH + "read_page")  # the alternative the message names still works
+
+
+def test_screenshot_budget_comes_from_current_json(work):
+    _cur(work, screenshot_budget=15)
+    for _ in range(15):
+        assert ok(work, CH + "computer", action="screenshot")
+    assert not ok(work, CH + "computer", action="screenshot")
+
+
+def test_screenshot_budget_resets_with_each_job(work):
+    from scripts import guard_helpers as gh
+
+    for _ in range(8):
+        assert ok(work, CH + "computer", action="screenshot")
+    assert not ok(work, CH + "computer", action="screenshot")
+    gh.reset_guard(work, "acme_1")  # what `prepare` does for the next job / attempt
+    assert ok(work, CH + "computer", action="screenshot")
+
+
+def test_third_identical_call_is_blocked_with_a_hint(work):
+    _cur(work, action_cap=50)
+    assert ok(work, CH + "form_input", ref="ref_1", value="x")
+    assert ok(work, CH + "form_input", ref="ref_1", value="x")
+    allow, why = g.decide({"tool_name": CH + "form_input", "tool_input": {"ref": "ref_1", "value": "x"}}, work)
+    assert not allow and "same call" in why and "read_page" in why
+    assert ok(work, CH + "form_input", ref="ref_1", value="y")  # a different call is fine
+    assert ok(work, CH + "form_input", ref="ref_1", value="x")
+    # a blocked call did not use up the action cap
+    assert (work / "apply" / ".guard" / "acme_1" / "actions.count").read_text() == "4"
+
+
+def test_repeated_scroll_and_reads_are_not_loops(work):
+    _cur(work, action_cap=50)
+    for _ in range(6):
+        assert ok(work, CH + "computer", action="scroll", scroll_direction="down")
+        assert ok(work, CH + "find", query="Submit")
+
+
+def test_backspace_only_right_after_typing(work):
+    _cur(work, action_cap=50)
+    allow, why = g.decide({"tool_name": CH + "computer", "tool_input": {"action": "key", "text": "BackSpace",
+                                                                        "tabId": 1}}, work)
+    assert not allow and "ctrl+a" in why  # nothing typed before it
+    assert ok(work, CH + "computer", action="type", text="abc")
+    assert ok(work, CH + "find", query="x")  # reads in between do not matter
+    assert ok(work, CH + "computer", action="key", text="BackSpace")
+    assert not ok(work, CH + "computer", action="key", text="BackSpace")  # not twice in a row
+    assert not ok(work, CH + "computer", action="key", text="Delete")
+    assert ok(work, CH + "computer", action="key", text="Return")  # other keys unaffected
+    assert ok(work, CH + "computer", action="type", text="q")
+    assert ok(work, CH + "computer", action="key", text="ctrl+a")  # select all then type over
+    assert not ok(work, CH + "computer", action="key", text="ctrl+BackSpace")
+
+
+def test_computer_without_tabid_is_rejected_with_a_hint(work):
+    allow, why = g.decide({"tool_name": CH + "computer", "tool_input": {"action": "screenshot"}}, work)
+    assert not allow and "tabId" in why
+    allow, why = g.decide({"tool_name": CH + "computer", "tool_input": {"action": "left_click"}}, work)
+    assert not allow and "tabId" in why
+
+
+def test_budgets_cannot_open_the_submit_gate(work):
+    """Regression: awaiting_go still blocks every click and key, whatever the budgets say."""
+    from scripts import guard_helpers as gh
+
+    _cur(work, action_cap=50, screenshot_budget=50)
+    _stamp(work)
+    for inp in ({"action": "left_click", "ref": "ref_9"}, {"action": "key", "text": "Return"},
+                {"action": "type", "text": "x"}, {"action": "double_click", "coordinate": [1, 1]}):
+        allow, why = g.decide({"tool_name": CH + "computer", "tool_input": {**inp, "tabId": 1}}, work)
+        assert not allow and "waiting for the user's go" in why
+    assert ok(work, CH + "computer", action="screenshot")  # looking is still fine
+    assert gh.record_go(work, "acme_1", "go")
+    assert ok(work, CH + "computer", action="left_click", ref="ref_9")
+
+
+def test_page_txt_is_the_only_extra_write(work):
+    jd = work / "apply" / "acme_1"
+    assert ok(work, "Write", file_path=str(jd / "page.txt"), content="textbox [ref_1]")
+    assert not ok(work, "Write", file_path=str(jd / "page.txt"), content="x" * (g.PAGE_MAX_CHARS + 1))
+    assert not ok(work, "Write", file_path=str(jd / "packet.md"), content="x")
+    assert not ok(work, "Write", file_path=str(jd / "progress.json"), content="{}")
+    assert cmd(work, "python -m scripts.apply_tools fill-plan acme_1")
+    assert not cmd(work, "python -m scripts.apply_tools fill-plan other_job")
+    assert not cmd(work, "python -m scripts.apply_tools session-start 1")
+    assert not cmd(work, "python -m scripts.apply_tools preflight acme_1")

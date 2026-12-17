@@ -153,7 +153,7 @@ fails closed (exit 2) and enforces: only single `apply_tools` (check-url, presub
 `sheet add-question` commands with no chaining or redirection; Read only inside the current job dir, Write/Edit only that dir's `result.json`;
 browser URLs through `url_allowed`; `file_upload` only of the packet's resume/cover; the action cap. The go gate (`awaiting.json`/`go.ok`) and the action counter (`actions.count`) live in
 `work/apply/.guard/<job dir>/`, which the applier cannot write: `apply_tools presubmit` stamps the awaiting state,
-`approve` answers it, `prepare` resets both. After a stamp every computer action except screenshot, zoom, scroll,
+`approve` answers it, `prepare` resets both (and the budgets below, per job and per attempt). After a stamp every computer action except screenshot, zoom, scroll,
 scroll_to, hover, wait and mouse_move is blocked (dry sessions too; there `approve` accepts only `--fix`);
 arguments may use only letters, digits, spaces and `_ : . / \ = , ' " ? ! + -`; every other tool (Gmail, WebFetch, ...) blocked, and `mail.google.com` URLs denied. Decisions are logged to `guard.log`.
 It cannot see what a click does: clicking a link to another site, or clicking Submit early, is not caught. Also restrict
@@ -212,6 +212,33 @@ Scheduled runs (daily rating, fresh rating, contacts) share your Claude usage li
 - The live dashboard (`python -m scripts.dashboard serve`) has a Pause/Resume button (4 hours).
 
 While paused, a rating run stops before its next chunk and the contacts run skips. The flag is the file `work/PAUSE`.
+
+## Budgets, fill plan, preflight, resume (apply-audit fixes)
+- **Guard budgets** (per job, reset by `prepare`; the block message says what to do instead): screenshots (`targets.yaml`
+  `screenshot_budget: {default: 8, workday: 15}`, also on the packet's "Screenshot budget" line; `zoom` counts), the third
+  identical state-changing call in a row, Backspace/Delete unless the previous state-changing call was typing, and any
+  `computer` call without `tabId`. Reading (`find`, `read_page`, scroll) is never limited, and none of this touches the
+  go gate: after `presubmit` every click and key still waits for `approve`. The applier may also Write `page.txt`
+  (read_page text, 80k characters max) next to `result.json`.
+- **Fill plan**: `apply_tools fill-plan KEY` maps the packet's Form facts onto the fields in `page.txt` and prints one
+  `form_input` line per field (values only from the packet; checkboxes, buttons and unknown questions are left to the
+  applier; the resume upload is listed last). Advisory.
+- **Preflight** (Greenhouse, Lever, Ashby; part of `session-start`, or `apply_tools preflight KEY [--add-questions]`):
+  fetches the posting's public form (Greenhouse boards API `?questions=true`, the Lever `/apply` page, Ashby's public
+  job-board GraphQL), and lists REQUIRED questions that Form facts, profile-backed topics (authorization, EEO, salary,
+  relocation) and `answer_bank.md` headings do not cover. Those gaps become Questions-tab rows and the job `needs_human`
+  before any browser work. A failed fetch or an unknown response shape means "skipped": the browser path runs as before.
+  Lever and Ashby parsers are best effort; Greenhouse is the reliable one.
+- **Resume**: the applier lists saved pages in result.json `progress`; the next `prepare` for the SAME job (same resume
+  file version, under 2 days old, not applied) writes `progress.json` and the packet's "Previous attempt" section.
+  Workday packets also inline `docs/playbooks/workday.md`. `prepare` prints packet-completeness warnings for Workday
+  (address, phone, work experience, education, languages, terms consent).
+- **session-start**: `apply_tools session-start [--next] [--ats X] [--job KEY[,KEY]] [--exclude KEY ...]` does ack-poll,
+  bank-sync (+ requeue), reclaim, expire (first call only), then claim, alive, resume-check, the account check, `prepare`
+  and preflight for ONE job and prints one JSON line (`status` ready, retailor or none). Every step also still works
+  alone. One job per call; each job keeps its own claim, applier and Submit approval.
+- **Submit blocked**: `apply_tools submit-blocked KEY` marks a job whose Submit click was refused; the dashboard shows
+  "Submit blocked: click in the open tab" until `record` or `--clear`.
 
 ## Reclaim and dry runs
 

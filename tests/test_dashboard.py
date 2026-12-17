@@ -599,3 +599,61 @@ def test_fit_priority_and_posted_headers_sort():
     for h in ("Fit", "Pri", "Posted"):
         assert f'title="Sort by {h}">{h}</th>' in page
     assert 'data-type="num"' in page and "function sortTable" in page
+
+
+# ── Tailor selected (rated rows with no resume) ──────────────────────────────
+
+def test_tailor_checkbox_only_on_untailored_rated_rows_in_live_page(served):
+    sh, call, _, _ = served
+    sh.add("Jobs", **job("done", status="rated", fit_score="7", resume_file="resumes/x.pdf"))
+    page = call("GET")[1].decode()
+    assert 'class="tpick" value="rated"' in page and "Tailor selected" in page
+    assert 'class="tpick" value="done"' not in page and 'class="tpick" value="ready"' not in page
+    static = dash.render(dash.collect(seeded(), TODAY))
+    assert "tpick" not in static and "Tailor selected" not in static
+
+
+def test_tailor_selected_validates_and_launches(served, monkeypatch, tmp_path):
+    sh, call, _, _ = served
+    sh.add("Jobs", **job("done", status="rated", fit_score="7", resume_file="resumes/x.pdf"))
+    calls = []
+    monkeypatch.setattr(dash.subprocess, "Popen", lambda *a, **k: calls.append((a, k)))
+    monkeypatch.setattr(dash, "_is_windows", lambda: True)
+    monkeypatch.setattr(dash.shutil, "which", lambda name: f"C:/bin/{name}.exe")
+    for bad in ([], "rated", [1], ["rated'; calc"], [f"k{i}" for i in range(26)]):
+        assert post(call, {"action": "tailor", "job_keys": bad})[0] == 400
+    assert post(call, {"action": "tailor", "job_keys": ["rated"], "dry": 5})[0] == 400
+    assert post(call, {"action": "tailor", "job_keys": ["nope"]})[0] == 404
+    assert post(call, {"action": "tailor", "job_keys": ["rated", "ready"]})[0] == 409  # ready: has a resume path
+    assert post(call, {"action": "tailor", "job_keys": ["done"]})[0] == 409  # already tailored
+    assert not calls
+    assert post(call, {"action": "tailor", "job_keys": ["rated", "rated"], "dry": True}) == (200, {"started": True})
+    script = str(tmp_path / "scripts" / "tailor_session.ps1")
+    assert calls[0][0][0][-1] == f"& '{script}' -Job 'rated' -ClaudePath 'C:/bin/claude.exe' -Dry"
+    log = [json.loads(x) for x in (tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert log[-1]["action"] == "tailor" and log[-1]["job_keys"] == ["rated"]
+
+
+def test_tailor_needs_token_windows_idle_lock_and_one_at_a_time(served, monkeypatch):
+    from scripts import runlock
+
+    _, call, _, _ = served
+    assert call("POST", "/action", {"action": "tailor", "job_keys": ["rated"]}, token="bad")[0] == 403
+    started = []
+
+    class Proc:
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(dash.subprocess, "Popen", lambda *a, **k: started.append(1) or Proc())
+    monkeypatch.setattr(dash.shutil, "which", lambda name: f"C:/bin/{name}.exe")
+    monkeypatch.setattr(dash, "_is_windows", lambda: False)
+    assert post(call, {"action": "tailor", "job_keys": ["rated"]})[0] == 501
+    monkeypatch.setattr(dash, "_is_windows", lambda: True)
+    monkeypatch.setattr(runlock, "lock_is_live", lambda *a, **k: True)
+    assert post(call, {"action": "tailor", "job_keys": ["rated"]})[0] == 409
+    monkeypatch.setattr(runlock, "lock_is_live", lambda *a, **k: False)
+    assert post(call, {"action": "tailor", "job_keys": ["rated"]})[0] == 200
+    assert post(call, {"action": "tailor", "job_keys": ["rated"]})[0] == 409  # first session still running
+    assert post(call, {"action": "apply", "n": 1})[0] == 409  # an apply session cannot start next to it
+    assert len(started) == 1

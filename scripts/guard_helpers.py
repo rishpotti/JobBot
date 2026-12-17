@@ -242,6 +242,65 @@ def reset_guard(work: Path, job_dir_name: str) -> None:
     gdir.mkdir(parents=True, exist_ok=True)
 
 
+# ── budgets: screenshots, repeated calls, Backspace/Delete ───────────────────
+# Per job (reset_guard wipes the folder at prepare, so a long Workday form gets a fresh budget on every job and every
+# attempt). Screenshots are the biggest token cost: each one stays in the conversation and is re-sent on every turn.
+
+CALLS_FILE = "calls.json"
+DEFAULT_SHOT_BUDGET = 8
+REPEAT_LIMIT = 3  # the third identical state-changing call in a row is blocked
+SHOT_ACTIONS = ("screenshot", "zoom")
+NEUTRAL_COMPUTER = ("scroll", "scroll_to", "hover", "wait", "mouse_move") + SHOT_ACTIONS
+DELETE_KEYS = ("backspace", "delete", "del")
+
+
+def _load_calls(gdir: Path) -> dict:
+    try:
+        d = json.loads((gdir / CALLS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _is_delete_key(inp: dict) -> bool:
+    raw = f"{inp.get('text', '')} {inp.get('key', '')}"
+    return any(t in DELETE_KEYS for t in re.split(r"[\s+,]+", raw.lower()) if t)
+
+
+def call_budget(gdir: Path, name: str, inp: dict, shot_budget: int = DEFAULT_SHOT_BUDGET) -> tuple[bool, str, dict]:
+    """Judges one browser call against the per-job budgets. Returns (allow, reason, new_state); the caller writes
+    the state with `save_calls` only after every other check passed, so a blocked call is never recorded."""
+    st = _load_calls(gdir)
+    action = str(inp.get("action", "")).lower() if name == "computer" else ""
+    if name == "computer" and action in SHOT_ACTIONS:
+        n = int(st.get("shots", 0) or 0)
+        if n + 1 > shot_budget:
+            return False, (f"screenshot budget used up ({shot_budget} for this job): use find or read_page to inspect "
+                           "the page; if a screenshot is truly the only way, stop needs_human"), st
+        return True, f"screenshot {n + 1}/{shot_budget}", {**st, "shots": n + 1}
+    if name == "tabs_create_mcp" or name == "tabs_close_mcp" or (name == "computer" and action in NEUTRAL_COMPUTER):
+        return True, "no budget", st
+    kind = "type" if (name == "computer" and action == "type") else "other"
+    if name == "computer" and action == "key" and _is_delete_key(inp):
+        if st.get("last_kind") != "type":
+            return False, ("Backspace/Delete is allowed only right after typing text (on an empty box it deletes "
+                           "chips or entries already added). To clear a box, select all with ctrl+a and type the "
+                           "new text over it"), st
+        kind = "delete"
+    sig = json.dumps({"t": name, **inp}, sort_keys=True, default=str, ensure_ascii=False)
+    recent = [x for x in st.get("recent", []) if isinstance(x, str)][-(REPEAT_LIMIT - 1):]
+    if len(recent) >= REPEAT_LIMIT - 1 and all(x == sig for x in recent):
+        return False, (f"the same call was already made {REPEAT_LIMIT - 1} times in a row and changed nothing: "
+                       "read the page again (read_page or find) and use a different ref or approach, "
+                       "or stop needs_human"), st
+    return True, "within budget", {**st, "recent": (recent + [sig])[-(REPEAT_LIMIT - 1):], "last_kind": kind}
+
+
+def save_calls(gdir: Path, state: dict) -> None:
+    gdir.mkdir(parents=True, exist_ok=True)
+    (gdir / CALLS_FILE).write_text(json.dumps(state), encoding="utf-8")
+
+
 def count_action(gdir: Path, cap: int) -> tuple[bool, str]:
     f = gdir / COUNT_FILE
     try:

@@ -45,6 +45,7 @@ TARGET_DEFAULTS: dict[str, Any] = {
     "blocklist": [],
     "company_tiers": {},
     "min_fit_ready": 6,
+    "min_fit_tailor": 8,
     "prescore_min": 0.15,
     "prescore_terms": [],
     "fresh_max_per_run": 10,
@@ -61,7 +62,7 @@ TARGET_DEFAULTS: dict[str, Any] = {
 _NUMERIC = (
     "rate_max_per_day", "tailor_top_n", "apply_max_per_day", "per_company_per_30d", "max_age_days",
     "coverage_nice_threshold", "reword_min_priority", "outreach_min_priority", "pay_floor_usd",
-    "pay_stretch_usd", "manual_top_n", "audit_rate", "consulting_penalty", "min_fit_ready",
+    "pay_stretch_usd", "manual_top_n", "audit_rate", "consulting_penalty", "min_fit_ready", "min_fit_tailor",
     "prescore_min", "fresh_max_per_run", "hot_min_fit", "hot_max_age_hours", "sponsor_boost",
 )
 _LISTS = ("regions", "auto_submit_ats", "blocklist", "manual_companies", "prescore_terms")
@@ -417,6 +418,8 @@ def load_targets() -> dict:
         raise CandidateError("targets.yaml: sponsor_boost must be between 0 and 0.3")
     if not 0 <= out["min_fit_ready"] <= 10:
         raise CandidateError("targets.yaml: min_fit_ready must be between 0 and 10")
+    if not 0 <= out["min_fit_tailor"] <= 10:
+        raise CandidateError("targets.yaml: min_fit_tailor must be between 0 and 10")
     if not 0 <= out["prescore_min"] <= 1:
         raise CandidateError("targets.yaml: prescore_min must be between 0 and 1")
     if abs(sum(out["weights"].values()) - 1.0) > 0.01:

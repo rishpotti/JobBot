@@ -11,6 +11,17 @@ Deterministic glue for the /rate-jobs loop. No LLM calls; the model only judges.
     python -m scripts.rating_tools collect
     python -m scripts.rating_tools notes     --list | --in work/notes.json
 
+Combined steps (they run the Sheet export/import commands in process and print one JSON report; the individual
+commands above keep working):
+    python -m scripts.rating_tools prepare      [--fresh] [--dry-run] [--max 60] [--allow-example]
+        reset + sheet export-new + sheet export-tailor-backlog + batches (before the pass-1 scorers)
+    python -m scripts.rating_tools rescore-prep [--n 20]
+        merge --pass 1 + top (before the pass-2 scorers)
+    python -m scripts.rating_tools finish       [--fresh] [--dry-run]
+        merge --pass 2 (when rescore batches exist) + finalize + sheet import-ratings + tailor-plan
+    python -m scripts.rating_tools publish      [--dry-run]
+        collect + sheet import-ratings work/ready.jsonl (after the tailoring)
+
 Files (all under work/ unless noted): to_rate.jsonl -> batches/batch_NN.jsonl + candidate_brief.md ->
 scores/pass1_NN.json -> ratings_pass1.jsonl -> batches/rescore_NN.jsonl -> scores/pass2_NN.json ->
 ratings_pass2.jsonl -> ratings_full.jsonl + ratings.jsonl (import-ratings format) -> leftovers.jsonl ->
@@ -146,6 +157,7 @@ def load_full(work: Path) -> dict[str, dict]:
             "best_variant": b.get("best_variant") or candidate.default_variant(), "reason": b.get("reason", ""),
             "disqualifiers_confirmed": [], "disqualified": False, "priority": float(b.get("priority") or 0),
             "company": b.get("company", ""), "title": b.get("title", ""), "backlog": True,
+            "explicit": bool(b.get("explicit")), "manual_pick": bool(b.get("manual_pick")),
         }
     return full
 
@@ -232,7 +244,7 @@ EXAMPLE_NAME = "Alex Example"
 
 
 def cmd_batches(work: Path, size: int, loaders=None, allow_example: bool = False, guide_text=None) -> dict:
-    jobs = read_jsonl(work / "to_rate.jsonl")
+    jobs = read_jsonl_opt(work / "to_rate.jsonl")
     bdir, sdir = work / "batches", work / "scores"
     bdir.mkdir(parents=True, exist_ok=True)
     sdir.mkdir(parents=True, exist_ok=True)
@@ -240,7 +252,7 @@ def cmd_batches(work: Path, size: int, loaders=None, allow_example: bool = False
     clear(sdir, "*.json")
     clear_stage_files(work)
     keep = ("job_key", "company", "title", "location", "ats", "posted_at", "salary_min", "salary_max",
-            "salary_currency", "flags", "apply_channel", "visa", "description")
+            "salary_currency", "flags", "apply_channel", "visa", "experience_reqs", "description")
     parts = chunks(jobs, size)
     for i, part in enumerate(parts, 1):
         write_jsonl(bdir / f"batch_{i:02d}.jsonl", [{k: j.get(k) for k in keep if k in j} for j in part])
@@ -373,7 +385,7 @@ def cmd_top(work: Path, n: int, size: int) -> dict:
     clear(work / "scores", "pass2_*.json")
     (work / "ratings_pass2.jsonl").unlink(missing_ok=True)
     keep = ("job_key", "company", "title", "location", "ats", "posted_at", "salary_min", "salary_max",
-            "salary_currency", "flags", "apply_channel", "description")
+            "salary_currency", "flags", "apply_channel", "visa", "experience_reqs", "description")
     parts = chunks(picked, size)
     for i, part in enumerate(parts, 1):
         write_jsonl(bdir / f"rescore_{i:02d}.jsonl",
@@ -512,15 +524,21 @@ def cmd_tailor_plan(work: Path, top: int | None, dry_run: bool, targets: dict | 
     targets = targets or targets_or_defaults()
     top = int(top if top is not None else targets.get("tailor_top_n", 25))
     jobs = load_jobs(work)
-    floor = q.fit_floor(targets)
+    floor = q.tailor_floor(targets)
     all_full = load_full(work)
+    # below min_fit_tailor: stays rated, never tailored automatically. Rows asked for by key (`explicit`: /retailor,
+    # the dashboard's Tailor button) skip that floor and the top cap.
     full = [r for r in all_full.values()
-            if not r.get("disqualified") and r["fit"] >= floor]  # below min_fit_ready: stays rated, never tailored
+            if not r.get("disqualified") and (r["fit"] >= floor or r.get("explicit"))]
     if only is not None:  # fresh run: tailor just these job_keys (the hot rows)
         full = [r for r in full if r["job_key"] in set(only)]
-    # this chunk's rows first (by priority), then the backlog of earlier rated rows (by priority), capped at top
+    # this chunk's rows first (by priority), then the backlog of earlier rated rows (by priority); `top` is only a
+    # per-chunk limit: rows left over stay rated and the next chunk's backlog export picks them up
     full.sort(key=lambda r: (1 if r.get("backlog") else 0, -r["priority"]))
-    picked = full[: max(0, top)]
+    explicit = [r for r in full if r.get("explicit")]
+    auto = [r for r in full if not r.get("explicit")]
+    picked = explicit + auto[: max(0, top)]
+    left_over = max(0, len(auto) - max(0, top))
     base_dir = work / "base_dry" if dry_run else (base_root or ROOT) / "resumes" / "base"
     pdfs = ensure_base_pdfs({r["best_variant"] for r in picked}, base_dir, work, renderer)
     text_fn = text_fn or _pdf_text
@@ -534,11 +552,12 @@ def cmd_tailor_plan(work: Path, top: int | None, dry_run: bool, targets: dict | 
         leftovers += [{"job_key": r["job_key"], "kind": "nice", "requirement": x} for x in m["nice_left"]]
         plan.append({"job_key": r["job_key"], "variant": v, "priority": r["priority"],
                      "base_pdf": posix_rel(pdfs[v], work.parent) if not dry_run else str(pdfs[v]),
-                     "company": r.get("company") or jobs.get(r["job_key"], {}).get("company", "")})
+                     "company": r.get("company") or jobs.get(r["job_key"], {}).get("company", ""),
+                     "explicit": bool(r.get("explicit")), "manual_pick": bool(r.get("manual_pick"))})
     write_jsonl(work / "leftovers.jsonl", leftovers)
     write_jsonl(work / "tailor_plan.jsonl", plan)
     return {"rows": len(plan), "from_backlog": sum(1 for r in picked if r.get("backlog")),
-            "min_fit_ready": floor, "leftovers": len(leftovers),
+            "min_fit_tailor": floor, "left_over": left_over, "leftovers": len(leftovers),
             "base_pdfs": {v: str(p) for v, p in pdfs.items()}, "dry_run": dry_run}
 
 
@@ -586,12 +605,13 @@ def cmd_decide(work: Path, judgments_path: Path, dry_run: bool, targets: dict | 
     plan = read_jsonl(work / "tailor_plan.jsonl")
     full = load_full(work)
     jobs = load_jobs(work)
-    floor = q.fit_floor(targets)
+    floor = q.tailor_floor(targets)
     unknown = [p["job_key"] for p in plan if p["job_key"] not in full]
     if unknown:
         raise ToolError(f"tailor_plan.jsonl has job_key(s) with no rating in ratings_full.jsonl or backlog.jsonl "
                         f"(stale plan? rerun tailor-plan): {', '.join(unknown[:5])}")
-    plan = [p for p in plan if full[p["job_key"]]["fit"] >= floor]  # a stale plan row below min_fit_ready is dropped
+    # a stale plan row below min_fit_tailor is dropped (unless it was asked for by key)
+    plan = [p for p in plan if p.get("explicit") or full[p["job_key"]]["fit"] >= floor]
     judg = load_judgments(judgments_path, [p["job_key"] for p in plan])
     texts: dict[str, str] = {}
     decisions, to_tailor = [], []
@@ -612,6 +632,8 @@ def cmd_decide(work: Path, judgments_path: Path, dry_run: bool, targets: dict | 
                "coverage": res["coverage"], "missing_reqs": res["missing_reqs"], "swap_ids": res["swap_ids"],
                "reword_requirements": res["reword_requirements"], "base_pdf": p["base_pdf"],
                "resume_file": posix_rel(dest, work.parent)}
+        if p.get("manual_pick"):
+            row["manual_pick"] = True
         decisions.append(row)
         if res["tailor_decision"] in ("as_is", "gap"):
             if not dry_run:
@@ -634,7 +656,8 @@ def cmd_decide(work: Path, judgments_path: Path, dry_run: bool, targets: dict | 
     counts: dict[str, int] = {}
     for d in decisions:
         counts[d["tailor_decision"]] = counts.get(d["tailor_decision"], 0) + 1
-    return {"decided": len(decisions), "counts": counts, "to_tailor": len(to_tailor), "dry_run": dry_run}
+    return {"decided": len(decisions), "counts": counts, "to_tailor": len(to_tailor),
+            "to_tailor_keys": [t["job_key"] for t in to_tailor], "dry_run": dry_run}
 
 
 # ── collect ──────────────────────────────────────────────────────────────────
@@ -661,6 +684,8 @@ def cmd_collect(work: Path) -> dict:
                       "coverage": d["coverage"], "missing_reqs": d["missing_reqs"],
                       "resume_file": d["resume_file"],
                       "cover_letter_file": find_cover_letter(work, d["job_key"])})
+        if d.get("manual_pick"):
+            ready[-1]["manual_pick"] = True  # import-ratings ends such a row `manual`, whatever its fit
     write_jsonl(work / "ready.jsonl", ready)
     return {"ready": len(ready), "not_ready": not_ready}
 
@@ -721,6 +746,115 @@ def cmd_notes_import(work: Path, src: Path) -> dict:
     return {"notes": len(rows), "rejected": rejected, "file": "work/notes.jsonl"}
 
 
+# ── combined steps (one command instead of several model turns) ──────────────
+
+class SheetRunner:
+    """Runs `scripts.sheet` subcommands in process on one Sheet connection and returns their printed text. A non-zero
+    exit raises ToolError, so a failing step stops the combined command (the skill then logs the error)."""
+
+    def __init__(self, sh=None, ensure=None) -> None:
+        self.sh = sh
+        self.ensure = ensure
+
+    def sheet(self):
+        if self.sh is None:
+            from jobbot import config
+            from jobbot.sinks.sheet import open_sheet
+
+            config.load_env()
+            self.sh = open_sheet()
+        return self.sh
+
+    def call(self, argv: list[str]) -> str:
+        import contextlib
+        import io
+
+        from scripts import sheet as cli
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(argv, sh=self.sheet(), ensure=self.ensure)
+        if rc != 0:
+            raise ToolError(f"sheet {argv[0]} exited {rc}: {(err.getvalue() or out.getvalue()).strip()[:300]}")
+        return out.getvalue().strip()
+
+
+def _brief_merge(report: dict) -> dict:
+    """A merge report without the long rejected list (first 5 kept), so the model's context stays small."""
+    rej = report.get("rejected", [])
+    return {**report, "rejected": rej[:5], "rejected_count": len(rej), "missing": report.get("missing", [])[:10],
+            "missing_count": len(report.get("missing", []))}
+
+
+def cmd_prepare(work: Path, fresh: bool, dry_run: bool, size: int, max_new: int, allow_example: bool,
+                runner: SheetRunner, targets: dict | None = None) -> dict:
+    """reset + export-new + export-tailor-backlog + batches. status is `nothing_to_rate` when both exports are empty."""
+    targets = targets or targets_or_defaults()
+    top_n = int(targets.get("tailor_top_n", 25))
+    dry = ["--dry-run"] if dry_run else []
+    cmd_reset(work)
+    new_args = ["export-new", "--max", str(max_new), "--out", str(work / "to_rate.jsonl")]
+    if fresh:
+        new_args += ["--fresh-hours", "24"]
+    export_line = runner.call(new_args + dry).splitlines()[0:1]
+    back_args = ["export-tailor-backlog", "--max", str(top_n), "--out", str(work / "backlog.jsonl")]
+    if fresh:
+        back_args.append("--hot-only")
+    backlog_line = runner.call(back_args + dry).splitlines()[0:1]
+    n_new = len(read_jsonl_opt(work / "to_rate.jsonl"))
+    n_back = len(read_jsonl_opt(work / "backlog.jsonl"))
+    report = {"to_rate": n_new, "backlog": n_back, "tailor_top_n": top_n, "export_new": export_line,
+              "export_backlog": backlog_line, "fresh": fresh, "dry_run": dry_run}
+    if not n_new and not n_back:
+        return {**report, "status": "nothing_to_rate", "batches": []}
+    # always (even with no new rows): the tailoring reads work/candidate_brief.md and work/resume_guide.md
+    made = cmd_batches(work, size, allow_example=allow_example)
+    files = sorted(posix_rel(f, work.parent) for f in (work / "batches").glob("batch_*.jsonl"))
+    return {**report, "status": "ok", "batches": files, "batch_count": made["batches"]}
+
+
+def cmd_rescore_prep(work: Path, n: int, size: int) -> dict:
+    """merge --pass 1 + top. Raises when no rating at all was valid."""
+    merged = cmd_merge(work, 1)
+    if not merged["valid"]:
+        raise ToolError("no valid pass-1 ratings")
+    top = cmd_top(work, n, size)
+    files = sorted(posix_rel(f, work.parent) for f in (work / "batches").glob("rescore_*.jsonl"))
+    return {"merge_pass1": _brief_merge(merged), "rescore_selected": top["selected"], "rescore_batches": files}
+
+
+def cmd_finish(work: Path, fresh: bool, dry_run: bool, runner: SheetRunner, targets: dict | None = None,
+               top: int | None = None, base_root: Path | None = None, renderer=None, text_fn=None) -> dict:
+    """merge --pass 2 (if rescore batches exist) + finalize + import-ratings + tailor-plan. With no new rows (only the
+    backlog) it goes straight to tailor-plan. Fresh runs tailor only the hot rows."""
+    targets = targets or targets_or_defaults()
+    dry = ["--dry-run"] if dry_run else []
+    report: dict = {}
+    if read_jsonl_opt(work / "to_rate.jsonl"):
+        if list((work / "batches").glob("rescore_*.jsonl")):
+            merged = cmd_merge(work, 2)
+            if not merged["valid"]:
+                raise ToolError("no valid pass-2 ratings")
+            report["merge_pass2"] = _brief_merge(merged)
+        report["finalize"] = cmd_finalize(work, targets)
+        report["import_ratings"] = runner.call(["import-ratings", str(work / "ratings.jsonl")] + dry)
+    only = None
+    if fresh:
+        only = [r["job_key"] for r in q.hot_rows(runner.sheet(), include_rated=True)]
+        report["hot_keys"] = len(only)
+    report["tailor_plan"] = cmd_tailor_plan(work, top, dry_run, targets, base_root, renderer, text_fn, only=only)
+    return report
+
+
+def cmd_publish(work: Path, dry_run: bool, runner: SheetRunner) -> dict:
+    """collect + import-ratings work/ready.jsonl."""
+    report = cmd_collect(work)
+    if read_jsonl_opt(work / "ready.jsonl"):
+        report["import_ratings"] = runner.call(["import-ratings", str(work / "ready.jsonl")]
+                                               + (["--dry-run"] if dry_run else []))
+    return report
+
+
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
 def build_parser() -> argparse.ArgumentParser:
@@ -731,6 +865,20 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("batches")
     sp.add_argument("--size", type=int, default=10)
     sp.add_argument("--allow-example", action="store_true", help="allow the example candidate (dry runs only)")
+    sp = sub.add_parser("prepare", help="reset + export-new + export-tailor-backlog + batches")
+    sp.add_argument("--fresh", action="store_true", help="fresh run: rows posted in the last 24h, hot backlog only")
+    sp.add_argument("--dry-run", action="store_true")
+    sp.add_argument("--max", type=int, default=60, help="rows to export for rating")
+    sp.add_argument("--size", type=int, default=10)
+    sp.add_argument("--allow-example", action="store_true", help="allow the example candidate (dry runs only)")
+    sp = sub.add_parser("rescore-prep", help="merge --pass 1 + top")
+    sp.add_argument("--n", type=int, default=20)
+    sp.add_argument("--size", type=int, default=10)
+    sp = sub.add_parser("finish", help="merge --pass 2 + finalize + import-ratings + tailor-plan")
+    sp.add_argument("--fresh", action="store_true", help="tailor only the hot rows")
+    sp.add_argument("--dry-run", action="store_true")
+    sp = sub.add_parser("publish", help="collect + import-ratings work/ready.jsonl")
+    sp.add_argument("--dry-run", action="store_true")
     sp = sub.add_parser("merge")
     sp.add_argument("--pass", dest="pass_no", type=int, choices=[1, 2], required=True)
     sp = sub.add_parser("top")
@@ -754,9 +902,19 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def run(args) -> dict:
+def run(args, runner: SheetRunner | None = None) -> dict:
     work: Path = args.work_dir
     cmd = args.cmd
+    if cmd in ("prepare", "finish", "publish"):
+        runner = runner or SheetRunner()
+    if cmd == "prepare":
+        return cmd_prepare(work, args.fresh, args.dry_run, args.size, args.max, args.allow_example, runner)
+    if cmd == "rescore-prep":
+        return cmd_rescore_prep(work, args.n, args.size)
+    if cmd == "finish":
+        return cmd_finish(work, args.fresh, args.dry_run, runner)
+    if cmd == "publish":
+        return cmd_publish(work, args.dry_run, runner)
     if cmd == "reset":
         return cmd_reset(work)
     if cmd == "batches":

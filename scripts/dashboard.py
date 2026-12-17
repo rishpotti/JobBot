@@ -5,7 +5,8 @@
 
 Static mode reads the Sheet only and never writes to it. Serve mode binds 127.0.0.1 only and adds per-job buttons
 (mark applied by hand, not interested, undo) and a "Start apply session" button that opens a terminal running
-/apply-batch. Actions are POST-only, need a per-process token, and are appended to logs/dashboard_actions.jsonl.
+/apply-batch, and a "Tailor selected" button (rated rows with no resume) that opens a terminal running /retailor.
+Actions are POST-only, need a per-process token, and are appended to logs/dashboard_actions.jsonl.
 Every Sheet-derived string is escaped (postings are untrusted) and only http(s) URLs become links.
 """
 
@@ -90,6 +91,22 @@ def accounts_needed(rows: list[dict], work: Path | None = None) -> list[dict]:
         return []
 
 
+def submit_blocked(work: Path | None = None) -> list[dict]:
+    """Jobs whose Submit click was refused by a permission check (apply_tools submit-blocked). Never raises."""
+    try:
+        return apply_tools.submit_blocked_jobs(work or ROOT / "work")
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def blocked_html(rows: list[dict]) -> str:
+    if not rows:
+        return ""
+    items = "".join(f"<li>{esc(r.get('company'))} - {esc(r.get('title'))}</li>" for r in rows)
+    return ('<div class="hint"><b>Submit blocked: click in the open tab.</b> The form is filled and approved; '
+            f'Submit it in the Chrome tab, then reply "submitted" in the apply session.<ul>{items}</ul></div>')
+
+
 def collect(sh, today: date | None = None, work: Path | None = None) -> dict:
     """Groups Sheet rows into the dashboard sections. Read-only."""
     today = today or q.local_date(datetime.now(UTC))
@@ -147,6 +164,7 @@ def collect(sh, today: date | None = None, work: Path | None = None) -> dict:
         "expired": len(by.get("expired", [])), "below": below, "outreach": outreach,
         "backlog": len(by.get("new", [])),
         "accounts_needed": accounts_needed(jobs, work),
+        "submit_blocked": submit_blocked(work),
     }
 
 
@@ -243,6 +261,16 @@ def _pick_cell(r: dict) -> str:
 PICKABLE = ("ready",)  # apply sessions claim only ready rows
 
 
+def _tailor_cell(r: dict) -> str:
+    return (f'<td><input type="checkbox" class="tpick" value="{esc(r.get("job_key"))}" '
+            'title="Tick to build a resume for this job (it then becomes manual)" aria-label="select to tailor"></td>')
+
+
+def tailorable(r: dict) -> bool:
+    """A rated row with no resume yet: the Tailor button can build one (the row then ends manual)."""
+    return (str(r.get("status", "")).strip().lower() == "rated" and not str(r.get("resume_file", "")).strip())
+
+
 def _visa_targets() -> dict:
     """Targets for the visa pills; the built-in defaults when targets.yaml cannot be loaded."""
     try:
@@ -281,7 +309,7 @@ def job_table(rows: list[dict], kind: str = "job", actions: bool = False, limit:
         cells = [f"<td>{esc(r.get('company'))}{badge}</td>", f"<td>{_link(r.get('url'), r.get('title'))}</td>"]
         if pick:
             status = str(r.get("status", "")).strip().lower()
-            cells.insert(0, _pick_cell(r) if status in PICKABLE else "<td></td>")
+            cells.insert(0, _pick_cell(r) if status in PICKABLE else _tailor_cell(r) if tailorable(r) else "<td></td>")
         if kind == "manual":
             notes = str(r.get("apply_notes", "")) + " " + str(r.get("tags", ""))
             route = ("ask for referral" if "referral:" in notes
@@ -490,22 +518,25 @@ async function undo(key,label){
 function bindAct(td){td.querySelectorAll('button[data-act]').forEach(b=>b.addEventListener('click',()=>{
   const tr=td.closest('tr');act(tr.dataset.key,b.dataset.act);}));}
 function picked(){return [...new Set([...document.querySelectorAll('input.pick:checked')].map(c=>c.value))];}
+function tpicked(){return [...new Set([...document.querySelectorAll('input.tpick:checked')].map(c=>c.value))];}
 function updPick(){const n=picked().length;const b=document.getElementById('applySel');
-  b.textContent='Apply to selected ('+n+')';b.disabled=n===0||n>10;}
+  b.textContent='Apply to selected ('+n+')';b.disabled=n===0||n>10;
+  const t=tpicked().length;const tb=document.getElementById('tailorSel');
+  tb.textContent='Tailor selected ('+t+')';tb.disabled=t===0||t>25;}
 function bindPick(c){c.addEventListener('change',()=>{
-  document.querySelectorAll('input.pick').forEach(o=>{if(o.value===c.value)o.checked=c.checked;});updPick();});}
+  document.querySelectorAll('input.'+c.className).forEach(o=>{if(o.value===c.value)o.checked=c.checked;});updPick();});}
 function wire(root){
   root.querySelectorAll('td.act').forEach(bindAct);
-  root.querySelectorAll('input.pick').forEach(bindPick);
+  root.querySelectorAll('input.pick,input.tpick').forEach(bindPick);
   root.querySelectorAll('button.showall').forEach(b=>b.addEventListener('click',()=>showAll(b)));
 }
 async function showAll(b){
-  const body=b.closest('div.body');const chosen=new Set(picked());
+  const body=b.closest('div.body');const chosen=new Set(picked().concat(tpicked()));
   b.disabled=true;b.textContent='Loading...';
   try{const r=await fetch('/section?name='+encodeURIComponent(b.dataset.section));
     if(!r.ok)throw new Error('HTTP '+r.status);
     body.innerHTML=await r.text();wire(body);resort(body);
-    body.querySelectorAll('input.pick').forEach(c=>{if(chosen.has(c.value))c.checked=true;});
+    body.querySelectorAll('input.pick,input.tpick').forEach(c=>{if(chosen.has(c.value))c.checked=true;});
     applyFilter();updPick();}
   catch(err){b.disabled=false;b.textContent='Show all';msg.textContent='Could not load: '+err.message;}
 }
@@ -515,6 +546,11 @@ document.getElementById('applySel').addEventListener('click',async()=>{
   const keys=picked();msg.textContent='Starting a session for '+keys.length+' job(s)...';
   try{await post({action:'apply',job_keys:keys,dry:document.getElementById('applyDry').checked});
     msg.textContent='Apply session for '+keys.length+' selected job(s) opened in a new terminal window.';}
+  catch(err){msg.textContent='Could not start: '+err.message;}});
+document.getElementById('tailorSel').addEventListener('click',async()=>{
+  const keys=tpicked();msg.textContent='Starting a tailor session for '+keys.length+' job(s)...';
+  try{await post({action:'tailor',job_keys:keys,dry:document.getElementById('applyDry').checked});
+    msg.textContent='Tailor session for '+keys.length+' job(s) opened in a new terminal window; they end as manual.';}
   catch(err){msg.textContent='Could not start: '+err.message;}});
 wire(document);
 document.querySelectorAll('td.wd button').forEach(b=>b.addEventListener('click',async()=>{
@@ -572,6 +608,8 @@ def render(d: dict, generated: datetime | None = None, token: str | None = None,
                '<button id="applyGo">Start apply session</button>'
                '<button id="applySel" disabled title="Tick jobs in Hot or Ready (up to 10)">'
                'Apply to selected (0)</button>'
+               '<button id="tailorSel" disabled title="Tick rated jobs in the below-the-line table (up to 25)">'
+               'Tailor selected (0)</button>'
                f'<button id="pauseBtn" data-paused="{"1" if paused else "0"}">'
                f'{"Resume scheduled runs" if paused else "Pause scheduled runs (4h)"}</button>'
                f'<span class="sub" id="pauseState">{esc(pause_state)}</span><span id="msg"></span></div>'
@@ -580,7 +618,9 @@ def render(d: dict, generated: datetime | None = None, token: str | None = None,
                   if data_age else "") +
                '<div class="hint">Start apply session takes the top N ready jobs; Apply to selected takes the ticked '
                'ones. Both open a terminal where you approve each submit. "Manual only" keeps a job for you to apply '
-               'by hand (apply sessions skip it). "Mark applied" is only for applications you did by hand.</div>')
+               'by hand (apply sessions skip it). "Mark applied" is only for applications you did by hand. '
+               'Tailor selected builds resumes for the ticked rated jobs (no resume yet) in a new terminal; each ends '
+               'as manual, so you apply by hand and apply sessions skip it.</div>')
         live_js = f"<script>{LIVE_JS}</script>"
     return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>JobBot dashboard</title>'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">{meta}'
@@ -588,6 +628,7 @@ def render(d: dict, generated: datetime | None = None, token: str | None = None,
             f'<h1>JobBot dashboard</h1><div class="sub">Generated {esc(generated.strftime("%Y-%m-%d %H:%M"))}'
             f' · scheduled runs: {esc(pause_state)}</div>'
             f'{bar}<div class="tiles">{tile_html}</div>'
+            f'{blocked_html(d.get("submit_blocked", []))}'
             f'{accounts_html(d.get("accounts_needed", []), live)}'
             f'<input id="filter" type="search" placeholder="Filter by company or title" autocomplete="off">'
             f'{cards}<script>{JS}</script>{live_js}</body></html>')
@@ -753,6 +794,7 @@ class DashboardState:
         self.root = Path(root)
         self.lock = threading.Lock()
         self.apply_proc = None  # Popen of the last launched apply session
+        self.tailor_proc = None  # Popen of the last launched tailor session
 
     # -- log --
     def log(self, entry: dict) -> None:
@@ -791,6 +833,8 @@ class DashboardState:
             if "job_keys" in body:
                 return self._do_apply_selected(body.get("job_keys"), body.get("dry", False))
             return self._do_apply(body.get("n"), body.get("dry", False))
+        if action == "tailor":
+            return self._do_tailor_selected(body.get("job_keys"), body.get("dry", False))
         if action == "pause":
             hours = body.get("hours")
             bad = isinstance(hours, bool) or not isinstance(hours, (int, float)) or not 0 < hours <= 72
@@ -890,6 +934,56 @@ class DashboardState:
                 raise ActionError(409, f"{k} is {status!r}; only ready rows can be applied to")
         return self._launch(len(keys), dry, keys)
 
+    @staticmethod
+    def _running(proc) -> bool:
+        return proc is not None and getattr(proc, "poll", None) is not None and proc.poll() is None
+
+    def _do_tailor_selected(self, keys, dry) -> dict:
+        """A tailor session (`/retailor`) for exactly these rated rows with no resume yet; each ends `manual`."""
+        if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k.strip() for k in keys):
+            raise ActionError(400, "job_keys must be a non-empty list of job keys")
+        keys = list(dict.fromkeys(k.strip() for k in keys))
+        if len(keys) > 25:
+            raise ActionError(400, "select at most 25 jobs")
+        if any(not SAFE_KEY.fullmatch(k) for k in keys):
+            raise ActionError(400, "job_keys contain unexpected characters")
+        if isinstance(dry, str):
+            dry = dry.strip().lower() in ("1", "true", "on", "yes")
+        if not isinstance(dry, bool):
+            raise ActionError(400, "dry must be true or false")
+        with self.lock:
+            for k in keys:
+                self._fresh_row(k)
+        rows = {r["job_key"]: r for r in q.need_tab(self.sh, "Jobs").rows}
+        for k in keys:
+            if k not in rows:
+                raise ActionError(404, f"job_key {k} not found")
+            if not tailorable(rows[k]):
+                status = str(rows[k].get("status", "")).strip().lower()
+                raise ActionError(409, f"{k} is {status!r} or already has a resume; only rated rows with no resume "
+                                       "can be tailored here")
+        if not _is_windows():
+            raise ActionError(501, "starting a tailor session is only supported on Windows")
+        if runlock.lock_is_live():
+            raise ActionError(409, "a rating or contacts run is active right now; try again when it has finished")
+        claude = shutil.which("claude")
+        if not claude:
+            raise ActionError(500, "claude was not found on PATH")
+        script = self.root / "scripts" / "tailor_session.ps1"
+        command = (f"& {_ps_quote(str(script))} -Job {_ps_quote(','.join(keys))}"
+                   f" -ClaudePath {_ps_quote(claude)}" + (" -Dry" if dry else ""))
+        args = [shutil.which("powershell") or "powershell.exe", "-ExecutionPolicy", "Bypass", "-Command", command]
+        flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10)
+        with self.lock:  # check and start together: a double click must not start two sessions
+            if self._running(self.tailor_proc):
+                raise ActionError(409, "a tailor session started from this dashboard is still running; finish it first")
+            if self._running(self.apply_proc):
+                raise ActionError(409, "an apply session started from this dashboard is still running; "
+                                       "it may re-tailor too, so wait for it")
+            self.tailor_proc = subprocess.Popen(args, cwd=str(self.root), creationflags=flags)  # noqa: S603
+        self.log({"action": "tailor", "job_key": None, "dry": dry, "job_keys": keys})
+        return {"started": True}
+
     def _launch(self, n: int, dry, keys: list[str]) -> dict:
         if isinstance(dry, str):
             dry = dry.strip().lower() in ("1", "true", "on", "yes")
@@ -916,6 +1010,8 @@ class DashboardState:
             proc = self.apply_proc
             if proc is not None and getattr(proc, "poll", None) and proc.poll() is None:
                 raise ActionError(409, "an apply session started from this dashboard is still running; finish it first")
+            if self._running(self.tailor_proc):
+                raise ActionError(409, "a tailor session started from this dashboard is still running; finish it first")
             self.apply_proc = subprocess.Popen(args, cwd=str(self.root), creationflags=flags)  # noqa: S603 - fixed list
         self.log({"action": "apply", "job_key": None, "n": n, "dry": dry, **({"job_keys": keys} if keys else {})})
         return {"started": True}

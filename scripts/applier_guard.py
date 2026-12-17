@@ -15,9 +15,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from scripts.guard_helpers import (
+    DEFAULT_SHOT_BUDGET,
+    call_budget,
     count_action,
     guard_dir,
     safe_key,
+    save_calls,
     session_file,
     url_allowed,
     waiting_for_go,
@@ -31,7 +34,9 @@ COUNTED_CHROME = {"navigate", "form_input", "file_upload", "computer", "tabs_cre
 # (every click kind, key, type, drag, unknown or missing action) is treated as submit-capable.
 READONLY_COMPUTER = {"screenshot", "zoom"}  # also not counted against the action cap
 HARMLESS_COMPUTER = READONLY_COMPUTER | {"scroll", "scroll_to", "hover", "wait", "mouse_move"}
-APPLY_SUBS = {"check-url", "presubmit", "check", "account-wall"}
+APPLY_SUBS = {"check-url", "presubmit", "check", "account-wall", "fill-plan"}
+PAGE_FILE = "page.txt"  # the applier's read_page output for `apply_tools fill-plan` (the only file besides result.json)
+PAGE_MAX_CHARS = 80_000
 CMD_RE = re.compile(
     r"^python -m scripts\.(apply_tools (?P<sub>[a-z][a-z-]*)|sheet (?P<sheet>add-question))(?P<rest>(?: .*)?)$", re.S)
 BAD_CHARS = set(";&|><`\n\r")
@@ -126,7 +131,7 @@ def check_command(cmd: str, cur: dict, jdir: Path, root: Path) -> tuple[bool, st
         return False, "--work-dir/--apps-dir are not allowed"
     if sub is not None:
         positional = [t for t in tokens if not t.startswith("--")]
-        if sub in ("check-url", "account-wall"):
+        if sub in ("check-url", "account-wall", "fill-plan"):
             positional = positional[:1]
             if positional and positional[0] not in (jdir.name, safe_key(cur["job_key"]), cur["job_key"]) \
                     and not _inside(_resolve(positional[0], root), jdir):
@@ -168,9 +173,15 @@ def check_chrome(tool: str, inp: dict, cur: dict, jdir: Path, work: Path) -> tup
     if name == "tabs_close_mcp":
         return True, "closing a tab"  # cleanup is never capped
     action = str(inp.get("action", "")).lower()
-    if name == "computer" and action in READONLY_COMPUTER:
-        return True, "screenshot"
+    if name == "computer" and (inp.get("tabId") is None or str(inp.get("tabId")).strip() == ""):
+        return False, "computer call without tabId: pass the tabId of the form tab (see tabs_context_mcp)"
     gdir = guard_dir(work, jdir.name)
+    budget = _shot_budget(cur)
+    if name == "computer" and action in READONLY_COMPUTER:
+        ok, why, state = call_budget(gdir, name, inp, budget)
+        if ok:
+            save_calls(gdir, state)
+        return ok, why
     if name == "computer" and action not in HARMLESS_COMPUTER and waiting_for_go(gdir):
         return False, "waiting for the user's go: no clicks or typing after awaiting_go until the supervisor records it"
     url = inp.get("url")
@@ -182,7 +193,18 @@ def check_chrome(tool: str, inp: dict, cur: dict, jdir: Path, work: Path) -> tup
         ok, why = check_upload(inp, cur)
         if not ok:
             return False, why
-    return count_action(gdir, int(cur["action_cap"]))
+    ok, why, state = call_budget(gdir, name, inp, budget)
+    if not ok:
+        return False, why
+    ok, why = count_action(gdir, int(cur["action_cap"]))
+    if ok:
+        save_calls(gdir, state)
+    return ok, why
+
+
+def _shot_budget(cur: dict) -> int:
+    v = cur.get("screenshot_budget", DEFAULT_SHOT_BUDGET)
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else DEFAULT_SHOT_BUDGET
 
 
 def decide(payload: dict, work: Path | None = None) -> tuple[bool, str]:
@@ -206,11 +228,16 @@ def decide(payload: dict, work: Path | None = None) -> tuple[bool, str]:
             if _inside(target, jdir):
                 return True, "Read inside job dir"
             return False, "Read outside the current job dir is not allowed"
-        # Write/Edit: the applier's only output is result.json. Everything else in the job dir (packet.md,
-        # claim.json, presubmit.md, ...) and everything outside it, including the guard state, is denied.
+        # Write/Edit: the applier's outputs are result.json and page.txt (read_page text for `apply_tools fill-plan`,
+        # size-capped). Everything else in the job dir (packet.md, claim.json, presubmit.md, ...) and everything
+        # outside it, including the guard state, is denied.
         if _norm(target) == _norm(jdir / "result.json"):
             return True, f"{tool} of result.json"
-        return False, f"{tool} is limited to the job's result.json"
+        if _norm(target) == _norm(jdir / PAGE_FILE):
+            if len(str(inp.get("content", inp.get("new_string", "")))) > PAGE_MAX_CHARS:
+                return False, f"{PAGE_FILE} is limited to {PAGE_MAX_CHARS} characters"
+            return True, f"{tool} of {PAGE_FILE}"
+        return False, f"{tool} is limited to the job's result.json and {PAGE_FILE}"
     if tool.startswith(CHROME):
         return check_chrome(tool, inp, cur, jdir, work)
     if tool == "SubagentHandback":  # the final report back to the supervising session

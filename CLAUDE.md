@@ -36,7 +36,7 @@ create or edit `.claude/settings*.json`. On any validation error from a script: 
 - `config/search.yaml`: committed search terms, title filters, company tiers (loaded by `jobbot/config.py`); `docs/USER_GUIDE.md`
   (setup for new users), `docs/OPERATOR.md`; `.claude/skills/setup` (interactive onboarding). Resume variant names come from
   `candidate/variants.yaml` (`candidate.variant_keys()`; the first is the default).
-- `.claude/skills/rate-jobs`, `.claude/skills/tailor-resume`, `.claude/agents/job-scorer.md`: the rating loop.
+- `.claude/skills/rate-jobs`, `.claude/skills/tailor-resume`, `.claude/agents/job-scorer.md`, `.claude/agents/tailor.md` (one subagent per resume): the rating loop.
 - `.claude/skills/retailor`: re-tailor outdated resumes on demand. `.claude/skills/learn-form`: learn answers from a form the user filled by hand.
 - `.claude/skills/apply-batch`, `.claude/agents/applier.md`: the supervised apply session (interactive, `claude --chrome`;
   the applier stops before Submit and the user says go). See `scripts/README_apply.md`.

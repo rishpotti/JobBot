@@ -21,6 +21,8 @@ from scripts import find_emails, notify, runlock
 from scripts import rating_tools as rt
 from scripts import sheet as cli
 
+LOW_TAILOR = {**TARGETS, "min_fit_tailor": 6}  # these tests predate min_fit_tailor (default 8)
+
 REPO = Path(__file__).resolve().parent.parent
 
 
@@ -79,11 +81,11 @@ def test_tailor_plan_merges_backlog_after_chunk_rows_and_caps(tmp_path):
             p.write_bytes(b"%PDF")
             return p
 
-    res = rt.cmd_tailor_plan(work, 2, False, TARGETS, base_root=tmp_path, renderer=R(), text_fn=lambda p: "Python")
+    res = rt.cmd_tailor_plan(work, 2, False, LOW_TAILOR, base_root=tmp_path, renderer=R(), text_fn=lambda p: "Python")
     plan = rt.read_jsonl(work / "tailor_plan.jsonl")
     assert [p["job_key"] for p in plan] == ["c1", "b1"]  # chunk rows first, then backlog by priority, capped at 2
     assert res["from_backlog"] == 1
-    only = rt.cmd_tailor_plan(work, 5, False, TARGETS, base_root=tmp_path, renderer=R(), text_fn=lambda p: "Python",
+    only = rt.cmd_tailor_plan(work, 5, False, LOW_TAILOR, base_root=tmp_path, renderer=R(), text_fn=lambda p: "Python",
                               only=["b2"])
     assert only["rows"] == 1 and rt.read_jsonl(work / "tailor_plan.jsonl")[0]["job_key"] == "b2"
 
@@ -513,7 +515,9 @@ def test_skills_log_only_when_not_scheduled_and_use_the_marker():
     contacts = (REPO / ".claude" / "skills" / "find-contacts" / "SKILL.md").read_text(encoding="utf-8")
     assert contacts.count("--unless-scheduled") == 2
     apply_ = (REPO / ".claude" / "skills" / "apply-batch" / "SKILL.md").read_text(encoding="utf-8")
-    assert "sheet reclaim" in apply_ and "--exclude" in apply_
+    assert "reclaim" in apply_ and "--exclude" in apply_ and "session-start" in apply_
+    start = (REPO / "scripts" / "apply_start.py").read_text(encoding="utf-8")
+    assert "q.reclaim(" in start and "q.expire(" in start and "q.bank_sync(" in start
 
 
 # ── 12. dry claim ────────────────────────────────────────────────────────────
@@ -591,7 +595,7 @@ def test_backlog_adds_outdated_resumes_after_untailored_rows(tmp_path):
     sh.add("Jobs", **job("ok", status="ready", fit_score=9, priority=0.9, resume_file="resumes/new.pdf"))
     sh.add("Jobs", **job("appl", status="applied", fit_score=9, priority=0.9, resume_file="resumes/old.pdf"))
     out = tmp_path / "backlog.jsonl"
-    kw = {"targets": TARGETS, "guard": fake_guard, "sources_mtime": 2000.0, "root": tmp_path}
+    kw = {"targets": LOW_TAILOR, "guard": fake_guard, "sources_mtime": 2000.0, "root": tmp_path}
     q.export_tailor_backlog(sh, 10, out, False, **kw)
     keys = [json.loads(x)["job_key"] for x in out.read_text(encoding="utf-8").splitlines()]
     assert keys == ["fresh", "stale", "man", "gone"]  # never-tailored first, then outdated by priority

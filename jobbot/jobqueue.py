@@ -30,7 +30,7 @@ DEFAULTS = {
     "outreach_min_priority": 0.7, "pay_floor_usd": 110000, "pay_stretch_usd": 200000,
     "pay_floor_by_currency": {}, "pay_stretch_by_currency": {}, "regions": ["us"],
     "manual_top_n": 5, "manual_companies": [], "consulting_penalty": 0.15, "blocklist": [], "company_tiers": {},
-    "min_fit_ready": 6, "prescore_min": 0.15, "prescore_terms": [],
+    "min_fit_ready": 6, "min_fit_tailor": 8, "prescore_min": 0.15, "prescore_terms": [],
     "fresh_max_per_run": 10, "hot_min_fit": 7, "hot_max_age_hours": 48, "notify_max_per_run": 5,
     "action_cap": {"default": 40, "workday": 70},
     "audit_rate": 0.1, "timezone": "",   # "" = config.LOCAL_TZ (config/search.yaml)
@@ -533,6 +533,11 @@ def fit_floor(targets: dict) -> float:
     return float(targets.get("min_fit_ready", DEFAULTS["min_fit_ready"]) or 0)
 
 
+def tailor_floor(targets: dict) -> float:
+    """Lowest fit the automatic tailoring picks (`min_fit_tailor`); never below the ready line `min_fit_ready`."""
+    return max(float(targets.get("min_fit_tailor", DEFAULTS["min_fit_tailor"]) or 0), fit_floor(targets))
+
+
 def meets_fit_floor(row: dict, targets: dict) -> bool:
     """True when the row's fit_score is at least `min_fit_ready`; a row with no fit_score is not judged here."""
     fit = num(row.get("fit_score"))
@@ -578,28 +583,109 @@ OTHER_HEADING = re.compile(
     r"^(about|benefits|perks|compensation|salary|why|our |life at|location|equal|diversity|how to apply|"
     r"the team|company|who we are|what we offer|we offer|overview|summary)", re.I)
 
+# Boilerplate headings that mention "experience" ("Diverse Experiences") but hold no requirements.
+EXCLUDED_HEADING = re.compile(r"(divers|inclusi|equal|accommodat|belong|even if you do not meet|culture)", re.I)
+# Sections that state what the candidate must have; kept first so a cap cuts responsibilities before them.
+REQUIREMENT_HEADING = re.compile(
+    r"(requirement|qualification|what you.?ll (bring|need)|what we.?re looking for|you (have|bring)|about you|"
+    r"who you are|skills|experience|basic|preferred|minimum|must have|need)", re.I)
+_BULLET = re.compile(r"^\s*([-*•]\s+|\d+[.)]\s+)")
+_UNDERLINE = re.compile(r"^\s*[-=_*~#]{3,}\s*$")
+
+
+def _heading_text(line: str) -> str:
+    """The line without markdown heading decoration (`**`, `__`, leading `#`, trailing `:`)."""
+    s = line.strip()
+    s = re.sub(r"^#+\s*", "", s)
+    s = s.replace("**", "").replace("__", "").strip()
+    return s.rstrip(":").strip() if s.endswith(":") and len(s) > 1 else s
+
 
 def _is_heading(line: str) -> bool:
-    s = line.strip()
-    if not s or len(s) > 70 or s[0] in "-*•" or s.endswith((".", ",", ";")):
+    raw = line.strip()
+    if not raw or _UNDERLINE.match(raw) or _BULLET.match(raw):
         return False
-    return s.endswith(":") or bool(WANTED_HEADING.search(s) or OTHER_HEADING.search(s)) and len(s.split()) <= 7
+    s = _heading_text(raw)
+    if not s or len(s) > 70 or s.endswith((".", ",", ";")):
+        return False
+    return raw.rstrip("*_ ").endswith(":") or bool(
+        WANTED_HEADING.search(s) or OTHER_HEADING.search(s)) and len(s.split()) <= 7
 
 
 def trim_jd(text: str, cap: int = JD_CAP) -> str:
-    """Keeps requirements/qualifications/responsibilities sections; falls back to the opening."""
-    lines = (text or "").splitlines()
-    keep: list[str] = []
-    active = False
-    found = False
-    for line in lines:
+    """Keeps requirements/qualifications/responsibilities sections, requirement sections first (so the cap cuts
+    responsibilities before qualifications); falls back to the opening."""
+    sections: list[tuple[bool, list[str]]] = []  # (is requirement section, lines)
+    cur: list[str] | None = None
+    for line in (text or "").splitlines():
+        if _UNDERLINE.match(line.strip()):
+            continue
         if _is_heading(line):
-            active = bool(WANTED_HEADING.search(line))
-            found = found or active
-        if active and line.strip():
-            keep.append(line.strip())
-    out = "\n".join(keep) if found else re.sub(r"\n{2,}", "\n", (text or "").strip())
-    return out[:cap]
+            h = _heading_text(line)
+            if WANTED_HEADING.search(h) and not EXCLUDED_HEADING.search(h):
+                cur = [line.strip()]
+                sections.append((bool(REQUIREMENT_HEADING.search(h)), cur))
+            else:
+                cur = None
+            continue
+        if cur is not None and line.strip():
+            cur.append(line.strip())
+    if not sections:
+        return re.sub(r"\n{2,}", "\n", (text or "").strip())[:cap]
+    ordered = [s for s in sections if s[0]] + [s for s in sections if not s[0]]
+    return "\n".join("\n".join(lines) for _, lines in ordered)[:cap]
+
+
+# ── experience requirements (from the FULL description, whatever trim_jd keeps) ──
+
+_NUM_WORDS = "one|two|three|four|five|six|seven|eight|nine|ten"
+YEARS_RE = re.compile(
+    rf"\b(?:\d{{1,2}}|{_NUM_WORDS})\s*(?:\+|\s*(?:-|–|—|to)\s*(?:\d{{1,2}}|{_NUM_WORDS})\s*\+?)?\s*(?:years?|yrs?)\b",
+    re.I)
+EXPERIENCE_CONTEXT = re.compile(
+    r"(experience|experienced|working|work\b|professional|expertise|background|hands-on|proficien|knowledge|"
+    r"industry|development|engineering|track record)", re.I)
+# Company history and other non-requirements that mention years ("we have 25 years of experience", "18 years of age").
+NOT_A_REQUIREMENT = re.compile(
+    r"(years? ago|years? of age|first \w+ years|stayed for|"
+    r"\b(we|our|we've|we\u2019ve|we're|us)\b(?!.*\b(you|candidate|must|required|minimum)\b))", re.I)
+PREFERRED_HEADING = re.compile(r"(preferred|nice to have|bonus|a plus|desired)", re.I)
+EXPERIENCE_REQS_CAP = 400
+
+
+def extract_experience_reqs(text: str, cap: int = EXPERIENCE_REQS_CAP) -> list[str]:
+    """Short sentences from the full posting that state years of experience ("3+ years of ...", "minimum of 4
+    years", "3-5 years"), each tagged `(preferred)` when it sits under a preferred/nice-to-have heading. Total
+    length is capped; company-history years ("for 25 years", "years ago") are ignored."""
+    out: list[str] = []
+    total = 0
+    preferred = False
+    for line in (text or "").splitlines():
+        if _UNDERLINE.match(line.strip()):
+            continue
+        if _is_heading(line):
+            preferred = bool(PREFERRED_HEADING.search(_heading_text(line)))
+            continue
+        body = _BULLET.sub("", line.strip()).replace("**", "").replace("__", "")
+        for sent in re.split(r"(?<=[.;!?])\s+", body):
+            if not YEARS_RE.search(sent) or not EXPERIENCE_CONTEXT.search(sent) or NOT_A_REQUIREMENT.search(sent):
+                continue
+            sent = sent.strip()
+            if len(sent) > 160:
+                m = YEARS_RE.search(sent)
+                start = max(0, m.start() - 60)
+                if start:  # begin at a word boundary
+                    start = sent.find(" ", start) + 1 or start
+                sent = sent[start:start + 160].strip()
+            if preferred or PREFERRED_HEADING.search(sent):
+                sent = "(preferred) " + sent
+            if sent in out:
+                continue
+            if total + len(sent) > cap:
+                return out
+            out.append(sent)
+            total += len(sent)
+    return out
 
 
 # ── export-new ───────────────────────────────────────────────────────────────
@@ -762,6 +848,7 @@ def export_new(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = 
             "salary_max": num(r["salary_max"]), "salary_currency": r["salary_currency"], "flags": r["flags"],
             "guard": g.get("verdict_line", ""), "keyword_score": round(r["_kw"], 3),
             "description": trim_jd(g.get("clean_text", ""), JD_CAP),
+            "experience_reqs": extract_experience_reqs(g.get("clean_text", "")),
             **({"visa": r["_visa"]} if r.get("_visa") else {}),
         })
     # The file is local scratch, so a dry run writes it too; only Sheet writes are suppressed.
@@ -817,18 +904,19 @@ STALE_RETAILOR_FROM = ("ready", "manual")
 def export_tailor_backlog(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = None, guard=None,
                           hot_only: bool = False, include_stale: bool = True, job_keys: list[str] | None = None,
                           sources_mtime: float | None = None, root: Path = REPO_ROOT) -> dict:
-    """Rated rows that never got a resume (fit >= min_fit_ready, not disqualified, no resume_file), best priority
+    """Rated rows that never got a resume (fit >= min_fit_tailor, not disqualified, no resume_file), best priority
     first; then (`include_stale`) ready/manual rows whose resume is older than resume_master/supplement/variants, so
     a resume-source change is re-tailored over the following runs. `job_keys`: only these rows (a stale or untailored
-    one), for a re-tailor on demand. Rows are written to `out` in the shape `rating_tools tailor-plan` merges with
-    a chunk's own rows. The rating
-    fields come from the Sheet; best_variant is the `variant=` note `finalize` wrote into fit_notes. The posting text
+    one), for a re-tailor on demand: those rows skip the fit floor (`explicit`), and a rated, never-tailored one is
+    a hand pick (`manual_pick`): it ends as `manual`, even below min_fit_tailor. Rows are written to `out` in the shape
+    `rating_tools tailor-plan` merges with a chunk's own rows. The rating fields come from the Sheet;
+    best_variant is the `variant=` note `finalize` wrote into fit_notes. The posting text
     is re-screened by the guard like export_new (a row the guard cannot screen is held back). `hot_only`: just rows
     with a hot stamp (fresh runs). The file is local scratch, so a dry run writes it too."""
     targets = targets or get_targets()
     guard = guard or get_guard()
     jobs = need_tab(sh, "Jobs")
-    floor = fit_floor(targets)
+    floor = tailor_floor(targets)
     if include_stale or job_keys:
         mtime = resume_sources_mtime() if sources_mtime is None else sources_mtime
     else:
@@ -845,7 +933,7 @@ def export_tailor_backlog(sh, max_n: int, out: Path, dry_run: bool, targets: dic
         if not (fresh or stale):
             continue
         fit = num(r.get("fit_score"))
-        if fit is None or fit < floor or "DQ:" in str(r.get("fit_notes", "")):
+        if fit is None or (wanted is None and fit < floor) or "DQ:" in str(r.get("fit_notes", "")):
             continue
         if hot_only and not str(r.get("hot", "")).strip():
             continue
@@ -873,6 +961,10 @@ def export_tailor_backlog(sh, max_n: int, out: Path, dry_run: bool, targets: dic
             "best_variant": m.group(1) if m else _default_variant(), "reason": notes.split(" | ")[0] if notes else "",
             "priority": _prio(r), "disqualified": False, "hot": bool(str(r.get("hot", "")).strip()),
         })
+        if wanted is not None:
+            records[-1]["explicit"] = True
+            if fresh:
+                records[-1]["manual_pick"] = True
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in records), encoding="utf-8")
     return {"exported": records, "candidates": len(cands), "held_guard_failed": held}
@@ -1005,6 +1097,8 @@ def import_ratings(sh, path: Path, dry_run: bool, targets: dict | None = None) -
         jobs.set(row, "priority", priority(fit, row, targets))
         if "rated_at" in jobs.index:
             jobs.set(row, "rated_at", iso(now()))
+        if status == "ready" and rec.get("manual_pick"):
+            status = "manual"  # a hand-picked tailor (dashboard): the user applies by hand, whatever the fit
         if status == "ready" and fit < fit_floor(targets):
             status = "rated"  # below min_fit_ready: never ready, never tailored or referral-tagged as a candidate
         if current == "manual" and status == "ready":

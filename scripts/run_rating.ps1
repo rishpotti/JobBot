@@ -12,6 +12,9 @@
   1 for -Dry (a dry chunk writes nothing, so repeating would re-rate the same rows) and for -Fresh.
   Live runs first fill missing posting text (`scripts.backfill_text`, --max 150 daily / 25 fresh; skipped while paused).
   Skipped entirely, or stopped between chunks, while paused: `python -m scripts.pause on [--hours N] [--now]`.
+.PARAMETER MinFreshRows
+  Fresh runs only: skip the run (no claude, no cost) when the pre-check finds fewer than this many new rows to rate
+  (default 3) and no hot rated row is waiting for a resume. Daily runs ignore it.
 .PARAMETER CandidateDir
   Folder with the candidate files; exported as JOBBOT_CANDIDATE_DIR (default: <repo>\candidate).
 .PARAMETER ClaudePath
@@ -21,6 +24,7 @@ param(
     [switch]$Dry,
     [switch]$Fresh,
     [int]$MaxChunks = 0,
+    [int]$MinFreshRows = 3,
     [string]$CandidateDir = "",
     [string]$ClaudePath = ""
 )
@@ -155,6 +159,11 @@ if ($LASTEXITCODE -eq 0 -and $backlogOut -match 'backlog (\d+) rows') {
 }
 Write-Log "pre-check: $probeN rows to rate, $backlogN rated rows waiting for a resume"
 if ($probeN -eq 0 -and $backlogN -le 0) { Write-Log "stopping before chunk ${chunk}: nothing to rate"; break }
+# Fresh runs are small and mostly fixed cost: with too few new rows and no hot row waiting for a resume, wait for the next one.
+if ($Fresh -and $probeN -ge 0 -and $probeN -lt $MinFreshRows -and $backlogN -le 0) {
+    Write-Log "stopping before chunk ${chunk}: only $probeN new rows (fewer than $MinFreshRows) and no hot row waiting for a resume"
+    break
+}
 # A chunk that leaves the same backlog behind made no progress (e.g. its rows cannot be tailored): do not loop on it.
 $tinyNew = ($probeN -le 0 -or ($probeN -gt 0 -and $probeN -lt $MinChunkRows))
 if ($chunk -gt 1 -and $tinyNew) {

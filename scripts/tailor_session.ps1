@@ -1,0 +1,52 @@
+<#
+.SYNOPSIS
+  Start a /retailor session in Claude Code for the given jobs (the dashboard's "Tailor selected" button runs this in a
+  new terminal). Never-tailored rated rows end as `manual`: you apply by hand and apply sessions skip them.
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File scripts\tailor_session.ps1 -Job "ashby:abc...,lever:def..." [-Dry]
+#>
+param(
+    [Parameter(Mandatory = $true)][string]$Job,
+    [switch]$Dry,
+    [string]$ClaudePath = ""
+)
+
+$ErrorActionPreference = 'Stop'
+# The window has no -NoExit, so show a startup error before it closes.
+trap { Write-Host $_ -ForegroundColor Red; Read-Host 'Press Enter to close'; exit 1 }
+$Repo = Split-Path -Parent $PSScriptRoot
+Set-Location $Repo
+$env:PYTHONUTF8 = '1'
+$tectonicDir = Join-Path $HOME '.jobbot\bin'   # render_resume compiles with tectonic
+if (Test-Path $tectonicDir) { $env:PATH = "$tectonicDir;$env:PATH" }
+if (-not $ClaudePath) { $ClaudePath = (Get-Command claude -ErrorAction Stop).Source }
+
+$keys = @($Job -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if ($keys.Count -lt 1 -or $keys.Count -gt 25) { throw "give 1 to 25 job keys" }
+foreach ($k in $keys) { if ($k -notmatch '^[A-Za-z0-9:._-]{1,120}$') { throw "bad job key: $k" } }
+$prompt = "/retailor " + ($keys -join ' ')
+if ($Dry) { $prompt += " dry" }
+
+# Keep in sync with the allowed-tools of .claude/skills/retailor and tailor-resume (no settings files are edited).
+$Allowed = @(
+    'Read', 'Write(/work/**)', 'Edit(/work/**)', 'Agent', 'Skill',
+    'Bash(python -m scripts.runlock status*)', 'Bash(python -m scripts.rating_tools *)',
+    'Bash(python -m scripts.sheet export-tailor-backlog *)', 'Bash(python -m scripts.sheet import-ratings *)',
+    'Bash(python -m scripts.render_resume *)', 'Bash(python -m scripts.coverage *)',
+    'PowerShell(python -m scripts.runlock status*)', 'PowerShell(python -m scripts.rating_tools *)',
+    'PowerShell(python -m scripts.sheet export-tailor-backlog *)', 'PowerShell(python -m scripts.sheet import-ratings *)',
+    'PowerShell(python -m scripts.render_resume *)', 'PowerShell(python -m scripts.coverage *)'
+) -join ','
+
+Write-Host "Tailor session for $($keys.Count) job(s): each ends as manual (you apply by hand). Type /exit when it reports RETAILOR: ok." -ForegroundColor Cyan
+Write-Host "Starting: claude `"$prompt`""
+$log = Join-Path $Repo 'logs\dashboard_actions.jsonl'
+New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
+$entry = @{ ts = (Get-Date).ToUniversalTime().ToString('s') + 'Z'; action = 'tailor_session'; n = $keys.Count
+            dry = [bool]$Dry } | ConvertTo-Json -Compress
+[IO.File]::AppendAllText($log, $entry + "`n", (New-Object Text.UTF8Encoding($false)))
+# The prompt goes first: --allowedTools takes a list and would swallow a prompt placed after it.
+& $ClaudePath $prompt --model sonnet --permission-mode default --allowedTools $Allowed
+$code = $LASTEXITCODE
+if ($code) { Write-Host "claude exited with code $code." -ForegroundColor Yellow; Read-Host 'Press Enter to close' }

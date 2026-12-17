@@ -280,7 +280,9 @@ def test_applier_never_creates_workday_accounts():
     assert "generate" not in text.split("## Accounts and sign-in", 1)[1].lower()
     assert "--created" not in text
     batch = skill_path("apply-batch").read_text(encoding="utf-8")
-    assert "--skip-without-account" in batch and "account needed" in batch and "Account site: X" in batch
+    assert "session-start" in batch and "account exists" in batch
+    start = (ROOT / "scripts" / "apply_start.py").read_text(encoding="utf-8")
+    assert "skip_without_account=key is None" in start and "account needed" in start
 
 
 @pytest.mark.parametrize("flag", ["--skip-without-account", "--skip-workday-without-account"])

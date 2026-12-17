@@ -14,6 +14,10 @@ Deterministic glue for the supervised /apply-batch session. No LLM calls; the ap
     python -m scripts.apply_tools account-wall PACKET_DIR_OR_KEY URL [--dry-run]
     python -m scripts.apply_tools efficiency [--days 14] [--out work/apply/efficiency.md] [--dry-run]
     python -m scripts.apply_tools accounts-needed [--json]               (alias: workday-accounts-needed)
+    python -m scripts.apply_tools session-start [--next] [--ats X] [--job KEY[,KEY]] [--exclude KEY ...] [--dry-run]
+    python -m scripts.apply_tools preflight PACKET_DIR_OR_KEY [--add-questions] [--dry-run]
+    python -m scripts.apply_tools fill-plan PACKET_DIR_OR_KEY            (reads page.txt in the job dir)
+    python -m scripts.apply_tools submit-blocked JOB_KEY [--clear]       (dashboard: "click Submit in the open tab")
 
 Files: work/apply/<safe_key>/{claim.json, packet.md, result.json, presubmit.md}; records go to
 applications/<safe_key>.md (work/applications_dry/ with --dry-run).
@@ -34,7 +38,7 @@ import random
 import re
 import sys
 import urllib.parse
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -71,10 +75,16 @@ SOURCES = ("profile", "answer_bank", "user", "rish", "resume", "generated")
 USER_SOURCES = ("user", "rish")
 RESULT_KEYS = {"job_key", "status", "company", "title", "url", "ats", "resume", "cover_letter", "fields",
                "free_text", "questions_added", "confirmation", "reason", "actions", "submitted_at",
-               "auto_submitted", "submit_tab_id", "submit_ref"}
+               "auto_submitted", "submit_tab_id", "submit_ref", "progress"}
 PRESUBMIT_MAX_LINES = 40
 MAX_ACTIONS = 40
 ACTION_CAPS = {"default": MAX_ACTIONS, "workday": 70}
+SCREENSHOT_BUDGETS = {"default": 8, "workday": 15}  # per job; targets.yaml screenshot_budget overrides
+PROGRESS_FILE = "progress.json"
+PROGRESS_MAX_AGE = timedelta(days=2)
+PROGRESS_MAX_PAGES = 12
+PLAYBOOK_DIR = "docs/playbooks"
+BLOCKED_FILE = "submit_blocked.json"  # the Submit click was refused: the user must click it in the open tab
 ACCOUNTS_LEDGER = "accounts.jsonl"
 LEGACY_LEDGER = "workday_accounts.jsonl"
 WALLS_FILE = "account_walls.jsonl"
@@ -410,6 +420,16 @@ def action_cap(targets: dict, ats: str) -> int:
     return int(cap) if isinstance(cap, (int, float)) and not isinstance(cap, bool) and cap > 0 else MAX_ACTIONS
 
 
+def screenshot_budget(targets: dict, ats: str) -> int:
+    """Screenshots the applier may take for one job (the guard enforces it): targets.yaml screenshot_budget
+    {default: 8, workday: 15}."""
+    raw = targets.get("screenshot_budget")
+    caps = {**SCREENSHOT_BUDGETS, **{str(k).lower(): v for k, v in (raw if isinstance(raw, dict) else {}).items()}}
+    cap = caps.get(str(ats).strip().lower(), caps["default"])
+    ok = isinstance(cap, (int, float)) and not isinstance(cap, bool) and cap > 0
+    return int(cap) if ok else SCREENSHOT_BUDGETS["default"]
+
+
 # ── prepare ──────────────────────────────────────────────────────────────────
 
 def _regions(claim: dict, profile: dict | None = None) -> list[str]:
@@ -462,7 +482,7 @@ def work_history(roles: list[dict], descriptions: dict | None = None) -> list[st
     return out
 
 
-FORM_SKILLS_MAX = 10  # a Workday skill takes 2-3 actions
+FORM_SKILLS_MAX = 5  # skip the Skills box unless it is required, then at most 5 (a Workday skill takes 2-3 actions)
 
 
 def pick_form_skills(skills: list[str], claim: dict, n: int = FORM_SKILLS_MAX) -> list[str]:
@@ -522,9 +542,100 @@ def form_facts(profile: dict, regions: list[str]) -> list[str]:
     return [one_line(f) for f in facts]
 
 
+def load_playbook(ats: str, root: Path = ROOT) -> str:
+    """docs/playbooks/<ats>.md (only Workday has one): inlined into that ATS's packets only."""
+    name = re.sub(r"[^a-z0-9_-]", "", str(ats).strip().lower())
+    f = Path(root) / PLAYBOOK_DIR / f"{name}.md" if name else None
+    try:
+        return f.read_text(encoding="utf-8").strip() if f and f.is_file() else ""
+    except OSError:
+        return ""
+
+
+def completeness_warnings(profile: dict, roles: list[dict], ats: str) -> list[str]:
+    """Prepare-time checklist: what a Workday application page asks for that the packet cannot answer. Warnings only
+    (nothing is invented): the user adds the missing fact to profile.yaml / resume_master.yaml before dispatch."""
+    if str(ats).strip().lower() != "workday":
+        return []
+    out = []
+    addr = profile.get("address") or {}
+    missing = [lbl for lbl, k in (("street", "street"), ("city", "city"), ("state", "state"), ("postal code", "zip"))
+               if not str(addr.get(k) or "").strip()]
+    if missing:
+        out.append(f"packet lacks address: {', '.join(missing)} (profile.yaml address)")
+    if not str(profile.get("phone") or "").strip():
+        out.append("packet lacks phone (profile.yaml phone)")
+    if not roles:
+        out.append("packet lacks work experience blocks (resume_master.yaml roles)")
+    if not profile.get("education"):
+        out.append("packet lacks education (profile.yaml education)")
+    if not profile.get("languages"):
+        out.append("packet lacks languages (profile.yaml languages)")
+    approvals = " ".join(str(x) for x in profile.get("standing_approvals") or [])
+    if not re.search(r"terms|attest|certif|consent|acknowledg", approvals, re.I):
+        out.append("packet lacks a standing approval for the application's terms / voluntary disclosures consent "
+                   "(profile.yaml standing_approvals)")
+    if not profile.get("form_skills"):
+        out.append("packet lacks form_skills (only matters when a Skills box is required)")
+    return out
+
+
+def carry_progress(out: Path, job_key: str, resume_path: Path, now: datetime | None = None) -> list[str]:
+    """Workday (and any multi-page form) restart: the pages the previous attempt for THIS job recorded as saved, from
+    its result.json `progress` (or the progress.json an earlier prepare kept). Ignored when it belongs to another
+    job, another resume file or version (a re-tailor), is older than 2 days, or the job was applied. Writes
+    progress.json, outside the applier's reach (it may write only result.json and page.txt). Returns the pages."""
+    now = now or q.now()
+    resume_sig = resume_signature(resume_path)
+    try:
+        resume_at = datetime.fromtimestamp(Path(resume_path).stat().st_mtime, UTC)
+    except OSError:
+        resume_at = now
+    old = _read_opt(out / PROGRESS_FILE)
+    res = _read_opt(out / "result.json")
+    try:
+        res_at = datetime.fromtimestamp((out / "result.json").stat().st_mtime, UTC)
+    except OSError:
+        res_at = now
+
+    def pages_of(raw) -> list[str]:
+        return [one_line(x, 60) for x in raw if isinstance(x, str) and x.strip()][:PROGRESS_MAX_PAGES] \
+            if isinstance(raw, list) else []
+
+    def fresh(rec: dict) -> bool:
+        ts = q.parse_ts(rec.get("saved_at"))
+        return bool(rec.get("job_key") == job_key and rec.get("resume") == resume_sig and ts is not None
+                    and timedelta(0) <= now - ts <= PROGRESS_MAX_AGE)
+
+    keep = pages_of(old.get("pages")) if fresh(old) else []
+    saved_at = old.get("saved_at") if keep else None
+    new = pages_of(res.get("progress")) if (res.get("job_key") == job_key and res.get("status") != "applied") else []
+    # pages recorded before the resume file was last rewritten (a re-tailor) belong to the old resume: ignored
+    if new and now - res_at <= PROGRESS_MAX_AGE and res_at >= resume_at:
+        keep = keep + [p for p in new if p not in keep]
+        saved_at = q.iso(res_at)
+    keep = keep[:PROGRESS_MAX_PAGES]
+    path = out / PROGRESS_FILE
+    if keep and saved_at:
+        path.write_text(json.dumps({"job_key": job_key, "pages": keep, "saved_at": saved_at, "resume": resume_sig},
+                                   ensure_ascii=False, indent=2), encoding="utf-8")
+    else:
+        path.unlink(missing_ok=True)
+        keep = []
+    return keep
+
+
+def resume_signature(resume_path: Path) -> str:
+    try:
+        return f"{Path(resume_path).resolve()}|{int(Path(resume_path).stat().st_mtime)}"
+    except OSError:
+        return str(resume_path)
+
+
 def build_packet(claim: dict, profile: dict, bank: str, resume: Path, cover: Path | None, dry: bool,
                  auto_submit: bool, cap: int = MAX_ACTIONS, tenant_line: str = "",
-                 roles: list[dict] | None = None) -> str:
+                 roles: list[dict] | None = None, playbook: str = "", progress: list[str] | None = None,
+                 shots: int = SCREENSHOT_BUDGETS["default"]) -> str:
     regions = _regions(claim, profile)
     L = ["# Apply packet", "", "## Job",
          f"- Job key (copy exactly into result.json and APPLY_RESULT): {one_line(claim.get('job_key'))}",
@@ -540,19 +651,28 @@ def build_packet(claim: dict, profile: dict, bank: str, resume: Path, cover: Pat
          f"- Resume (absolute, upload this): {resume}",
          f"- Cover letter: {cover if cover else 'none'}", "",
          "## Mode", f"- Mode: {'dry (never click Submit)' if dry else 'live'}",
-         f"- auto_submit: {'true' if auto_submit else 'false'}", f"- Action cap: {cap}", "",
+         f"- auto_submit: {'true' if auto_submit else 'false'}", f"- Action cap: {cap}",
+         f"- Screenshot budget: {shots} (the guard blocks more; use find or read_page)", "",
          "## Allowed domains (check-url enforces this)"]
     L += [f"- {d}" for d in allowed_domains(str(claim.get("url", "")), str(claim.get("ats", "")))]
     L += ["", "## Form facts"] + [f"- {f}" for f in form_facts(profile, regions)]
     skills = pick_form_skills([one_line(x) for x in profile.get("form_skills") or [] if str(x).strip()], claim)
     if skills:
-        L += ["", "## Skills (a \"Skills\" field: add these, in this order, picking the exact or closest same-meaning "
-              "option; skip any with no match; add no others. Workday: only when its Skills box is required, then "
-              "the first 5)", "", ", ".join(skills)]
+        L += ["", "## Skills (skip the Skills field unless it is REQUIRED; then add at most these "
+              f"{FORM_SKILLS_MAX}, in this order, each the exact or closest same-meaning option, skipping any with no "
+              "match; add no others)", "", ", ".join(skills)]
     history = work_history(roles or [], profile.get("role_descriptions") or {})
     if history:
         L += ["", "## Work experience (a \"My Experience\" page: add one entry per block, fields in this order)", ""]
         L += history
+    if progress:
+        L += ["", "## Previous attempt (resume here)", "",
+              f"- Pages the previous attempt for this same job recorded as saved: {', '.join(progress)}",
+              "- Go to the first page NOT listed. Confirm the last listed page with one read_page; do not re-enter "
+              "saved pages or entries. Fix only what is visibly missing. Keep `progress` in result.json "
+              "(every page saved so far)."]
+    if playbook:
+        L += ["", "## Playbook", "", playbook]
     L += ["", "## Approved answers (answer_bank.md)", "", bank.strip(), ""]
     return "\n".join(L)
 
@@ -591,6 +711,7 @@ def cmd_prepare(claim_path: Path, work: Path, root: Path, dry: bool, allow_examp
             auto = False
             print(f"auto-submit not eligible yet for {ats}", file=sys.stderr)
     cap = action_cap(targets, ats)
+    shots = screenshot_budget(targets, ats)
     claim_url = str(claim.get("url", ""))
     site = resolve_site(claim_url, ats, account_walls(work))
     if site:
@@ -602,19 +723,26 @@ def cmd_prepare(claim_path: Path, work: Path, root: Path, dry: bool, allow_examp
         tenant_line = "- Account site: n/a (account: not needed)"
     out = apply_dir(work, claim["job_key"])
     out.mkdir(parents=True, exist_ok=True)
-    for stale in ("actions.count", "go.ok", "result.json", "presubmit.md"):  # a new attempt starts from zero
+    progress = carry_progress(out, str(claim["job_key"]), resume_path)  # before result.json is cleared
+    # a new attempt starts from zero
+    for stale in ("actions.count", "go.ok", "result.json", "presubmit.md", "page.txt"):
         (out / stale).unlink(missing_ok=True)
     reset_guard(work, out.name)  # go gate and action counter live in work/apply/.guard/, out of the applier's reach
     (out / "claim.json").write_text(json.dumps(claim, ensure_ascii=False, indent=2), encoding="utf-8")
     packet = out / "packet.md"
-    packet.write_text(build_packet(claim, profile, bank, resume_path, cover, dry, auto, cap, tenant_line, roles),
-                      encoding="utf-8")
+    packet.write_text(build_packet(claim, profile, bank, resume_path, cover, dry, auto, cap, tenant_line, roles,
+                                   load_playbook(ats, root), progress, shots), encoding="utf-8")
+    warnings = completeness_warnings(profile, roles, ats)
+    for w in warnings:
+        print(f"warning: {w}", file=sys.stderr)
     current = {"job_key": claim["job_key"], "dir": posix_rel(out, root), "resume": str(Path(resume_path).resolve()),
                "cover": str(Path(cover).resolve()) if cover else "", "job_url": str(claim.get("url", "")),
-               "ats": ats, "action_cap": cap, "mode": "dry" if dry else "live", "auto_submit": auto}
+               "ats": ats, "action_cap": cap, "screenshot_budget": shots, "mode": "dry" if dry else "live",
+               "auto_submit": auto}
     session_file(work, "current.json").write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"job_key": claim["job_key"], "packet": posix_rel(packet, root), "resume": str(resume_path),
-            "auto_submit": auto, "action_cap": cap, "dir": posix_rel(out, root)}
+            "auto_submit": auto, "action_cap": cap, "dir": posix_rel(out, root), "progress": progress,
+            "warnings": warnings}
 
 
 # ── check-url ────────────────────────────────────────────────────────────────
@@ -675,6 +803,10 @@ def validate_result(data) -> dict:
     if not isinstance(qa, list) or not all(isinstance(x, str) for x in qa):
         raise ToolError("questions_added must be a list of strings")
     out["questions_added"] = [x.strip() for x in qa if x.strip()]
+    prog = data.get("progress", [])
+    if not isinstance(prog, list) or not all(isinstance(x, str) for x in prog):
+        raise ToolError("progress must be a list of page names")
+    out["progress"] = [x.strip() for x in prog if x.strip()][:PROGRESS_MAX_PAGES]
     return out
 
 
@@ -721,6 +853,10 @@ def cmd_record(result_path: Path, work: Path, apps_dir: Path, dry: bool, force: 
         raise ToolError(f"{dest} already records an applied job; use --force to overwrite")
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest.write_text(render_record(res), encoding="utf-8")
+    if res["status"] == "applied" and not dry:
+        (apply_dir(work, res["job_key"]) / PROGRESS_FILE).unlink(missing_ok=True)  # nothing left to resume
+    if not dry:
+        (apply_dir(work, res["job_key"]) / BLOCKED_FILE).unlink(missing_ok=True)
     return dest
 
 
@@ -1014,6 +1150,36 @@ def cmd_approve(work: Path, job_key: str, kind: str) -> str:
     if not record_go(work, d.name, kind):
         raise ToolError(f"nothing is waiting for approval for {job_key}: the applier has not run presubmit yet")
     return f"{kind} recorded for {job_key}: the applier may click again"
+
+
+def cmd_submit_blocked(work: Path, job_key: str, clear: bool = False) -> str:
+    """Marks a job whose Submit click was refused by a permission check (the user clicks it in the open tab); the
+    dashboard shows it. `record` clears the mark; so does --clear."""
+    d = apply_dir(work, job_key)
+    f = d / BLOCKED_FILE
+    if clear:
+        f.unlink(missing_ok=True)
+        return f"cleared submit-blocked mark for {job_key}"
+    res, claim = _read_opt(d / "result.json"), _read_opt(d / "claim.json")
+    if not d.is_dir() or not (res or claim):
+        raise ToolError(f"no apply directory for {job_key} under {d.parent}")
+    rec = {"job_key": job_key, "company": one_line(res.get("company") or claim.get("company"), 80),
+           "title": one_line(res.get("title") or claim.get("title"), 80), "at": q.iso(q.now())}
+    f.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+    return f"submit blocked for {job_key}: the user clicks Submit in the open tab"
+
+
+def submit_blocked_jobs(work: Path) -> list[dict]:
+    """Jobs currently marked submit-blocked (for the dashboard); never raises."""
+    out = []
+    try:
+        for f in sorted((work / "apply").glob(f"*/{BLOCKED_FILE}")):
+            rec = _read_opt(f)
+            if rec.get("job_key"):
+                out.append(rec)
+    except OSError:
+        pass
+    return out
 
 
 def cmd_session_done(work: Path) -> str:
@@ -1378,6 +1544,26 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("target", help="packet dir or job_key")
     sp.add_argument("url")
     sp.add_argument("--dry-run", action="store_true")
+    sp = sub.add_parser("session-start", help="housekeeping + claim + alive + resume-check + account check + prepare "
+                                              "+ preflight for ONE job, as one JSON line")
+    sp.add_argument("--next", action="store_true", help="a later job in the same session: skip the housekeeping")
+    sp.add_argument("--ats")
+    sp.add_argument("--job", action="append", metavar="KEY[,KEY]", help="claim these job keys in order")
+    sp.add_argument("--exclude", nargs="*", default=[], metavar="JOB_KEY", help="never claim these (dry runs)")
+    sp.add_argument("--allow-example", action="store_true", help="allow the example candidate (dry runs only)")
+    sp.add_argument("--no-preflight", action="store_true")
+    sp.add_argument("--dry-run", action="store_true")
+    sp = sub.add_parser("preflight", help="list the required questions of a Greenhouse/Lever/Ashby form that the "
+                                          "packet cannot answer (public endpoints, no browser)")
+    sp.add_argument("target", help="packet dir or job_key (after prepare)")
+    sp.add_argument("--add-questions", action="store_true", help="add the gaps to the Questions tab")
+    sp.add_argument("--dry-run", action="store_true")
+    sp = sub.add_parser("submit-blocked", help="mark that the Submit click was refused (dashboard shows it)")
+    sp.add_argument("job_key")
+    sp.add_argument("--clear", action="store_true")
+    sp.add_argument("--dry-run", action="store_true", help="accepted for symmetry; writes only a marker file")
+    sp = sub.add_parser("fill-plan", help="map the packet's Form facts onto the fields of page.txt (advisory)")
+    sp.add_argument("target", help="packet dir or job_key")
     sp = sub.add_parser("accounts-needed", aliases=["workday-accounts-needed"])
     sp.add_argument("--json", action="store_true")
     sp.add_argument("--dry-run", action="store_true", help="accepted for symmetry; this command is read-only")
@@ -1401,8 +1587,58 @@ def _targets() -> dict:
         return {}
 
 
+def _job_dir(target: str, work: Path) -> Path:
+    d = Path(target)
+    if not d.is_dir():
+        named = work / "apply" / target
+        d = named if (named / "claim.json").is_file() else apply_dir(work, target)
+    if not (d / "claim.json").is_file():
+        raise ToolError(f"{d / 'claim.json'} not found; run prepare first")
+    return d
+
+
+def cmd_fill_plan(target: str, work: Path) -> str:
+    from scripts.apply_forms import build_plan, render_plan
+
+    d = _job_dir(target, work)
+    page = d / "page.txt"
+    if not page.is_file():
+        raise ToolError(f"{page} not found: Write the read_page (interactive) text there first")
+    packet = parse_packet((d / "packet.md").read_text(encoding="utf-8"))
+    plan = build_plan(page.read_text(encoding="utf-8", errors="replace"), (d / "packet.md").read_text(encoding="utf-8"),
+                      packet["resume"], packet["cover"])
+    return render_plan(plan, d.name)
+
+
+def cmd_preflight(target: str, work: Path, add_questions: bool, dry: bool, fetch=None) -> dict:
+    from scripts.apply_preflight import run_preflight
+
+    d = _job_dir(target, work)
+    claim = _read_json(d / "claim.json", "claim file")
+    report = run_preflight(claim, (d / "packet.md").read_text(encoding="utf-8"), "", fetch)
+    if report["status"] == "gaps" and add_questions and not dry:
+        sh = _open_sheet()
+        for g in report["gaps"]:
+            q.add_question(sh, str(claim["job_key"]), g["label"], g["type"], " | ".join(g["options"]), False)
+        report["questions_added"] = len(report["gaps"])
+    return report
+
+
 def run(args) -> int:
     work, cmd = args.work_dir, args.cmd
+    if cmd == "session-start":
+        from scripts.apply_start import run_session_start
+
+        return run_session_start(args, work)
+    if cmd == "submit-blocked":
+        print("[dry-run] nothing written" if args.dry_run else cmd_submit_blocked(work, args.job_key, args.clear))
+        return 0
+    if cmd == "fill-plan":
+        print(cmd_fill_plan(args.target, work), end="")
+        return 0
+    if cmd == "preflight":
+        print(json.dumps(cmd_preflight(args.target, work, args.add_questions, args.dry_run), ensure_ascii=False))
+        return 0
     if cmd == "prepare":
         rep = cmd_prepare(args.claim, work, work.parent, args.dry_run, args.allow_example, args.resume)
         print(json.dumps(rep, ensure_ascii=False))
