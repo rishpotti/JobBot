@@ -109,6 +109,12 @@ UKG, Dayforce, ADP, Eightfold, big-tech career sites, ...).
   site id and records it so the user gets asked for that account), then stop `needs_human`, reason `account needed: <printed id>`.
   The same applies when the packet says `exists` but the wall is a different host: run `account-wall` for that URL.
 - A CAPTCHA or "verify you're human" is never an account wall: stop `needs_human` as for any CAPTCHA.
+- Third-party sign-in buttons (Workday and others: "Sign in with Google", "Continue with Google", "Apply with LinkedIn"):
+  Google signs in AT ONCE from the browser's Google session: no account picker, no password, the form just moves on. So
+  click Google only when the packet says account `exists`; then do not look for a picker or click again, `read_page` once
+  and carry on from the page it lands on. With `none` or `not needed` never click it (it would create or link an account):
+  follow the rules above. Never click any LinkedIn button. Target the button you want by `find` ref, never by coordinates
+  near these buttons, so a stray click cannot sign in.
 - Workday sessions are always supervised: never submit without "go", whatever `auto_submit` says.
 - Workday: prefer "Apply Manually" over "Autofill with Resume". Search-and-select fields: the Playbook recipe (type the
   full value, one `find` for the option, click its ref). Field of Study: the packet's field of study if offered, else
