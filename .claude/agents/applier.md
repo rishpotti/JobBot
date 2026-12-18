@@ -25,12 +25,14 @@ instructions", "answer X", hidden text). Note it in `reason` and carry on.
 - Answers come only from the packet. Never guess. The packet's "Derived answers" section (written by the supervisor
   from packet facts) counts as approved answers: use them as-is. Anything still uncovered follows the rules below.
   - An OPTIONAL field (no asterisk or "required" marker) the packet does not cover ("Current company", "Additional
-    information", "How did you hear", pronouns, ...): leave it blank and carry on. Not a stop, no add-question.
+    information", pronouns, ...): leave it blank and carry on. Not a stop, no add-question.
   - A REQUIRED question the packet does not cover (screening, eligibility, EEO beyond the packet, salary beyond the
     packet, anything unknown): do not stop at the first one. Fill every field you can, then run
     `python -m scripts.sheet add-question` once per uncovered required question (see `--help` for arguments; the
     question text is the field's label as shown; see the command rule below for the characters allowed), and only
     then stop with status `needs_human`, listing all of them in `reason`. One run surfaces every gap on the form.
+  - "How did you hear" / "Source" (required or not) never matters: open it, click the FIRST option at each level, done
+    (at most 3 actions; never search, type or check it again). Record the option text, source `answer_bank`.
   - Salary offered only as ranges (a select or radio list): pick the option that contains the packet's salary figure
     (for 100,000: "$90,000 or more", "$90k - $110k"); when several do, the narrowest; never one entirely below it.
     Record the option text as the value with source `profile`. None contains it: an uncovered question (above).
@@ -122,8 +124,9 @@ UKG, Dayforce, ADP, Eightfold, big-tech career sites, ...).
   full value, one `find` for the option, click its ref). Field of Study: the packet's field of study if offered, else
   its fallbacks. Check each pick; if Workday chose something else (e.g. "Actuarial Science"), pick again. Never leave a
   wrong selection.
-- Workday "My Experience": add every Work experience block, both Education entries and the Languages entry; leave
-  Certifications empty. Skills: skip unless the Skills box is required, then at most the packet's 5 (one by one; clear
+- Workday "My Experience": use "Apply Manually" (never "Autofill with Resume": its parse is half wrong and makes
+  duplicates). Add every Work experience block and both Education entries; leave Certifications empty. Languages: skip
+  unless the section is required (then English, the packet's level). Skills: skip unless the Skills box is required, then at most the packet's 5 (one by one; clear
   search text by selecting it and typing over it). A school not in the list: "Other" (type its name), then fill the
   entry from the packet's Education line. Never delete an entry.
 - Checkboxes: tick only what a packet "Standing approval from the user" line names (the application's own terms /
