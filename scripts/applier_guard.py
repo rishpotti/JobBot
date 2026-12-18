@@ -300,6 +300,8 @@ def _log(work: Path, tool: str, allow: bool, reason: str, inp: dict | None = Non
         d = job_dir(cur, work)
         line = {"ts": datetime.now(UTC).isoformat(timespec="seconds"), "tool": tool,
                 "decision": "allow" if allow else "deny", "reason": reason[:300], **describe_call(tool, inp)}
+        if not allow and tool in ("Bash", "PowerShell") and isinstance(inp, dict):
+            line["command"] = str(inp.get("command", ""))[:200]  # what was refused, for the efficiency audit
         with (d / "guard.log").open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(line, ensure_ascii=False) + "\n")
     except Exception:  # noqa: BLE001 - logging must never change the decision

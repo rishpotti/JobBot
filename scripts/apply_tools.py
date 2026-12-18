@@ -535,8 +535,9 @@ def form_facts(profile: dict, regions: list[str]) -> list[str]:
     eeo = profile.get("eeo") or {}
     for key in ("gender", "race", "hispanic or latino", "veteran", "disability"):
         val = str(eeo.get(key.split()[0], "decline")).strip()
-        facts.append(f"EEO {key}: " + ("Decline to self-identify (an optional question with no decline option: leave "
-                                       "it blank)" if val.lower() in ("", "decline") else val))
+        decline = ("Decline to self-identify: an OPTIONAL question: leave it blank (no click); only a REQUIRED one "
+                   "gets the decline option")
+        facts.append(f"EEO {key}: " + (decline if val.lower() in ("", "decline") else val))
     for item in profile.get("standing_approvals") or []:
         facts.append(f"Standing approval from the user: {item}")
     facts.append(f"Salary answer: {(profile.get('salary_answer') or {}).get('text', '')}")

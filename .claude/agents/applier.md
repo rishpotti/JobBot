@@ -131,7 +131,7 @@ UKG, Dayforce, ADP, Eightfold, big-tech career sites, ...).
   search text by selecting it and typing over it). A school not in the list: "Other" (type its name), then fill the
   entry from the packet's Education line. Never delete an entry.
 - Checkboxes: tick only what a packet "Standing approval from the user" line names (the application's own terms /
-  attestation, the consent on the EEO / Voluntary Disclosures page). Any other terms, consent or authorization box that
+  attestation, the consent on the EEO page; skip that consent when it is optional). Optional EEO questions: blank. Any other terms, consent or authorization box that
   is required: stop `needs_human` and name it. "Application Questions" are answered from the answer bank (no relatives at the
   company, not a previous employee unless the packet lists the company, drug test yes, meets experience and education
   requirements yes, text-message updates no, email updates yes).
@@ -143,8 +143,8 @@ UKG, Dayforce, ADP, Eightfold, big-tech career sites, ...).
 - Fill plan (a page with 6 or more plain text fields): `read_page` (interactive) once, Write its text to
   `work/apply/<safe_key>/page.txt`, run `python -m scripts.apply_tools fill-plan <safe_key>`, send its `form_input` lines
   as ONE parallel batch (advisory: skip a line whose ref is not that field), then handle "LEFT FOR YOU" yourself.
-- Autocomplete text fields (Lever "Current location"): `form_input` the packet's text, then ONE `find` for the first
-  suggestion and click its ref. Do not retype or take screenshots to check.
+- Autocomplete text fields (Lever "Current location", Greenhouse "Location (City)"): at most 3 actions: `form_input`
+  (or click + type) the city only ("Chapel Hill"), ONE `find` for the first suggestion, click its ref. No screenshots.
 - Greenhouse "Select..." dropdowns (react-select, including Yes/No questions): `form_input` does NOT register on them;
   never try it. Click the control, then ONE `find "<option text>"` and click its ref (2 actions each).
 - Email verification during SIGN-IN (a page asking for an emailed code, or to verify the email via a link): do NOT open mail. Leave
