@@ -31,7 +31,7 @@ DEFAULTS = {
     "pay_floor_by_currency": {}, "pay_stretch_by_currency": {}, "regions": ["us"],
     "manual_top_n": 5, "manual_companies": [], "consulting_penalty": 0.15, "blocklist": [], "company_tiers": {},
     "min_fit_ready": 6, "min_fit_tailor": 8, "prescore_min": 0.15, "prescore_terms": [],
-    "fresh_max_per_run": 10, "hot_min_fit": 7, "hot_max_age_hours": 48, "notify_max_per_run": 5,
+    "fresh_max_per_run": 10, "hot_min_fit": 7, "hot_max_age_hours": 48, "top_fit_min": 9, "notify_max_per_run": 5,
     "action_cap": {"default": 40, "workday": 70},
     "audit_rate": 0.1, "timezone": "",   # "" = config.LOCAL_TZ (config/search.yaml)
     "weights": {"fit": 0.50, "tier": 0.25, "pay": 0.15, "recency": 0.10},

@@ -2,7 +2,7 @@
 name: apply-batch
 description: Supervised application session. Claims ready jobs, has the applier subagent fill each form in Chrome, asks the user before every submit, and records results. Interactive (claude --chrome); pass "dry" for a rehearsal that never submits.
 argument-hint: "N [--ats X] [--job KEY[,KEY...]] [dry]"
-allowed-tools: Bash(python -m scripts.sheet *) Bash(python -m scripts.apply_tools *) PowerShell(python -m scripts.sheet *) PowerShell(python -m scripts.apply_tools *) Bash(python -m scripts.notify ack-poll*) PowerShell(python -m scripts.notify ack-poll*) Read Agent SendMessage mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread mcp__claude_ai_Gmail__get_message Skill mcp__claude-in-chrome__computer
+allowed-tools: Bash(python -m scripts.sheet *) Bash(python -m scripts.apply_tools *) PowerShell(python -m scripts.sheet *) PowerShell(python -m scripts.apply_tools *) Bash(python -m scripts.notify ack-poll*) PowerShell(python -m scripts.notify ack-poll*) Read Write(work/apply/*/derived.json) Agent SendMessage mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread mcp__claude_ai_Gmail__get_message Skill mcp__claude-in-chrome__computer
 model: sonnet
 hooks:
   PreToolUse:
@@ -31,10 +31,10 @@ stop the whole batch and go to step 3.
       puts answered rows back to ready), reclaim and expire. With `--job`, give only the keys not handled yet; it takes
       the first one that works. In a dry rehearsal nothing is claimed in the Sheet, so also pass `--exclude` with every
       job_key handled this session. It claims the best ready job and checks the posting is open (closed: row expired),
-      the resume is current, the account exists and the packet builds, and, for Greenhouse/Lever/Ashby, that the
-      public form has no required question the packet cannot answer. Jobs that fail a check are released or
-      finished by it. It prints one JSON line; tell the user each `skipped` entry in one line
-      ("<company> <title>: <reason>"; for unanswered questions, remind them to fill the Questions tab):
+      the resume is current, the account exists and the packet builds, and, for Greenhouse/Lever/Ashby, lists the
+      public form's required questions it could not match word for word (`preflight.unmatched`). Jobs that fail a check
+      are released or finished by it. It prints one JSON line; tell the user each `skipped` entry in one line
+      ("<company> <title>: <reason>"):
       - `status: none` (exit 3): nothing left; go to step 3.
       - `status: retailor` (live only; the row is already released): say "<company>: resume is outdated, re-tailoring
         first", invoke the `retailor` skill with `job_key`. On `RETAILOR: ok` call session-start again with
@@ -42,6 +42,17 @@ stop the whole batch and go to step 3.
       - `status: ready`: use `job_key`, `packet`, `auto_submit`. Show `warnings` and `preflight.warnings` in one line. A
         warning about missing packet data (address, work history, languages, terms) means the applier may stop on it:
         say so, then go on.
+   a2. Only if `preflight.unmatched` is non-empty (before the applier): Read `<dir>/packet.md` (Form facts, Work
+      experience, Approved answers). For each question decide: `derived` = the packet's facts clearly determine the
+      answer (a count, yes/no from history or education, location, an approved answer worded differently, the one
+      option a fact selects); give the packet line or section used as `source`. `gap` = not determinable (self-ratings,
+      opinions, facts the packet lacks). Never guess, never invent a fact or a self-assessment; EEO questions are never
+      derived (the command rejects them). Write `<dir>/derived.json`:
+      `{"derived": [{"question": "...", "answer": "...", "source": "..."}], "gaps": [{"question": "...", "type": "text", "options": []}]}`
+      then run `python -m scripts.apply_tools derived-answers KEY --file <dir>/derived.json --finish-gaps DRY`.
+      It appends the derived answers to the packet. If there are gaps it also adds them to the Questions tab and
+      finishes the row `needs_human` (no applier): say so in one line (remind the user to fill the Questions tab),
+      then go to the next job. With no gaps, go on to b.
    b. Dispatch a fresh `applier` subagent (Agent tool, model `haiku`). Prompt:
       "Apply using packet <packet path>. Mode: <live|dry>." Remember the agent id from the result. It runs in the
       background and its report arrives by itself: end your turn and wait. Never start a placeholder or "wait" agent.

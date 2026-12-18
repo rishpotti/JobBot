@@ -16,6 +16,7 @@ Deterministic glue for the supervised /apply-batch session. No LLM calls; the ap
     python -m scripts.apply_tools accounts-needed [--json]               (alias: workday-accounts-needed)
     python -m scripts.apply_tools session-start [--next] [--ats X] [--job KEY[,KEY]] [--exclude KEY ...] [--dry-run]
     python -m scripts.apply_tools preflight PACKET_DIR_OR_KEY [--add-questions] [--dry-run]
+    python -m scripts.apply_tools derived-answers PACKET_DIR_OR_KEY --file JSON [--finish-gaps] [--dry-run]
     python -m scripts.apply_tools fill-plan PACKET_DIR_OR_KEY            (reads page.txt in the job dir)
     python -m scripts.apply_tools submit-blocked JOB_KEY [--clear]       (dashboard: "click Submit in the open tab")
 
@@ -944,6 +945,13 @@ def _section(text: str, title: str) -> list[str]:
     return lines
 
 
+DERIVED_LINE_RE = re.compile(r"^- .+? -> (.+) \(source: .+\)$")
+DERIVED_HEADING = "## Derived answers (supervisor, from packet facts; use these for the matching form questions)"
+DERIVED_MAX_ANSWER = 500
+EEO_RE = re.compile(r"gender|\bsex\b|race|racial|ethnic|hispanic|latino|veteran|disabilit|sexual orientation|"
+                    r"transgender|\blgbt|protected class", re.I)
+
+
 def parse_packet(text: str) -> dict:
     """Pulls the resume/cover paths and every comparable value out of packet.md."""
     resume = re.search(r"^- Resume[^:]*:\s*(.+)$", text, re.M)
@@ -956,6 +964,10 @@ def parse_packet(text: str) -> dict:
         ln = ln.strip()
         if ln and not ln.startswith("#"):
             values.append(_norm_value(re.sub(r"^(answer|type|options):\s*", "", ln, flags=re.I)))
+    for ln in _section(text, "derived answers"):  # the supervisor's answers from packet facts count as approved
+        m = DERIVED_LINE_RE.match(ln.strip())
+        if m:
+            values.append(_norm_value(m.group(1)))
     auth: dict[str, dict[str, str]] = {}
     for m in re.finditer(r"^- Work authorization \((\w+)\):\s*(.*)$", text, re.M):
         auth[m.group(1).lower()] = {k.strip().lower(): _norm_value(v) for k, v in
@@ -1558,6 +1570,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("target", help="packet dir or job_key (after prepare)")
     sp.add_argument("--add-questions", action="store_true", help="add the gaps to the Questions tab")
     sp.add_argument("--dry-run", action="store_true")
+    sp = sub.add_parser("derived-answers", help="append the supervisor's packet-derived answers to that job's packet; "
+                                                "--finish-gaps adds real gaps to Questions, finishes needs_human")
+    sp.add_argument("target", help="packet dir or job_key (after prepare)")
+    sp.add_argument("--file", type=Path, required=True, help='JSON: {"derived": [{question, answer, source}], '
+                                                              '"gaps": [{question, type, options}]}')
+    sp.add_argument("--finish-gaps", action="store_true")
+    sp.add_argument("--dry-run", action="store_true", help="validate and report; write nothing")
     sp = sub.add_parser("submit-blocked", help="mark that the Submit click was refused (dashboard shows it)")
     sp.add_argument("job_key")
     sp.add_argument("--clear", action="store_true")
@@ -1610,6 +1629,64 @@ def cmd_fill_plan(target: str, work: Path) -> str:
     return render_plan(plan, d.name)
 
 
+def validate_derived(data: object) -> tuple[list[dict], list[dict]]:
+    """Schema of the supervisor file: {"derived": [{question, answer, source}], "gaps": [{question, type?, options?}]}.
+    Returns (derived, gaps) cleaned to one line each. Raises ToolError on anything off (nothing is written then)."""
+    if not isinstance(data, dict) or not isinstance(data.get("derived", []), list) \
+            or not isinstance(data.get("gaps", []), list):
+        raise ToolError('derived-answers file must be {"derived": [...], "gaps": [...]}')
+    derived: list[dict] = []
+    for i, d in enumerate(data.get("derived", [])):
+        if not isinstance(d, dict):
+            raise ToolError(f"derived[{i}] must be an object")
+        qn, ans, src = (re.sub(r"\s+", " ", str(d.get(k) or "")).strip() for k in ("question", "answer", "source"))
+        if not qn or not ans:
+            raise ToolError(f"derived[{i}]: question and answer are required")
+        if not src:
+            raise ToolError(f"derived[{i}]: source is required (the packet line or section used)")
+        if len(ans) > DERIVED_MAX_ANSWER:
+            raise ToolError(f"derived[{i}]: answer longer than {DERIVED_MAX_ANSWER} characters")
+        if EEO_RE.search(qn):
+            raise ToolError(f"derived[{i}]: EEO questions come from the existing EEO answers, never derived: {qn[:60]}")
+        derived.append({"question": qn, "answer": ans, "source": src})
+    gaps: list[dict] = []
+    for i, g in enumerate(data.get("gaps", [])):
+        qn = re.sub(r"\s+", " ", str((g or {}).get("question") or "")).strip() if isinstance(g, dict) else ""
+        if not qn:
+            raise ToolError(f"gaps[{i}]: question is required")
+        opts = g.get("options") or []
+        gaps.append({"label": qn, "type": str(g.get("type") or "text"),
+                     "options": [str(o) for o in opts] if isinstance(opts, list) else []})
+    return derived, gaps
+
+
+def cmd_derived_answers(target: str, file: Path, work: Path, dry: bool, finish_gaps: bool = False,
+                        sh=None, root: Path | None = None) -> dict:
+    """Append the supervisor's derived answers to THIS job's packet (only that file), and with finish_gaps and real
+    gaps: add them to the Questions tab and finish the row needs_human. Never touches the Submit gate."""
+    d = _job_dir(target, work)
+    derived, gaps = validate_derived(_read_json(file, "derived-answers file"))
+    packet = d / "packet.md"
+    text = packet.read_text(encoding="utf-8")
+    present = {m.group(0) for m in re.finditer(r"^- .+? -> ", "\n".join(_section(text, "derived answers")), re.M)}
+    lines = [f"- {x['question']} -> {x['answer']} (source: {x['source']})" for x in derived
+             if f"- {x['question']} -> " not in present]
+    rep: dict = {"job_key": d.name, "derived": len(derived), "appended": len(lines), "gaps": len(gaps),
+                 "finished": False, "dry_run": dry}
+    if lines and not dry:
+        has = any(ln.startswith("## Derived answers") for ln in text.splitlines())
+        head = "" if has else DERIVED_HEADING + "\n\n"
+        packet.write_text(text.rstrip("\n") + "\n\n" + head + "\n".join(lines) + "\n", encoding="utf-8")
+    if gaps and finish_gaps and not dry:
+        from scripts.apply_start import finish_with_gaps
+
+        claim = _read_json(d / "claim.json", "claim file")
+        res = finish_with_gaps(sh or _open_sheet(), claim, gaps, parse_packet(packet.read_text("utf-8"))["resume"],
+                               work, root or work.parent, False)
+        rep.update(finished=True, questions_added=res["questions_added"])
+    return rep
+
+
 def cmd_preflight(target: str, work: Path, add_questions: bool, dry: bool, fetch=None) -> dict:
     from scripts.apply_preflight import run_preflight
 
@@ -1635,6 +1712,10 @@ def run(args) -> int:
         return 0
     if cmd == "fill-plan":
         print(cmd_fill_plan(args.target, work), end="")
+        return 0
+    if cmd == "derived-answers":
+        print(json.dumps(cmd_derived_answers(args.target, args.file, work, args.dry_run, args.finish_gaps),
+                         ensure_ascii=False))
         return 0
     if cmd == "preflight":
         print(json.dumps(cmd_preflight(args.target, work, args.add_questions, args.dry_run), ensure_ascii=False))

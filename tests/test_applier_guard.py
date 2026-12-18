@@ -476,3 +476,4 @@ def test_page_txt_is_the_only_extra_write(work):
     assert not cmd(work, "python -m scripts.apply_tools fill-plan other_job")
     assert not cmd(work, "python -m scripts.apply_tools session-start 1")
     assert not cmd(work, "python -m scripts.apply_tools preflight acme_1")
+    assert not cmd(work, "python -m scripts.apply_tools derived-answers acme_1 --file derived.json")

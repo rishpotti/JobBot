@@ -226,8 +226,14 @@ While paused, a rating run stops before its next chunk and the contacts run skip
 - **Preflight** (Greenhouse, Lever, Ashby; part of `session-start`, or `apply_tools preflight KEY [--add-questions]`):
   fetches the posting's public form (Greenhouse boards API `?questions=true`, the Lever `/apply` page, Ashby's public
   job-board GraphQL), and lists REQUIRED questions that Form facts, profile-backed topics (authorization, EEO, salary,
-  relocation) and `answer_bank.md` headings do not cover. Those gaps become Questions-tab rows and the job `needs_human`
-  before any browser work. A failed fetch or an unknown response shape means "skipped": the browser path runs as before.
+  relocation) and `answer_bank.md` headings do not cover word for word. Those are NOT gaps: `session-start` returns
+  them in `preflight.unmatched` (status ready). The supervisor (apply-batch step a2) reads the packet and splits them
+  into derived answers (clearly determined by packet facts, with a cited source) and real gaps, writes
+  `work/apply/<key>/derived.json` and runs `apply_tools derived-answers KEY --file ... --finish-gaps [--dry-run]`: it
+  appends a "Derived answers" section to that packet (answers over 500 chars, empty sources and EEO questions are
+  rejected; `parse_packet` treats the section like approved answers) and, only for real gaps, adds Questions-tab rows
+  and finishes the row `needs_human` before any browser work. A failed fetch or an unknown response shape means
+  "skipped": the browser path runs as before. `apply_tools preflight KEY [--add-questions]` still reports raw gaps.
   Lever and Ashby parsers are best effort; Greenhouse is the reliable one.
 - **Resume**: the applier lists saved pages in result.json `progress`; the next `prepare` for the SAME job (same resume
   file version, under 2 days old, not applied) writes `progress.json` and the packet's "Previous attempt" section.

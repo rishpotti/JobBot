@@ -107,8 +107,10 @@ def blocked_html(rows: list[dict]) -> str:
             f'Submit it in the Chrome tab, then reply "submitted" in the apply session.<ul>{items}</ul></div>')
 
 
-def collect(sh, today: date | None = None, work: Path | None = None) -> dict:
+def collect(sh, today: date | None = None, work: Path | None = None, top_fit_min: float | None = None) -> dict:
     """Groups Sheet rows into the dashboard sections. Read-only."""
+    if top_fit_min is None:
+        top_fit_min = float(_visa_targets().get("top_fit_min", q.DEFAULTS["top_fit_min"]))
     today = today or q.local_date(datetime.now(UTC))
     jobs = q.need_tab(sh, "Jobs").rows
     by = {}
@@ -120,6 +122,7 @@ def collect(sh, today: date | None = None, work: Path | None = None) -> dict:
 
     ready, manual = by.get("ready", []), by.get("manual", [])
     hot = [r for r in ready + manual if str(r.get("hot", "")).strip()]
+    top = [r for r in ready + manual if not str(r.get("hot", "")).strip() and _num(r, "fit_score") >= top_fit_min]
     needs = by.get("needs_human", [])
     applied = sorted(by.get("applied", []), key=lambda r: str(r.get("applied_at", "")), reverse=True)
     below = [r for r in by.get("rated", []) if _num(r, "fit_score") >= BELOW_LINE_MIN_FIT]
@@ -158,7 +161,8 @@ def collect(sh, today: date | None = None, work: Path | None = None) -> dict:
         outreach.sort(key=lambda r: str(r.get("follow_up_on", "")) or "9999")
 
     return {
-        "hot": ordered(hot), "ready": ordered(ready), "manual": ordered(manual),
+        "hot": ordered(hot), "top_fit": sorted(top, key=lambda r: -_num(r, "priority")),
+        "ready": ordered(ready), "manual": ordered(manual),
         "needs": ordered(needs), "questions": questions, "applied": applied,
         "weeks": list(counts.items()), "applied_week": counts[week_start],
         "expired": len(by.get("expired", [])), "below": below, "outreach": outreach,
@@ -169,7 +173,8 @@ def collect(sh, today: date | None = None, work: Path | None = None) -> dict:
 
 
 def section_counts(d: dict) -> dict[str, int]:
-    return {"hot": len(d["hot"]), "ready": len(d["ready"]), "referral_manual": len(d["manual"]),
+    return {"hot": len(d["hot"]), "top_fit": len(d["top_fit"]), "ready": len(d["ready"]),
+            "referral_manual": len(d["manual"]),
             "needs_you": len(d["needs"]) + len(d["questions"]), "applied": len(d["applied"]),
             "applied_this_week": d["applied_week"], "expired": d["expired"],
             "rated_below_line": len(d["below"]), "outreach": len(d["outreach"]),
@@ -344,7 +349,7 @@ def _th(h: str) -> str:
     return f'<th class="sort" data-type="{kind}" title="Sort by {h}">{h}</th>'
 
 
-LIVE_SECTIONS = {"hot": "job", "ready": "job", "manual": "manual", "below": "job"}
+LIVE_SECTIONS = {"hot": "job", "top_fit": "job", "ready": "job", "manual": "manual", "below": "job"}
 
 
 def section_html(d: dict, name: str) -> str:
@@ -579,13 +584,15 @@ def render(d: dict, generated: datetime | None = None, token: str | None = None,
     generated = generated or datetime.now().astimezone()
     live = token is not None
     c = section_counts(d)
-    tiles = [("Hot", c["hot"]), ("Ready", c["ready"]), ("Manual / referral", c["referral_manual"]),
+    tiles = [("Hot", c["hot"]), ("Top fit", c["top_fit"]), ("Ready", c["ready"]),
+             ("Manual / referral", c["referral_manual"]),
              ("Needs you", c["needs_you"]), ("Applied this week", c["applied_this_week"]),
              ("Applied total", c["applied"]), ("Rated backlog (new)", c["rated_backlog_new"])]
     tile_html = "".join(f'<div class="tile"><b>{n}</b><span>{esc(t)}</span></div>' for t, n in tiles)
     lim = LIVE_ROWS if live else None
     sections = [
         ("Hot: apply now", c["hot"], job_table(d["hot"], "job", live, lim, "hot"), True),
+        ("Top fit: rated high, not hot", c["top_fit"], job_table(d["top_fit"], "job", live, lim, "top_fit"), True),
         ("Ready", c["ready"], job_table(d["ready"], "job", live, lim, "ready"), True),
         ("Referral &amp; manual", c["referral_manual"], job_table(d["manual"], "manual", live, lim, "manual"), True),
         ("Needs you", c["needs_you"], needs_html(d, live), True),

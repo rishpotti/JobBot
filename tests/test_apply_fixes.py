@@ -526,24 +526,85 @@ def test_session_start_stale_resume_is_a_retailor_signal(tmp_path, monkeypatch):
     assert res["status"] == "ready" and any("outdated" in x for x in res["warnings"])
 
 
-def test_session_start_preflight_gaps_add_questions_and_finish(tmp_path, monkeypatch):
+def test_session_start_unmatched_questions_are_returned_not_finished(tmp_path, monkeypatch):
     w = _setup(tmp_path, monkeypatch)
     res = start(tmp_path, opts(housekeeping=False, exclude=["gh:2"]), fetcher(200, gh_form()))
-    assert res["status"] == "none"
-    assert [x[1] for x in w.questions] == ["How many years of Kubernetes experience do you have?",
-                                            "Tell us about a project"]
+    assert res["status"] == "ready" and res["job_key"] == "gh:1"
+    pre = res["preflight"]
+    assert pre["status"] == "unmatched"
+    assert [u["question"] for u in pre["unmatched"]] == ["How many years of Kubernetes experience do you have?",
+                                                         "Tell us about a project"]
+    assert pre["unmatched"][1]["type"] == "select" and pre["unmatched"][1]["options"] == ["A", "B"]
+    assert all(u["required"] for u in pre["unmatched"])
+    assert w.questions == [] and "finish" not in w.names()
+
+
+def _derived_file(tmp_path, data, key="gh:1"):
+    f = tmp_path / "work" / "apply" / at.safe_key(key) / "derived.json"
+    f.write_text(json.dumps(data), encoding="utf-8")
+    return f
+
+
+def _ready_job(tmp_path, monkeypatch):
+    w = _setup(tmp_path, monkeypatch)
+    res = start(tmp_path, opts(housekeeping=False, exclude=["gh:2"]), fetcher(200, gh_form()))
+    return w, res, tmp_path / res["packet"]
+
+
+GOOD = {"question": "Where are you based?", "answer": "Remote", "source": "Form facts: Location"}
+
+
+def test_derived_answers_append_and_parse_packet(tmp_path, monkeypatch):
+    _, res, packet = _ready_job(tmp_path, monkeypatch)
+    f = _derived_file(tmp_path, {"derived": [GOOD], "gaps": []})
+    rep = at.cmd_derived_answers("gh:1", f, tmp_path / "work", False)
+    assert rep["appended"] == 1 and rep["finished"] is False
+    text = packet.read_text("utf-8")
+    assert text.count("## Derived answers (supervisor, from packet facts") == 1
+    assert "- Where are you based? -> Remote (source: Form facts: Location)" in text
+    assert "remote" in at.parse_packet(text)["values"]  # counts like an approved answer
+    at.cmd_derived_answers("gh:1", f, tmp_path / "work", False)  # idempotent
+    assert packet.read_text("utf-8").count("Where are you based? ->") == 1
+
+
+def test_derived_answers_validation(tmp_path, monkeypatch):
+    _, _, packet = _ready_job(tmp_path, monkeypatch)
+    before = packet.read_text("utf-8")
+    bad = [{**GOOD, "answer": "x" * 501}, {**GOOD, "source": " "}, {**GOOD, "answer": ""},
+           {**GOOD, "question": "What is your gender identity?"},
+           {**GOOD, "question": "Are you a protected veteran?"},
+           {**GOOD, "question": "Do you have a disability?"}]
+    for d in bad:
+        with pytest.raises(at.ToolError):
+            at.cmd_derived_answers("gh:1", _derived_file(tmp_path, {"derived": [GOOD, d]}), tmp_path / "work", False)
+    for data in ([], {"derived": "x"}, {"gaps": [{"type": "text"}]}):
+        with pytest.raises(at.ToolError):
+            at.cmd_derived_answers("gh:1", _derived_file(tmp_path, data), tmp_path / "work", False)
+    assert packet.read_text("utf-8") == before  # nothing written on any rejection
+
+
+def test_derived_answers_dry_run_writes_nothing(tmp_path, monkeypatch):
+    w, _, packet = _ready_job(tmp_path, monkeypatch)
+    before = packet.read_text("utf-8")
+    f = _derived_file(tmp_path, {"derived": [GOOD], "gaps": [{"question": "Rate your Spark", "type": "text"}]})
+    rep = at.cmd_derived_answers("gh:1", f, tmp_path / "work", True, True)
+    assert rep["appended"] == 1 and rep["dry_run"] and not rep["finished"]
+    assert packet.read_text("utf-8") == before and w.questions == [] and "finish" not in w.names()
+
+
+def test_derived_answers_with_gaps_stop_before_dispatch(tmp_path, monkeypatch):
+    w, _, packet = _ready_job(tmp_path, monkeypatch)
+    f = _derived_file(tmp_path, {"derived": [GOOD], "gaps": [
+        {"question": "Rate your Spark skills 1-5", "type": "select", "options": ["1", "5"]}, {"question": "Why us?"}]})
+    rep = at.cmd_derived_answers("gh:1", f, tmp_path / "work", False, True, sh=object(), root=tmp_path)
+    assert rep["finished"] and len(rep["questions_added"]) == 2
+    assert [x[1] for x in w.questions] == ["Rate your Spark skills 1-5", "Why us?"]
+    assert w.questions[0][3] == "1 | 5"
     fin = [c for c in w.calls if c[0] == "finish"][0]
     assert fin[1] == "gh:1" and fin[2] == "needs_human" and "2 required questions" in fin[3] and fin[4]
-    result = json.loads((tmp_path / "work" / "apply" / at.safe_key("gh:1") / "result.json").read_text("utf-8"))
-    assert result["status"] == "needs_human" and len(result["questions_added"]) == 2  # requeue_answered needs this
-    assert (tmp_path / fin[4]).is_file()  # the application record
-
-
-def test_session_start_dry_writes_nothing_for_gaps(tmp_path, monkeypatch):
-    w = _setup(tmp_path, monkeypatch)
-    res = start(tmp_path, opts(housekeeping=False, dry=True, exclude=["gh:2"]), fetcher(200, gh_form()))
-    assert res["status"] == "none" and w.questions == [] and "finish" not in w.names()
-    assert "dry run" in res["skipped"][0][1]
+    result = json.loads((packet.parent / "result.json").read_text("utf-8"))
+    assert result["status"] == "needs_human" and len(result["questions_added"]) == 2  # requeue_answered reads this
+    assert "Where are you based? ->" in packet.read_text("utf-8")  # derived ones were still saved
 
 
 def test_session_start_preflight_failure_falls_back_to_browser_path(tmp_path, monkeypatch):

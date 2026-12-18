@@ -66,7 +66,7 @@ def seeded():
 def test_sections_and_counts():
     d = dash.collect(seeded(), TODAY)
     c = dash.section_counts(d)
-    assert c == {"hot": 1, "ready": 2, "referral_manual": 2, "needs_you": 2, "applied": 2,
+    assert c == {"hot": 1, "top_fit": 0, "ready": 2, "referral_manual": 2, "needs_you": 2, "applied": 2,
                  "applied_this_week": 1, "expired": 1, "rated_below_line": 1, "outreach": 2,
                  "rated_backlog_new": 1}
     assert [r["job_key"] for r in d["ready"]] == ["1", "2"]  # hot first despite lower priority
@@ -99,6 +99,31 @@ def test_writes_page(tmp_path):
     out = tmp_path / "sub" / "d.html"
     assert dash.main(["--out", str(out)], sh=seeded()) == 0
     assert "JobBot dashboard" in out.read_text(encoding="utf-8")
+
+
+def test_top_fit_section():
+    sh = FakeSheet()
+    sh.add("Jobs", **job("1", hot="yes", fit_score="9", priority="8"))   # hot: not repeated in Top fit
+    sh.add("Jobs", **job("2", fit_score="9", priority="4"))
+    sh.add("Jobs", **job("3", fit_score="9", priority="6", status="manual"))
+    sh.add("Jobs", **job("4", fit_score="8", priority="9"))
+    sh.add("Jobs", **job("5", fit_score="9", status="rated"))
+    d = dash.collect(sh, TODAY, top_fit_min=9)
+    assert [r["job_key"] for r in d["top_fit"]] == ["3", "2"]  # priority desc
+    assert dash.section_counts(d)["top_fit"] == 2
+    assert [r["job_key"] for r in d["ready"]] == ["1", "4", "2"]  # still in Ready, like hot rows
+    page = dash.render(d)
+    assert "Top fit" in page and page.index("Hot: apply now") < page.index("Top fit:") < page.index("<summary>Ready<")
+    assert "data-token" not in page and 'name="token"' not in page and "<button" not in page  # static: read-only
+    d8 = dash.collect(sh, TODAY, top_fit_min=8)
+    assert [r["job_key"] for r in d8["top_fit"]] == ["4", "3", "2"]
+
+
+def test_top_fit_min_default_from_targets(monkeypatch):
+    monkeypatch.setattr(dash, "_visa_targets", lambda: {"top_fit_min": 8})
+    sh = FakeSheet()
+    sh.add("Jobs", **job("4", fit_score="8"))
+    assert dash.section_counts(dash.collect(sh, TODAY))["top_fit"] == 1
 
 
 def test_missing_hot_column(tmp_path):

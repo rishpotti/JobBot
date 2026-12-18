@@ -51,6 +51,7 @@ TARGET_DEFAULTS: dict[str, Any] = {
     "fresh_max_per_run": 10,
     "hot_min_fit": 7,
     "hot_max_age_hours": 48,
+    "top_fit_min": 9,
     "weights": {"fit": 0.50, "tier": 0.25, "pay": 0.15, "recency": 0.10},
     "hunter": {"min_confidence": 80, "max_lookups_per_day": 25},
     "action_cap": {"default": 40, "workday": 70},
@@ -63,7 +64,7 @@ _NUMERIC = (
     "rate_max_per_day", "tailor_top_n", "apply_max_per_day", "per_company_per_30d", "max_age_days",
     "coverage_nice_threshold", "reword_min_priority", "outreach_min_priority", "pay_floor_usd",
     "pay_stretch_usd", "manual_top_n", "audit_rate", "consulting_penalty", "min_fit_ready", "min_fit_tailor",
-    "prescore_min", "fresh_max_per_run", "hot_min_fit", "hot_max_age_hours", "sponsor_boost",
+    "prescore_min", "fresh_max_per_run", "hot_min_fit", "hot_max_age_hours", "top_fit_min", "sponsor_boost",
 )
 _LISTS = ("regions", "auto_submit_ats", "blocklist", "manual_companies", "prescore_terms")
 _OPTIONAL_TERM_LISTS = ("consulting_name_terms", "consulting_desc_terms", "prescore_ignore_terms")

@@ -82,7 +82,7 @@ interested, undo, mark account created, pause, start an apply session for the to
 selected": ticked `rated` rows with no resume, in a new terminal running `/retailor` via `scripts/tailor_session.ps1`;
 they end `manual`). The live page
 caches the Sheet (one batch read, background reload every 2 min, "Reload from the Sheet now"); each button re-reads its
-row before writing. Changing the dashboard: `scripts/dashboard.py` (HTML/CSS/JS are strings in that file; the JS
+row before writing. "Top fit" section (after Hot): ready/manual rows with fit >= `top_fit_min` (targets, default 9) that are not hot, by priority; they also stay in Ready. Changing the dashboard: `scripts/dashboard.py` (HTML/CSS/JS are strings in that file; the JS
 cannot be syntax-checked without Node, so keep edits small) + `tests/test_dashboard.py`. Restart `serve` after edits.
 
 **Apply sessions** (interactive, need Chrome with the Claude extension connected and the user at hand or on Remote

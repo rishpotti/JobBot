@@ -4,8 +4,9 @@ It runs, in this order, exactly what the apply-batch skill used to run as separa
   once per session (skipped with --next): notify ack-poll, sheet bank-sync (+ requeue), reclaim, expire --limit 150
   then, until one job is ready: sheet claim, sheet alive (closed -> expired, next job), sheet resume-check (outdated
   and live -> release, report "retailor"), the account check (no account -> release, next job), apply_tools prepare
-  (error -> needs_human, next job) and, for Greenhouse/Lever/Ashby, the browser-free preflight (required questions the
-  packet cannot answer -> add-question + needs_human, next job).
+  (error -> needs_human, next job) and, for Greenhouse/Lever/Ashby, the browser-free preflight. Required questions the
+  preflight cannot match word for word are NOT gaps here: they come back in `preflight.unmatched` and the supervisor
+  decides (apply_tools derived-answers: answers derived from the packet, or real gaps -> add-question + needs_human).
 Every per-step command (`sheet claim`, `alive`, `resume-check`, `prepare`, ...) still works on its own.
 
 It never dispatches an applier and never touches the Submit gate: one job per call, each with its own claim, its own
@@ -77,11 +78,11 @@ def _row(sh, key: str) -> dict:
     return next((r for r in q.need_tab(sh, "Jobs").rows if r["job_key"] == key), {})
 
 
-def _gap_result(claim: dict, report: dict, resume: str) -> dict:
+def _gap_result(claim: dict, report: dict, resume: str, source: str = "preflight") -> dict:
     n = len(report["gaps"])
     return {"job_key": claim["job_key"], "status": "needs_human", "company": claim.get("company", ""),
             "title": claim.get("title", ""), "url": claim.get("url", ""), "ats": claim.get("ats", ""),
-            "resume": resume, "reason": f"preflight: {n} required question{'s' if n != 1 else ''} not answered",
+            "resume": resume, "reason": f"{source}: {n} required question{'s' if n != 1 else ''} not answered",
             "questions_added": [g["label"] for g in report["gaps"]], "actions": 0}
 
 
@@ -90,6 +91,23 @@ def _finish_needs_human(sh, claim: dict, reason: str, record_file: str, dry: boo
         q.finish(sh, claim["job_key"], "needs_human", reason, "", record_file, "", dry)
     except (LookupError, ValueError):
         pass  # the row moved on (someone else changed it): nothing more to do for this job
+
+
+def finish_with_gaps(sh, claim: dict, gaps: list[dict], resume: str, work: Path, root: Path, dry: bool,
+                     source: str = "supervisor") -> dict:
+    """Real gaps: add each to the Questions tab, write result.json, record it and finish the row needs_human (the
+    result's questions_added is what requeue_answered reads). Writes nothing when dry."""
+    k = claim["job_key"]
+    res = _gap_result(claim, {"gaps": gaps}, resume, source)
+    if dry:
+        return res
+    for g in gaps:
+        q.add_question(sh, k, g["label"], g.get("type", "text"), " | ".join(g.get("options") or []), False)
+    res_file = at.apply_dir(work, k) / "result.json"
+    res_file.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+    rec = posix_rel(at.cmd_record(res_file, work, root / "applications", False, False, root), root)
+    _finish_needs_human(sh, claim, res["reason"], rec, False)
+    return res
 
 
 def session_start(sh, work: Path, root: Path, o: Opts, loaders=None, fetch=None) -> dict:
@@ -157,26 +175,16 @@ def session_start(sh, work: Path, root: Path, o: Opts, loaders=None, fetch=None)
         packet_path = root / rep["packet"]
         if o.preflight and ats in FETCH_ATS:
             pre = run_preflight(claim, packet_path.read_text(encoding="utf-8"), "", fetch)
-            if pre["status"] == "gaps":
-                if not o.dry:
-                    for g in pre["gaps"]:
-                        q.add_question(sh, k, g["label"], g["type"], " | ".join(g["options"]), False)
-                    res_file = at.apply_dir(work, k) / "result.json"
-                    res = _gap_result(claim, pre, rep["resume"])
-                    res_file.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
-                    rec = posix_rel(at.cmd_record(res_file, work, root / "applications", False, False, root), root)
-                    _finish_needs_human(sh, claim, res["reason"], rec, False)
-                skipped.append([k, f"{label}: {len(pre['gaps'])} required question(s) not answered "
-                                   f"({'; '.join(g['label'][:60] for g in pre['gaps'][:4])})"
-                                   + (" [dry run: nothing added]" if o.dry else "")])
-                continue
         return {**out, "status": "ready", "job_key": k, "company": claim.get("company", ""),
                 "title": claim.get("title", ""), "ats": ats, "packet": rep["packet"], "dir": rep["dir"],
                 "resume": rep["resume"], "auto_submit": rep["auto_submit"], "action_cap": rep["action_cap"],
                 "account": account, "warnings": notes + rep.get("warnings", []),
                 "resumed_pages": rep.get("progress", []),
-                "preflight": {"status": pre["status"], "required": pre.get("required", 0),
-                              "warnings": pre.get("warnings", []), "note": pre.get("note", "")}}
+                "preflight": {"status": "unmatched" if pre["status"] == "gaps" else pre["status"],
+                              "required": pre.get("required", 0), "warnings": pre.get("warnings", []),
+                              "note": pre.get("note", ""),
+                              "unmatched": [{"question": g["label"], "type": g["type"], "options": g["options"],
+                                             "required": True} for g in pre.get("gaps", [])]}}
     return {**out, "status": "none"}
 
 
