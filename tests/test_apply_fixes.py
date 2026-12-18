@@ -111,7 +111,7 @@ def test_applier_instructions_cover_the_report_fixes():
     a = (ROOT / ".claude" / "agents" / "applier.md").read_text(encoding="utf-8")
     flat = " ".join(a.split())
     assert "never `cd`" in flat and "no parentheses" in flat
-    assert "as the LAST fill step" in flat and "Autocomplete fields" in flat
+    assert "as the LAST fill step" in flat and "Autocomplete text fields" in flat and "does NOT register" in flat
     assert "fill-plan" in flat and "page.txt" in flat and '"progress"' in flat
     assert len(a.splitlines()) < 170
 
