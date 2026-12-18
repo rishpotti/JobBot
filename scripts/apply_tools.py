@@ -1203,7 +1203,7 @@ def cmd_session_done(work: Path) -> str:
     f = work / "apply" / f"session-{sid}.done"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(datetime.now(UTC).isoformat(timespec="seconds"), encoding="utf-8")
-    return "session marked done: the window closes in about 90 seconds"
+    return "session marked done: the window closes in about 30 seconds"
 
 
 def cmd_arm_submit(work: Path, job_key: str, probe: bool) -> dict:

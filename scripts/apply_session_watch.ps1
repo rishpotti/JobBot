@@ -11,7 +11,7 @@
 param(
     [Parameter(Mandatory)][int]$ParentPid,
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_-]{1,40}$')][string]$Session,
-    [ValidateRange(0, 3600)][int]$GraceSeconds = 90
+    [ValidateRange(0, 3600)][int]$GraceSeconds = 30
 )
 $ErrorActionPreference = 'SilentlyContinue'
 $Repo = Split-Path -Parent $PSScriptRoot

@@ -108,7 +108,7 @@ $entry = @{ ts = (Get-Date).ToUniversalTime().ToString('s') + 'Z'; action = 'app
 # Remote Control is on from the start, so the session shows up in the Claude app on your phone (answer `go` there).
 $rcName = "JobBot apply " + (Get-Date -Format 'MMM d HH:mm')
 # The supervisor model is pinned: otherwise it follows whatever default model was last picked with /model.
-# When the batch is over (the skill runs `apply_tools session-done`), a hidden watcher stops claude about 90 seconds
+# When the batch is over (the skill runs `apply_tools session-done`), a hidden watcher stops claude about 30 seconds
 # later and this window closes. -KeepOpen, or /exit yourself, to keep control of it.
 if (-not $KeepOpen) {
     Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',

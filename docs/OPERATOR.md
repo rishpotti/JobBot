@@ -90,9 +90,9 @@ Control): `powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N
 [-Unattended]`. It opens a new terminal running `claude "/apply-batch ..." --model sonnet --chrome --remote-control
 "JobBot apply <date>" --permission-mode default --allowedTools <list>`. From an auto-mode chat, start it with
 `Start-Process powershell -ArgumentList '-ExecutionPolicy Bypass -File "<repo>\scripts\apply_session.ps1" ...'`
-(quote the path: it has a space). Sessions can run in parallel: each sets `JOBBOT_APPLY_SESSION`, so its `work/apply/current-<id>.json`
+(quote the path: it has a space; never add `-NoExit`, it keeps the window open after the auto-close). Sessions can run in parallel: each sets `JOBBOT_APPLY_SESSION`, so its `work/apply/current-<id>.json`
 and `claim-<id>.json` are its own (start them a minute or two apart; they share the Sheet). The window closes
-by itself about 90 s after the batch ends (the skill runs `apply_tools session-done`; `scripts/apply_session_watch.ps1`
+by itself about 30 s after the batch ends (the skill runs `apply_tools session-done`; `scripts/apply_session_watch.ps1`
 stops that window's claude); `-KeepOpen` keeps it. Startup errors stay on screen until Enter.
 Submit: on the user's go the supervisor runs `apply_tools approve KEY --submit` (arms one click on the Submit button the
 applier reported in result.json `submit_tab_id`/`submit_ref`) and clicks it itself; the apply-batch skill hook

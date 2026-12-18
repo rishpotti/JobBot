@@ -123,4 +123,4 @@ stop the whole batch and go to step 3.
 4. Run `python -m scripts.apply_tools scorecard` and show its output. Print a summary table: job, ATS, result, reason. If any row has questions added, remind the user to fill the Questions
    tab; the next apply session or daily rating run copies the answers and puts the row back to ready. In dry runs, say nothing was submitted or written to the Sheet.
 5. Last, run `python -m scripts.apply_tools session-done` and tell the user in one line that this window closes in
-   about 90 seconds. (Skip it only if the user asked to keep the session open.)
+   about 30 seconds. (Skip it only if the user asked to keep the session open.)

@@ -261,5 +261,5 @@ If arming fails or the prompt is declined, the user clicks Submit in the tab and
 
 ## Window closes itself
 The skill's last step runs `apply_tools session-done` (writes `work/apply/session-<id>.done`). A hidden
-`scripts/apply_session_watch.ps1`, started by `apply_session.ps1`, stops that window's claude about 90 seconds later, and
+`scripts/apply_session_watch.ps1`, started by `apply_session.ps1`, stops that window's claude about 30 seconds later, and
 the window closes. Pass `-KeepOpen` to keep it.
