@@ -299,8 +299,10 @@ def test_fill_plan_needs_page_txt_and_cli(tmp_path, capsys):
 
 # ── fix 1: preflight ─────────────────────────────────────────────────────────
 
-PACKET = at.build_packet(claim(None), profile(), "## Why are you interested in this company?\nBecause.\n\n"
-                         "## Do you have a security clearance?\nNo.\n", Path("r.pdf"), None, False, False)
+def packet() -> str:
+    """Built inside each test, after the autouse fixture points the candidate dir at candidate.example/."""
+    return at.build_packet(claim(None), profile(), "## Why are you interested in this company?\nBecause.\n\n"
+                           "## Do you have a security clearance?\nNo.\n", Path("r.pdf"), None, False, False)
 
 
 def gh_form():
@@ -332,7 +334,7 @@ def fetcher(status=200, text="", calls=None):
 
 def test_preflight_greenhouse_finds_only_real_gaps():
     calls: list = []
-    rep = pf.run_preflight(claim(None), PACKET, "", fetcher(200, gh_form(), calls))
+    rep = pf.run_preflight(claim(None), packet(), "", fetcher(200, gh_form(), calls))
     assert rep["status"] == "gaps" and rep["required"] == 7
     labels = [g["label"] for g in rep["gaps"]]
     assert labels == ["How many years of Kubernetes experience do you have?", "Tell us about a project"]
@@ -343,7 +345,7 @@ def test_preflight_greenhouse_finds_only_real_gaps():
 
 def test_preflight_all_covered_is_ok():
     form = json.dumps({"questions": [{"label": "Email", "required": True, "fields": [{"type": "input_text"}]}]})
-    assert pf.run_preflight(claim(None), PACKET, "", fetcher(200, form))["status"] == "ok"
+    assert pf.run_preflight(claim(None), packet(), "", fetcher(200, form))["status"] == "ok"
 
 
 @pytest.mark.parametrize("fetch", [
@@ -351,7 +353,7 @@ def test_preflight_all_covered_is_ok():
     fetcher(200, json.dumps({"questions": "x"})), fetcher(200, json.dumps({"other": 1})),
 ])
 def test_preflight_falls_back_on_unknown_shapes_and_errors(fetch):
-    rep = pf.run_preflight(claim(None), PACKET, "", fetch)
+    rep = pf.run_preflight(claim(None), packet(), "", fetch)
     assert rep["status"] in ("skipped", "failed") and rep["gaps"] == []
 
 
@@ -359,7 +361,7 @@ def test_preflight_network_errors_never_raise():
     def boom(url, body=None):
         raise ConnectionError("down")
 
-    rep = pf.run_preflight(claim(None), PACKET, "", boom)
+    rep = pf.run_preflight(claim(None), packet(), "", boom)
     assert rep["status"] == "failed" and "ConnectionError" in rep["note"]
 
 
@@ -369,7 +371,7 @@ def test_preflight_unsupported_ats_and_urls_skip_without_fetching():
                      ("greenhouse", "https://careers.acme.com/jobs?gh_jid=5"),
                      ("greenhouse", "https://evil.example.com/acme/jobs/1"),
                      ("lever", "https://jobs.lever.co/solo")):
-        rep = pf.run_preflight(claim(None, ats=ats, url=url), PACKET, "", fetcher(200, gh_form(), calls))
+        rep = pf.run_preflight(claim(None, ats=ats, url=url), packet(), "", fetcher(200, gh_form(), calls))
         assert rep["status"] == "skipped"
     assert calls == []
 
@@ -389,7 +391,7 @@ LEVER_HTML = """<ul>
 def test_preflight_lever_apply_page():
     calls: list = []
     c = claim(None, ats="lever", url="https://jobs.lever.co/acme/1111-2222")
-    rep = pf.run_preflight(c, PACKET, "", fetcher(200, LEVER_HTML, calls))
+    rep = pf.run_preflight(c, packet(), "", fetcher(200, LEVER_HTML, calls))
     assert [g["label"] for g in rep["gaps"]] == ["Describe your Spark experience"]
     assert calls[0][0] == "https://jobs.lever.co/acme/1111-2222/apply"
 
@@ -407,10 +409,10 @@ def test_preflight_ashby_form():
     ]
     calls: list = []
     c = claim(None, ats="ashby", url="https://jobs.ashbyhq.com/acme/abc-def")
-    rep = pf.run_preflight(c, PACKET, "", fetcher(200, form(entries), calls))
+    rep = pf.run_preflight(c, packet(), "", fetcher(200, form(entries), calls))
     assert [g["label"] for g in rep["gaps"]] == ["Why us and why now?", "Preferred team"]
     assert calls[0][1]["variables"] == {"organizationHostedJobsPageName": "acme", "jobPostingId": "abc-def"}
-    assert pf.run_preflight(c, PACKET, "", fetcher(200, json.dumps({"errors": [{"message": "x"}]})))["status"] == \
+    assert pf.run_preflight(c, packet(), "", fetcher(200, json.dumps({"errors": [{"message": "x"}]})))["status"] == \
         "skipped"
 
 
