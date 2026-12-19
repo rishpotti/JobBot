@@ -5,7 +5,7 @@ Workday playbook (this packet only; one job, pages in this order):
 2. Start: always "Apply Manually" (never "Autofill with Resume"). Sign in only as the packet's Account line allows. "Sign in with Google" moves on
    instantly with no picker (account `exists` only); never "Apply with LinkedIn".
 3. Search-and-select fields (School, Degree, Field of Study, Language): click the input, type the full
-   value, ONE `find "<value> option"`, click the ref. No screenshot. Not found: retype the first word once, else
+   value (School: "Chapel Hill" / "Rourkela"), ONE `find "<value> option"`, click the ref. No screenshot. Not found: retype the first word once, else
    School "Other" (type the name in the text box that appears). Check the chosen value once; a wrong pick: pick again.
 4. Dates: `form_input` MM/YYYY exactly as the packet writes them.
 5. My Experience: add every Work experience block and both Education entries. Languages only if required. Never redo an entry the page

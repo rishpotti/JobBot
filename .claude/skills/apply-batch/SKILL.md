@@ -61,6 +61,8 @@ stop the whole batch and go to step 3.
         Ask the user to compare it with the filled form in the open Chrome tab (the tab is the truth; the summary is the
         applier's own account) and reply `go`, `fix <label>: <value>` or `skip <reason>`. In dry mode `go` means
         "looks right"; nothing is submitted.
+        A field valued "UNTICKED: needs the user's approval" (an agreement such as arbitration): ask the user about it by
+        name first ("Approve <label>? reply fix <label>: ticked, or skip"); never tick it on your own.
         On fix: keep a running list of every fixed label, run `python -m scripts.apply_tools approve KEY --fix` (the
         guard blocks the applier's clicks after awaiting_go until the user's word is recorded), relay the instruction to
         the SAME applier (SendMessage, its agent id) and handle its next `APPLY_RESULT` the same way.
