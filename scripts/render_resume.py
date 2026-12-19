@@ -9,6 +9,9 @@ plan.json: {"job_key": "...", "company": "Acme", "variant": "ml|as|swe|ds",
             "skills_order": ["<skill id or name>", ...],      (job-keyword skills first within their category)
             "skills_add": ["<skill id>", ...],                (must exist in resume_master.yaml or supplement.yaml)
             "skills_drop": ["<skill id>", ...],
+            "removes": ["<bullet id>", ...],                 (bullets dropped; an emptied role/project goes)
+            "adds": ["<bullet id>", ...],                    (extra bullets, nothing removed)
+            "drop_summary": true,                            (leave the Summary section out)
             "must_haves": [...], "nice_to_haves": [...]}        (the last two drive cutting and coverage)
 
 Steps: build from variants + master + supplement, truth-check rewords (revert on any new number or tool), render
@@ -155,6 +158,19 @@ def build_resume(master: Master, variants: dict, plan: dict, log: list[str]) -> 
         else:
             _add_bullet(master, res, add)
         log.append(f"swap: {rem} -> {add}")
+    for rem in plan.get("removes") or []:  # bullets taken off with nothing in their place
+        hit = [ids for kind in ("experience", "projects") for ids in res[kind].values() if rem in ids]
+        for ids in hit:
+            ids.remove(rem)
+        log.append(f"remove: {rem}" if hit else f"remove {rem} is not on the resume; skipped")
+    on_page = {b for kind in ("experience", "projects") for ids in res[kind].values() for b in ids}
+    for add in plan.get("adds") or []:  # extra bullets, nothing removed (the one-page cut still applies)
+        if add not in master.bullets:
+            log.append(f"add {add} not in master/supplement; skipped")
+        elif add not in on_page:
+            _add_bullet(master, res, add)
+            on_page.add(add)
+            log.append(f"add: {add}")
     for kind in ("experience", "projects"):
         res[kind] = {eid: ids for eid, ids in res[kind].items() if ids}
 
@@ -580,6 +596,8 @@ def render(plan: dict, profile: dict, master_data: dict, variants: dict, *, out_
     must = list(plan.get("must_haves") or [])
     nice = list(plan.get("nice_to_haves") or [])
     vdef = variants.get("variants", variants)[plan["variant"]]
+    if plan.get("drop_summary"):
+        vdef = {**vdef, "summary": ""}  # the template leaves the Summary section out when it is empty
     raw_key = str(plan.get("job_key") or "job")
     job_key = job_subdir(raw_key)  # same name rating_tools.safe_key gives work/diffs and work/plans files
     report: dict = {"job_key": plan.get("job_key"), "variant": plan["variant"], "log": log, "pdf": None, "tex": None,

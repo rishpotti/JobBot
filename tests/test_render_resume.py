@@ -247,3 +247,32 @@ def test_find_engine_falls_back_to_jobbot_bin(tmp_path, monkeypatch):
     (tmp_path / "x.pdf").write_text("", encoding="utf-8")
     rr.compile_pdf(tmp_path / "x.tex", str(exe))
     assert seen["cmd"][0] == str(exe) and "--outdir" in seen["cmd"]
+
+
+def test_adds_append_bullets_without_removing():
+    log: list[str] = []
+    res = rr.build_resume(rr.Master(MASTER), VARIANTS, {"variant": "ml", "adds": ["sup-1", "sup-1", "nope"]}, log)
+    on_page = [b for kind in ("experience", "projects") for ids in res[kind].values() for b in ids]
+    assert on_page.count("sup-1") == 1 and "acme-3" in on_page
+    assert "add: sup-1" in log and any("add nope not in master" in x for x in log)
+
+
+def test_drop_summary_leaves_the_section_out(tmp_path):
+    variants = copy.deepcopy(VARIANTS)
+    variants.get("variants", variants)["ml"]["summary"] = "Summary text here."
+    for drop, present in ((False, True), (True, False)):
+        plan = {"job_key": "acme/1", "company": "Acme", "variant": "ml", "drop_summary": drop}
+        rr.render(plan, PROFILE, copy.deepcopy(MASTER), variants, out_dir=tmp_path / "r", work_dir=tmp_path / "w",
+                  engine=None, compiler=fake_compile())
+        tex = next((tmp_path / "w" / "tex").glob("*.tex")).read_text(encoding="utf-8")
+        assert ("Summary text here." in tex) is present
+
+
+def test_removes_drop_bullets_and_empty_entries():
+    log: list[str] = []
+    m = rr.Master(MASTER)
+    base = rr.build_resume(m, VARIANTS, {"variant": "ml"}, [])
+    eid, ids = next(iter(base["experience"].items()))
+    res = rr.build_resume(m, VARIANTS, {"variant": "ml", "removes": [*ids, "nope"]}, log)
+    assert eid not in res["experience"]
+    assert any("remove nope is not on the resume" in x for x in log)
