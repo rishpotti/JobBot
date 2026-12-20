@@ -365,6 +365,10 @@
   "checked": "2026-12-13",
   "result": "none"
  },
+ "Aldro": {
+  "checked": "2026-12-20",
+  "result": "none"
+ },
  "Aleph": {
   "board": {
    "ats": "ashby",
@@ -402,6 +406,10 @@
  },
  "Alinea": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Alkali": {
+  "checked": "2026-12-20",
   "result": "none"
  },
  "Allen Institute": {
@@ -646,6 +654,10 @@
  },
  "Apple Machine Learning Research": {
   "checked": "2026-12-13",
+  "result": "none"
+ },
+ "Applied Electrodynamics, Inc.": {
+  "checked": "2026-12-20",
   "result": "none"
  },
  "Apprentice Health": {
@@ -1123,6 +1135,10 @@
   "checked": "2026-12-13",
   "result": "none"
  },
+ "Axal": {
+  "checked": "2026-12-20",
+  "result": "none"
+ },
  "Axel Travel": {
   "board": {
    "ats": "ashby",
@@ -1274,6 +1290,10 @@
  },
  "Becton Dickinson": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "BeeSafe AI": {
+  "checked": "2026-12-20",
   "result": "none"
  },
  "Before Health": {
@@ -1551,6 +1571,10 @@
  },
  "Brickanta": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Brickwise": {
+  "checked": "2026-12-20",
   "result": "none"
  },
  "BrightSpring Health Services": {
@@ -3044,6 +3068,10 @@
   "checked": "2026-12-07",
   "result": "found"
  },
+ "Docket": {
+  "checked": "2026-12-20",
+  "result": "none"
+ },
  "DocuSign": {
   "checked": "2026-12-13",
   "result": "none"
@@ -3641,6 +3669,15 @@
   "checked": "2026-12-13",
   "result": "none"
  },
+ "Fernstone": {
+  "board": {
+   "ats": "ashby",
+   "site": "",
+   "slug_or_tenant": "fernstone"
+  },
+  "checked": "2026-12-20",
+  "result": "found"
+ },
  "Fidelity": {
   "checked": "2026-12-13",
   "result": "none"
@@ -4236,6 +4273,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Glasskube": {
+  "checked": "2026-12-20",
+  "result": "none"
+ },
  "Glean": {
   "board": {
    "ats": "smartrecruiters",
@@ -4361,6 +4402,10 @@
  },
  "GovernGPT": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Gradon": {
+  "checked": "2026-12-20",
   "result": "none"
  },
  "Grafana Labs": {
@@ -5272,6 +5317,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Jinko": {
+  "checked": "2026-12-20",
+  "result": "none"
+ },
  "Joby Aviation": {
   "checked": "2026-12-13",
   "result": "none"
@@ -5576,6 +5625,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Lab0": {
+  "checked": "2026-12-20",
+  "result": "none"
+ },
  "Labcorp": {
   "checked": "2026-12-07",
   "result": "none"
@@ -5749,6 +5802,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Letterdrop": {
+  "checked": "2026-12-20",
+  "result": "none"
+ },
  "LexisNexis": {
   "checked": "2026-12-13",
   "result": "none"
@@ -5877,6 +5934,10 @@
  },
  "Loombotic": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Loops": {
+  "checked": "2026-12-20",
   "result": "none"
  },
  "LootRush": {
@@ -6889,6 +6950,10 @@
   "checked": "2026-12-13",
   "result": "none"
  },
+ "Novelcare": {
+  "checked": "2026-12-20",
+  "result": "none"
+ },
  "Novig": {
   "board": {
    "ats": "ashby",
@@ -7148,6 +7213,15 @@
  "Opalite Health": {
   "checked": "2026-12-07",
   "result": "none"
+ },
+ "Open": {
+  "board": {
+   "ats": "workable",
+   "site": "",
+   "slug_or_tenant": "open-252"
+  },
+  "checked": "2026-12-20",
+  "result": "found"
  },
  "OpenSpec": {
   "checked": "2026-12-07",
@@ -7903,6 +7977,10 @@
  },
  "Powder": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Prana": {
+  "checked": "2026-12-20",
   "result": "none"
  },
  "Praxis Robotics": {
@@ -8955,6 +9033,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "ShapeScale": {
+  "checked": "2026-12-20",
+  "result": "none"
+ },
  "Shasta Health": {
   "checked": "2026-12-07",
   "result": "none"
@@ -9350,6 +9432,10 @@
   "checked": "2026-12-13",
   "result": "none"
  },
+ "Sprites": {
+  "checked": "2026-12-20",
+  "result": "none"
+ },
  "Sprouts Farmers Market": {
   "checked": "2026-12-07",
   "result": "none"
@@ -9436,6 +9522,10 @@
  },
  "State Farm": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Statular": {
+  "checked": "2026-12-20",
   "result": "none"
  },
  "Stayflexi": {
@@ -9563,6 +9653,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Superunit": {
+  "checked": "2026-12-20",
+  "result": "none"
+ },
  "Surface Labs": {
   "board": {
    "ats": "greenhouse",
@@ -9629,6 +9723,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Swif.ai UEM": {
+  "checked": "2026-12-20",
+  "result": "none"
+ },
  "SwiftSku": {
   "checked": "2026-12-07",
   "result": "none"
@@ -9641,6 +9739,10 @@
   },
   "checked": "2026-12-07",
   "result": "found"
+ },
+ "Synapse Semiconductor": {
+  "checked": "2026-12-20",
+  "result": "none"
  },
  "Synchrony": {
   "checked": "2026-12-13",
@@ -10259,6 +10361,10 @@
  },
  "Type": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Typewise": {
+  "checked": "2026-12-20",
   "result": "none"
  },
  "U.S. Bancorp": {
@@ -10910,6 +11016,10 @@
  },
  "Westlake": {
   "checked": "2026-12-13",
+  "result": "none"
+ },
+ "Whalesync": {
+  "checked": "2026-12-20",
   "result": "none"
  },
  "Whatnot": {
