@@ -15,6 +15,9 @@
 .PARAMETER MinFreshRows
   Fresh runs only: skip the run (no claude, no cost) when the pre-check finds fewer than this many new rows to rate
   (default 3) and no hot rated row is waiting for a resume. Daily runs ignore it.
+.PARAMETER Model
+  Orchestrator model for the /rate-jobs session (default: haiku for -Fresh, sonnet otherwise). Scorer and tailor
+  subagents keep their own models.
 .PARAMETER CandidateDir
   Folder with the candidate files; exported as JOBBOT_CANDIDATE_DIR (default: <repo>\candidate).
 .PARAMETER ClaudePath
@@ -25,6 +28,7 @@ param(
     [switch]$Fresh,
     [int]$MaxChunks = 0,
     [int]$MinFreshRows = 3,
+    [string]$Model = '',
     [string]$CandidateDir = "",
     [string]$ClaudePath = ""
 )
@@ -85,6 +89,8 @@ if (-not $ClaudePath) {
     if ($cmd) { $ClaudePath = $cmd.Source }
 }
 $prompt = '/rate-jobs' + $(if ($Fresh) { ' fresh' } else { '' }) + $(if ($Dry) { ' dry' } else { '' })
+# Orchestrator model (the skill inherits it; scorers stay haiku, tailors sonnet). Fresh runs on haiku since 2026-12-19 (trial).
+if (-not $Model) { $Model = $(if ($Fresh) { 'haiku' } else { 'sonnet' }) }
 if ($MaxChunks -le 0) { $MaxChunks = $(if ($Dry -or $Fresh) { 1 } else { 10 }) }
 $finalStatus = 'ok'
 $finalExit = 0
@@ -191,7 +197,7 @@ if (-not $ClaudePath -or -not (Test-Path $ClaudePath)) {
     $out = @()
     $exit = 1
     try {
-        $out = & $ClaudePath -p $prompt --model sonnet --permission-mode default --max-turns 200 `
+        $out = & $ClaudePath -p $prompt --model $Model --permission-mode default --max-turns 200 `
         --output-format json --allowedTools $AllowedTools 2> $ErrFile
         $exit = $LASTEXITCODE
     } catch {

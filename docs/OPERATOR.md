@@ -60,7 +60,7 @@ Tests and lint (both clean before finishing any change): `python -m pytest -q` a
 
 **Scheduled (Windows Task Scheduler, registered by `scripts/install_tasks.ps1`)**: "JobBot Rating" daily 06:30 and
 "JobBot Fresh Rating" (09:00, 13:00, 18:00; hot rows only; skips itself when fewer than `-MinFreshRows` (3) new rows
-are waiting and no hot row needs a resume) run `scripts/run_rating.ps1` → `claude -p "/rate-jobs"` in a chunk loop; "JobBot Contacts" 07:15 runs `/find-contacts`; "JobBot Weekly Audit" Sunday 10:00 runs `/weekly-audit`.
+are waiting and no hot row needs a resume) run `scripts/run_rating.ps1` → `claude -p "/rate-jobs"` in a chunk loop (orchestrator: sonnet daily, haiku for fresh runs since 2026-12-19 as a cost trial; `-Model` overrides); "JobBot Contacts" 07:15 runs `/find-contacts`; "JobBot Weekly Audit" Sunday 10:00 runs `/weekly-audit`.
 Re-register after changing times: `powershell -ExecutionPolicy Bypass -File scripts\install_tasks.ps1`.
 Pause all scheduled runs: `python -m scripts.pause on [--hours N]` / `off` (or the dashboard button).
 One run at a time: `work/rating.lock` (`python -m scripts.runlock status`). Logs: `logs/rating-*.log`.
