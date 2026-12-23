@@ -903,7 +903,7 @@ STALE_RETAILOR_FROM = ("ready", "manual")
 
 def export_tailor_backlog(sh, max_n: int, out: Path, dry_run: bool, targets: dict | None = None, guard=None,
                           hot_only: bool = False, include_stale: bool = True, job_keys: list[str] | None = None,
-                          sources_mtime: float | None = None, root: Path = REPO_ROOT) -> dict:
+                          sources_mtime: float | None = None, root: Path = REPO_ROOT, force: bool = False) -> dict:
     """Rated rows that never got a resume (fit >= min_fit_tailor, not disqualified, no resume_file), best priority
     first; then (`include_stale`) ready/manual rows whose resume is older than resume_master/supplement/variants, so
     a resume-source change is re-tailored over the following runs. `job_keys`: only these rows (a stale or untailored
@@ -912,7 +912,9 @@ def export_tailor_backlog(sh, max_n: int, out: Path, dry_run: bool, targets: dic
     `rating_tools tailor-plan` merges with a chunk's own rows. The rating fields come from the Sheet;
     best_variant is the `variant=` note `finalize` wrote into fit_notes. The posting text
     is re-screened by the guard like export_new (a row the guard cannot screen is held back). `hot_only`: just rows
-    with a hot stamp (fresh runs). The file is local scratch, so a dry run writes it too."""
+    with a hot stamp (fresh runs). `force` (with `job_keys` only): a listed ready/manual row with a resume is
+    re-tailored even when that resume is current (the dashboard's Re-tailor button). The file is local scratch, so a
+    dry run writes it too."""
     targets = targets or get_targets()
     guard = guard or get_guard()
     jobs = need_tab(sh, "Jobs")
@@ -929,7 +931,8 @@ def export_tailor_backlog(sh, max_n: int, out: Path, dry_run: bool, targets: dic
         st = str(r.get("status", "")).strip().lower()
         fresh = st == "rated" and not str(r.get("resume_file", "")).strip()
         stale = ((include_stale or wanted is not None) and st in STALE_RETAILOR_FROM
-                 and resume_is_stale(r, mtime, root))
+                 and (resume_is_stale(r, mtime, root)
+                      or (force and wanted is not None and bool(str(r.get("resume_file", "")).strip()))))
         if not (fresh or stale):
             continue
         fit = num(r.get("fit_score"))

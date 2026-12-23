@@ -603,6 +603,10 @@ def test_backlog_adds_outdated_resumes_after_untailored_rows(tmp_path):
     assert [json.loads(x)["job_key"] for x in out.read_text(encoding="utf-8").splitlines()] == ["fresh"]
     q.export_tailor_backlog(sh, 10, out, False, job_keys=["man", "ok"], **kw)
     assert [json.loads(x)["job_key"] for x in out.read_text(encoding="utf-8").splitlines()] == ["man"]
+    q.export_tailor_backlog(sh, 10, out, False, job_keys=["man", "ok", "appl"], force=True, **kw)  # Re-tailor button
+    assert [json.loads(x)["job_key"] for x in out.read_text(encoding="utf-8").splitlines()] == ["ok", "man"]
+    q.export_tailor_backlog(sh, 10, out, False, force=True, **kw)  # force without job_keys changes nothing
+    assert "ok" not in [json.loads(x)["job_key"] for x in out.read_text(encoding="utf-8").splitlines()]
     assert q.resume_is_stale({"resume_file": "resumes/old.pdf"}, 2000.0, tmp_path)
     assert not q.resume_is_stale({"resume_file": "resumes/new.pdf"}, 2000.0, tmp_path)
     assert not q.resume_is_stale({"resume_file": ""}, 2000.0, tmp_path)

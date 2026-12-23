@@ -2,6 +2,8 @@
 .SYNOPSIS
   Start a /retailor session in Claude Code for the given jobs (the dashboard's "Tailor selected" button runs this in a
   new terminal). Never-tailored rated rows end as `manual`: you apply by hand and apply sessions skip them.
+  -Force (the dashboard's "Re-tailor selected"): re-tailor ready/manual rows even when their resume is current; each
+  keeps its status.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\tailor_session.ps1 -Job "ashby:abc...,lever:def..." [-Dry]
@@ -9,6 +11,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Job,
     [switch]$Dry,
+    [switch]$Force,
     [string]$ClaudePath = ""
 )
 
@@ -24,8 +27,9 @@ if (-not $ClaudePath) { $ClaudePath = (Get-Command claude -ErrorAction Stop).Sou
 
 $keys = @($Job -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($keys.Count -lt 1 -or $keys.Count -gt 25) { throw "give 1 to 25 job keys" }
-foreach ($k in $keys) { if ($k -notmatch '^[A-Za-z0-9:._-]{1,120}$') { throw "bad job key: $k" } }
+foreach ($k in $keys) { if ($k -notmatch '^[A-Za-z0-9:._\-/%?=~+]{1,300}$') { throw "bad job key: $k" } }
 $prompt = "/retailor " + ($keys -join ' ')
+if ($Force) { $prompt += " force" }
 if ($Dry) { $prompt += " dry" }
 
 # Keep in sync with the allowed-tools of .claude/skills/retailor and tailor-resume (no settings files are edited).
@@ -39,12 +43,13 @@ $Allowed = @(
     'PowerShell(python -m scripts.render_resume *)', 'PowerShell(python -m scripts.coverage *)'
 ) -join ','
 
-Write-Host "Tailor session for $($keys.Count) job(s): each ends as manual (you apply by hand). Type /exit when it reports RETAILOR: ok." -ForegroundColor Cyan
+$ends = $(if ($Force) { 'each keeps its status' } else { 'each ends as manual (you apply by hand)' })
+Write-Host "Tailor session for $($keys.Count) job(s): $ends. Type /exit when it reports RETAILOR: ok." -ForegroundColor Cyan
 Write-Host "Starting: claude `"$prompt`""
 $log = Join-Path $Repo 'logs\dashboard_actions.jsonl'
 New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
 $entry = @{ ts = (Get-Date).ToUniversalTime().ToString('s') + 'Z'; action = 'tailor_session'; n = $keys.Count
-            dry = [bool]$Dry } | ConvertTo-Json -Compress
+            dry = [bool]$Dry; force = [bool]$Force } | ConvertTo-Json -Compress
 [IO.File]::AppendAllText($log, $entry + "`n", (New-Object Text.UTF8Encoding($false)))
 # The prompt goes first: --allowedTools takes a list and would swallow a prompt placed after it.
 & $ClaudePath $prompt --model sonnet --permission-mode default --allowedTools $Allowed

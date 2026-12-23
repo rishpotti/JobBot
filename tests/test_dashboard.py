@@ -682,3 +682,39 @@ def test_tailor_needs_token_windows_idle_lock_and_one_at_a_time(served, monkeypa
     assert post(call, {"action": "tailor", "job_keys": ["rated"]})[0] == 409  # first session still running
     assert post(call, {"action": "apply", "n": 1})[0] == 409  # an apply session cannot start next to it
     assert len(started) == 1
+
+
+# ── Re-tailor selected (ready/manual rows that have a resume) ────────────────
+
+def test_retailor_checkbox_only_on_ready_or_manual_rows_with_a_resume(served):
+    sh, call, _, _ = served
+    sh.add("Jobs", **job("rdy", status="ready", fit_score="8", resume_file="resumes/r.pdf"))
+    sh.add("Jobs", **job("man", status="manual", fit_score="8", resume_file="resumes/m.pdf"))
+    sh.add("Jobs", **job("bare", status="manual", fit_score="8", resume_file=""))
+    page = call("GET")[1].decode()
+    assert 'class="rpick" value="rdy"' in page and 'class="rpick" value="man"' in page
+    assert 'class="rpick" value="bare"' not in page and 'class="rpick" value="rated"' not in page
+    assert "Re-tailor selected" in page
+    static = dash.render(dash.collect(seeded(), TODAY))
+    assert "rpick" not in static and "Re-tailor selected" not in static
+
+
+def test_retailor_selected_validates_and_launches_with_force(served, monkeypatch, tmp_path):
+    sh, call, _, _ = served
+    sh.add("Jobs", **job("url:https://x.com/jobs/1", status="manual", fit_score="8", resume_file="resumes/m.pdf"))
+    sh.add("Jobs", **job("rdy", status="ready", fit_score="8", resume_file="resumes/r.pdf"))
+    calls = []
+    monkeypatch.setattr(dash.subprocess, "Popen", lambda *a, **k: calls.append((a, k)))
+    monkeypatch.setattr(dash, "_is_windows", lambda: True)
+    monkeypatch.setattr(dash.shutil, "which", lambda name: f"C:/bin/{name}.exe")
+    assert post(call, {"action": "retailor", "job_keys": ["rated"]})[0] == 409  # no resume: use Tailor selected
+    assert post(call, {"action": "retailor", "job_keys": ["ready"]})[0] == 409  # ready but no resume_file
+    assert post(call, {"action": "retailor", "job_keys": ["x'; calc"]})[0] == 400
+    assert not calls
+    assert post(call, {"action": "retailor", "job_keys": ["rdy", "url:https://x.com/jobs/1"]}) == (
+        200, {"started": True})
+    script = str(tmp_path / "scripts" / "tailor_session.ps1")
+    assert calls[0][0][0][-1] == (f"& '{script}' -Job 'rdy,url:https://x.com/jobs/1' "
+                                  "-ClaudePath 'C:/bin/claude.exe' -Force")
+    log = [json.loads(x) for x in (tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert log[-1]["action"] == "retailor" and log[-1]["job_keys"] == ["rdy", "url:https://x.com/jobs/1"]
