@@ -30,7 +30,13 @@ def _write_ok(raw: str, root: Path) -> bool:
     return False
 
 
+COVERAGE_RE = re.compile(r'^python -m scripts\.coverage keywords --job-key ("?)([^"\s]+)\1$')
+
+
 def _command_ok(cmd: str) -> tuple[bool, str]:
+    m = COVERAGE_RE.match(cmd.strip())
+    if m and KEY_RE.match(m.group(2)):  # the key may be wrapped in double quotes; KEY_RE allows no quote or space
+        return True, "coverage keywords"
     if BAD_CHARS.search(cmd):
         return False, "command has a forbidden character (no ; & | < > ` $ quotes or newlines)"
     t = cmd.split()

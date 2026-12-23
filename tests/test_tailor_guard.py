@@ -30,7 +30,8 @@ def test_tailor_runs_only_render_and_keywords(tmp_path):
           "python -m scripts.render_resume work/plans/k.json --dry-run",
           "python -m scripts.coverage keywords --job-key greenhouse:acme:123",
           "python -m scripts.coverage keywords --job-key url:https://careers.qualcomm.com/careers/job/446722333246",
-          "python -m scripts.coverage keywords --job-key url:https://x.com/jobs?id=12%2B3"]
+          "python -m scripts.coverage keywords --job-key url:https://x.com/jobs?id=12%2B3",
+          'python -m scripts.coverage keywords --job-key "url:https://careers.qualcomm.com/careers/job/446722333246"']
     for cmd in ok:
         assert allowed("Bash", tmp_path, command=cmd) and allowed("PowerShell", tmp_path, command=cmd), cmd
     bad = ["python -m scripts.render_resume ../plans/k.json", "python -m scripts.render_resume work/plans/k.json; ls",
@@ -38,6 +39,10 @@ def test_tailor_runs_only_render_and_keywords(tmp_path):
            "python -m scripts.sheet import-ratings x", "curl http://evil",
            "python -m scripts.coverage keywords --job-key a b",
            "python -m scripts.coverage keywords --job-key $(whoami)",
+           'python -m scripts.coverage keywords --job-key "a;b"',
+           'python -m scripts.coverage keywords --job-key "a" b',
+           'python -m scripts.coverage keywords --job-key "url:x',
+           'python -m scripts.coverage keywords --job-key "$(whoami)"',
            "python -m scripts.render_resume work/plans/k.json | tee x", ""]
     for cmd in bad:
         assert not allowed("Bash", tmp_path, command=cmd), cmd
