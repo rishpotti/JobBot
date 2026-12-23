@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PLAN_RE = re.compile(r"^work/plans/[A-Za-z0-9._\-]+\.json$")
-KEY_RE = re.compile(r"^[A-Za-z0-9:._\-]{1,160}$")
+KEY_RE = re.compile(r"^[A-Za-z0-9:._\-/%?=~+]{1,300}$")  # url: keys carry / % ? = ~ +
 BAD_CHARS = re.compile(r"[;&|<>`$()\r\n\"'{}]")
 WRITE_AREAS = (("plans", ".json"), ("covers", ".txt"))
 
@@ -46,8 +46,10 @@ def _command_ok(cmd: str) -> tuple[bool, str]:
             else:
                 return False, f"render_resume option not allowed: {rest[0]}"
         return True, "render_resume"
-    if len(t) == 6 and t[:5] == ["python", "-m", "scripts.coverage", "keywords", "--job-key"] and KEY_RE.match(t[5]):
-        return True, "coverage keywords"
+    if t[:5] == ["python", "-m", "scripts.coverage", "keywords", "--job-key"]:
+        if len(t) == 6 and KEY_RE.match(t[5]):
+            return True, "coverage keywords"
+        return False, "coverage keywords takes one unquoted job key (letters, digits and : . _ - / % ? = ~ +)"
     return False, "only render_resume and coverage keywords may be run"
 
 

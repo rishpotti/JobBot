@@ -28,7 +28,9 @@ def test_tailor_runs_only_render_and_keywords(tmp_path):
     ok = ["python -m scripts.render_resume work/plans/k_1234abcd.json",
           "python -m scripts.render_resume work/plans/k.json --out-dir work/resumes_dry",
           "python -m scripts.render_resume work/plans/k.json --dry-run",
-          "python -m scripts.coverage keywords --job-key greenhouse:acme:123"]
+          "python -m scripts.coverage keywords --job-key greenhouse:acme:123",
+          "python -m scripts.coverage keywords --job-key url:https://careers.qualcomm.com/careers/job/446722333246",
+          "python -m scripts.coverage keywords --job-key url:https://x.com/jobs?id=12%2B3"]
     for cmd in ok:
         assert allowed("Bash", tmp_path, command=cmd) and allowed("PowerShell", tmp_path, command=cmd), cmd
     bad = ["python -m scripts.render_resume ../plans/k.json", "python -m scripts.render_resume work/plans/k.json; ls",
