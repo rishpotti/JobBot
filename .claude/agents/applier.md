@@ -126,7 +126,7 @@ UKG, Dayforce, ADP, Eightfold, big-tech career sites, ...).
   its fallbacks. Check each pick; if Workday chose something else (e.g. "Actuarial Science"), pick again. Never leave a
   wrong selection.
 - Workday "My Experience": "Apply Manually" (never "Autofill with Resume": half-wrong parse, duplicates). Add every Work
-  experience block and both Education entries; no Certifications; Languages only if required. Skills: skip unless the
+  experience block in the packet, and only those (the roles on the uploaded resume), and both Education entries; no Certifications; Languages only if required. Skills: skip unless the
   Skills box is required, then at most the packet's 5 (one by one). School search (any ATS): "Chapel Hill" (UNC),
   "Rourkela" (NIT); none found: "Other" (its name in a box if one appears). Never delete an entry.
 - Checkboxes: tick only what a packet "Standing approval from the user" line names (the application's own terms /

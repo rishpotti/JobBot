@@ -486,6 +486,27 @@ def work_history(roles: list[dict], descriptions: dict | None = None) -> list[st
     return out
 
 
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip().lower()
+
+
+def roles_on_resume(roles: list[dict], resume: Path | str | None, text_fn=None) -> list[dict]:
+    """The roles printed on the resume being uploaded (company name found in its text layer), so a form's work history
+    matches the resume: a supplement role the resume left out (e.g. a research assistantship) is not added. When the
+    text cannot be read, the resume_master.yaml roles only (no "sup-" roles)."""
+    text = ""
+    if resume:
+        try:
+            if text_fn is None:
+                from scripts.coverage import pdf_text as text_fn
+            text = _squash(text_fn(resume))
+        except Exception:  # noqa: BLE001 - unreadable PDF: fall back to the master roles
+            text = ""
+    if not text:
+        return [r for r in roles or [] if not str(r.get("id", "")).startswith("sup-")]
+    return [r for r in roles or [] if _squash(r.get("company")) and _squash(r.get("company")) in text]
+
+
 FORM_SKILLS_MAX = 5  # skip the Skills box unless it is required, then at most 5 (a Workday skill takes 2-3 actions)
 
 
@@ -668,7 +689,9 @@ def build_packet(claim: dict, profile: dict, bank: str, resume: Path, cover: Pat
               "match; add no others)", "", ", ".join(skills)]
     history = work_history(roles or [], profile.get("role_descriptions") or {})
     if history:
-        L += ["", "## Work experience (a \"My Experience\" page: add one entry per block, fields in this order)", ""]
+        L += ["", "## Work experience (a \"My Experience\" page: add one entry per block, fields in this order; these "
+              "are the roles on the uploaded resume: add no other role, even if the form or an autofill offers one)",
+              ""]
         L += history
     if progress:
         L += ["", "## Previous attempt (resume here)", "",
@@ -703,6 +726,7 @@ def cmd_prepare(claim_path: Path, work: Path, root: Path, dry: bool, allow_examp
         raise ToolError("candidate files are the committed example (Alex Example). Create candidate/ with your "
                         "own files, or pass --allow-example with --dry-run.")
     resume_path = resolve_resume(resume, claim.get("resume_file", ""), dry, work, root)
+    roles = roles_on_resume(roles, resume_path) if roles else roles  # the form lists only the resume's roles
     cover = resolve_cover(claim.get("cover_letter_file", ""), root, work)
     ats = str(claim.get("ats", "")).strip().lower()
     auto_ats = {str(a).strip().lower() for a in targets.get("auto_submit_ats", [])}

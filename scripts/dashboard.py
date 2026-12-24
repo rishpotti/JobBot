@@ -43,7 +43,7 @@ BELOW_LINE_TOP = 50
 BELOW_LINE_MIN_FIT = 5
 LIVE_ROWS = 50  # live page: rows per long table before "Show all" (the rest is fetched on demand)
 CACHE_TABS = ("Jobs", "Questions", "Outreach")
-CACHE_REFRESH_SECONDS = 120
+CACHE_REFRESH_SECONDS = 20  # the page polls /version every few seconds and redraws on a change
 
 
 def esc(value) -> str:
@@ -487,6 +487,7 @@ th.sort[data-dir=desc]::after{content:" \\25BC"}th.sort[data-dir=asc]::after{con
 .bar input[type=number]{width:56px}button{cursor:pointer;border:1px solid var(--line);border-radius:6px;
 background:var(--card);color:var(--fg);padding:3px 9px;font:inherit}button:hover{border-color:var(--acc)}
 td.act{white-space:nowrap}tr.done{opacity:.5}#msg{color:var(--mut)}.hint{color:var(--mut);font-size:12px}
+#recent{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--mut);margin:-4px 0 6px}
 """
 
 JS = """
@@ -544,16 +545,26 @@ function setOpen(tr){
   tr.classList.remove('done');td.replaceChildren(...tr._orig.map(n=>n.cloneNode(true)));tr._orig=null;bindAct(td);
   const cb=tr.querySelector('input.pick');if(cb){cb.disabled=false;}
 }
-async function act(key,a){  // the row changes now; the Sheet write runs in the background
-  rowsFor(key).forEach(tr=>setDone(tr,LABEL[a]+' (saving)'));updPick();
-  try{await post({action:a,job_key:key});rowsFor(key).forEach(tr=>setDone(tr,LABEL[a]));msg.textContent='';}
+function companyOf(key){const tr=rowsFor(key)[0];if(!tr)return key;  // first cell without a tick box
+  const td=[...tr.cells].find(c=>!c.querySelector('input'));
+  return td&&td.firstChild?td.firstChild.textContent.trim():key;}
+const recent=[];  // the last actions, each with Undo; kept outside the redrawn sections
+function drawRecent(){const box=document.getElementById('recent');if(!box)return;box.replaceChildren();
+  recent.forEach(e=>{const s=document.createElement('span');s.className='rec';
+    s.textContent=e.label+': '+e.company+' ';const a=document.createElement('a');a.href='#';a.textContent='Undo';
+    a.addEventListener('click',ev=>{ev.preventDefault();undo(e.key,e.label);});s.appendChild(a);box.appendChild(s);});}
+async function act(key,a){  // the row changes at once; the Sheet write and the redraw follow within a second or two
+  const company=companyOf(key);rowsFor(key).forEach(tr=>setDone(tr,LABEL[a]+' (saving)'));updPick();
+  try{await post({action:a,job_key:key});rowsFor(key).forEach(tr=>setDone(tr,LABEL[a]));msg.textContent='';
+    const i=recent.findIndex(e=>e.key===key);if(i>=0)recent.splice(i,1);
+    recent.unshift({key,label:LABEL[a],company});recent.splice(5);drawRecent();refreshLive();}
   catch(err){rowsFor(key).forEach(setOpen);updPick();msg.textContent='Not saved: '+err.message;}
 }
 async function undo(key,label){
   rowsFor(key).forEach(setOpen);updPick();
-  try{await post({action:'undo',job_key:key});msg.textContent='';}
-  catch(err){rowsFor(key).forEach(tr=>setDone(tr,label.replace(' (saving)','')));updPick();
-    msg.textContent='Undo failed: '+err.message;}
+  try{await post({action:'undo',job_key:key});msg.textContent='Undone: '+label;
+    const i=recent.findIndex(e=>e.key===key);if(i>=0)recent.splice(i,1);drawRecent();refreshLive();}
+  catch(err){msg.textContent='Undo failed: '+err.message;}
 }
 function bindAct(td){td.querySelectorAll('button[data-act]').forEach(b=>b.addEventListener('click',()=>{
   const tr=td.closest('tr');act(tr.dataset.key,b.dataset.act);}));}
@@ -580,7 +591,7 @@ async function showAll(b){
   b.disabled=true;b.textContent='Loading...';
   try{const r=await fetch('/section?name='+encodeURIComponent(b.dataset.section));
     if(!r.ok)throw new Error('HTTP '+r.status);
-    body.innerHTML=await r.text();wire(body);resort(body);
+    body.innerHTML=await r.text();wire(body);resort(body);const det=body.closest('details');if(det)det.dataset.all='1';
     body.querySelectorAll('input.pick,input.tpick,input.rpick').forEach(c=>{if(chosen.has(c.value))c.checked=true;});
     applyFilter();updPick();}
   catch(err){b.disabled=false;b.textContent='Show all';msg.textContent='Could not load: '+err.message;}
@@ -603,12 +614,49 @@ document.getElementById('retailorSel').addEventListener('click',async()=>{
     unpick('rpick',keys);
     msg.textContent='Re-tailor session for '+keys.length+' job(s) opened in a new terminal; they keep their status.';}
   catch(err){msg.textContent='Could not start: '+err.message;}});
-wire(document);
-document.querySelectorAll('td.wd button').forEach(b=>b.addEventListener('click',async()=>{
+function wireAccounts(root){root.querySelectorAll('td.wd button').forEach(b=>b.addEventListener('click',async()=>{
   const tr=b.closest('tr');tr.classList.add('done');b.disabled=true;b.textContent='Recorded';
-  try{await post({action:'account_created',site:b.dataset.site});msg.textContent='';}
+  try{await post({action:'account_created',site:b.dataset.site});msg.textContent='';refreshLive();}
   catch(err){tr.classList.remove('done');b.disabled=false;b.textContent='Account created';
-    msg.textContent='Not saved: '+err.message;}}));
+    msg.textContent='Not saved: '+err.message;}}));}
+wire(document);wireAccounts(document);
+// Live updates: redraw the tiles, accounts and sections in place (ticks, open sections, Show all, sorting and the
+// filter are kept) after every action and whenever /version says the Sheet data changed.
+let liveV=null,busy=false,again=false;
+async function refreshLive(){
+  if(busy){again=true;return;}busy=true;
+  try{
+    const r=await fetch('/',{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);
+    const doc=new DOMParser().parseFromString(await r.text(),'text/html');
+    const top=doc.getElementById('liveTop'),cards=doc.getElementById('liveCards');if(!top||!cards)return;
+    const ticks={};['pick','tpick','rpick'].forEach(c=>{ticks[c]=new Set(
+      [...document.querySelectorAll('input.'+c+':checked')].map(x=>x.value));});
+    const cur=[...document.querySelectorAll('#liveCards details')];
+    const open=cur.map(d=>d.open);
+    const sorts=cur.map(d=>{const b=d.querySelector('div.body');return b?b.dataset.sort||'':'';});
+    const allIdx=cur.map((d,i)=>d.dataset.all==='1'?i:-1).filter(i=>i>=0);
+    document.getElementById('liveTop').replaceChildren(...top.childNodes);
+    document.getElementById('liveCards').replaceChildren(...cards.childNodes);
+    const now=[...document.querySelectorAll('#liveCards details')];
+    now.forEach((d,i)=>{if(i<open.length)d.open=open[i];const b=d.querySelector('div.body');
+      if(b&&sorts[i])b.dataset.sort=sorts[i];});
+    wire(document.getElementById('liveCards'));wireAccounts(document.getElementById('liveTop'));
+    for(const i of allIdx){const b=now[i]&&now[i].querySelector('button.showall');if(b)await showAll(b);}
+    now.forEach(d=>{const b=d.querySelector('div.body');if(b)resort(b);});
+    Object.entries(ticks).forEach(([c,set])=>document.querySelectorAll('input.'+c).forEach(x=>{
+      if(set.has(x.value)&&!x.disabled)x.checked=true;}));
+    applyFilter();updPick();
+  }catch(e){/* keep the current page; the next poll tries again */}
+  finally{busy=false;if(again){again=false;refreshLive();}}
+}
+async function poll(){
+  if(document.hidden)return;
+  try{const r=await fetch('/version',{cache:'no-store'});const j=await r.json();
+    const age=document.getElementById('age');if(age)age.textContent=j.age;
+    if(liveV!==null&&j.v!==liveV)refreshLive();liveV=j.v;}catch(e){}
+}
+poll();setInterval(poll,4000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
 document.getElementById('refresh').addEventListener('click',()=>location.reload());
 document.getElementById('clearSel').addEventListener('click',()=>{
   document.querySelectorAll('input.pick,input.tpick,input.rpick').forEach(c=>{c.checked=false;});updPick();});
@@ -672,8 +720,10 @@ def render(d: dict, generated: datetime | None = None, token: str | None = None,
                f'<button id="pauseBtn" data-paused="{"1" if paused else "0"}">'
                f'{"Resume scheduled runs" if paused else "Pause scheduled runs (4h)"}</button>'
                f'<span class="sub" id="pauseState">{esc(pause_state)}</span><span id="msg"></span></div>'
-               + (f'<div class="hint">Sheet data from {esc(data_age)} (refreshed every '
-                  f'{CACHE_REFRESH_SECONDS // 60} min) · <a href="/?reload=1">Reload from the Sheet now</a></div>'
+               '<div id="recent"></div>'
+               + (f'<div class="hint">Sheet data from <span id="age">{esc(data_age)}</span> (re-read every '
+                  f'{CACHE_REFRESH_SECONDS} s; this page updates by itself) · '
+                  '<a href="/?reload=1">Reload from the Sheet now</a></div>'
                   if data_age else "") +
                '<div class="hint">Start apply session takes the top N ready jobs; Apply to selected takes the ticked '
                'ones. Both open a terminal where you approve each submit. "Manual only" keeps a job for you to apply '
@@ -687,11 +737,11 @@ def render(d: dict, generated: datetime | None = None, token: str | None = None,
             f'<style>{CSS}</style></head><body>'
             f'<h1>JobBot dashboard</h1><div class="sub">Generated {esc(generated.strftime("%Y-%m-%d %H:%M"))}'
             f' · scheduled runs: {esc(pause_state)}</div>'
-            f'{bar}<div class="tiles">{tile_html}</div>'
+            f'{bar}<div id="liveTop"><div class="tiles">{tile_html}</div>'
             f'{blocked_html(d.get("submit_blocked", []))}'
-            f'{accounts_html(d.get("accounts_needed", []), live)}'
+            f'{accounts_html(d.get("accounts_needed", []), live)}</div>'
             f'<input id="filter" type="search" placeholder="Filter by company or title" autocomplete="off">'
-            f'{cards}<script>{JS}</script>{live_js}</body></html>')
+            f'<div id="liveCards">{cards}</div><script>{JS}</script>{live_js}</body></html>')
 
 
 # ── serve mode ───────────────────────────────────────────────────────────────
@@ -741,6 +791,7 @@ class SheetCache:
         self._reloading = False
         self._pending: list[tuple[str, list]] = []
         self.loaded_at: datetime | None = None
+        self.version = 0  # bumped whenever the cached values change (reload, a write, a re-read row): the page redraws
 
     def _fetch(self, wss) -> dict[str, list[list[str]]]:
         titles = [w.title for w in wss if w.title in CACHE_TABS]
@@ -762,11 +813,14 @@ class SheetCache:
             with self.lock:
                 self._reloading = False
         with self.lock:
+            before = self._vals
             self._wss, self._vals = wss, vals
             for title, updates in self._pending:  # writes made while the reload was reading
                 self._apply(title, updates)
             self._pending = []
             self.loaded_at = datetime.now().astimezone()
+            if self._vals != before:
+                self.version += 1
 
     def _ensure(self) -> None:
         if self._wss is None:
@@ -801,6 +855,7 @@ class SheetCache:
     def patch(self, title: str, updates) -> None:
         with self.lock:
             self._apply(title, updates)
+            self.version += 1
             if self._reloading:
                 self._pending.append((title, list(updates)))
 
@@ -825,7 +880,9 @@ class SheetCache:
                 return False
             while len(grid) < n:
                 grid.append([])
-            grid[n - 1] = live
+            if grid[n - 1] != live:
+                grid[n - 1] = live
+                self.version += 1
             return True
 
     def age_label(self) -> str:
@@ -1129,6 +1186,9 @@ class Handler(BaseHTTPRequestHandler):
         params = dict(p.partition("=")[::2] for p in query.split("&") if p)
         if path == "/doc":
             return self._doc(unquote(params.get("f", "")))
+        if path == "/version":  # polled by the page: cheap, never reads the Sheet
+            st = self.state
+            return self._json(200, {"v": st.cache.version, "age": st.cache.age_label()})
         if path not in ("/", "/index.html", "/section"):
             return self._json(404, {"error": "not found"})
         st = self.state

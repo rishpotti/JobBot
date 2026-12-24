@@ -758,3 +758,14 @@ def test_back_to_ready_from_needs_human_and_undo(served, tmp_path):
     assert post(call, {"action": "ready", "job_key": "rated"})[0] == 409
     assert post(call, {"action": "undo", "job_key": "needs_human"})[0] == 200
     assert cell(sh, "needs_human", "status") == "needs_human"
+
+
+def test_version_endpoint_bumps_on_a_write_and_page_has_live_wrappers(served):
+    sh, call, _, _ = served
+    page = call("GET")[1].decode()
+    assert 'id="liveTop"' in page and 'id="liveCards"' in page and 'id="recent"' in page and "/version" in page
+    v0 = json.loads(call("GET", "/version")[1])["v"]
+    assert post(call, {"action": "skip", "job_key": "ready"})[0] == 200
+    v1 = json.loads(call("GET", "/version")[1])["v"]
+    assert v1 > v0
+    assert call("GET", "/version", host="evil.example")[0] == 403

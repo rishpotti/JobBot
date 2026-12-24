@@ -467,3 +467,16 @@ def test_accounts_needed_includes_manual_rows_but_not_referral_ones(tmp_path):
          "apply_notes": "manual:user | referral:Jane"},
     ]
     assert [n["site"] for n in at.accounts_needed(rows, work)] == ["gaig"]
+
+
+def test_roles_on_resume_lists_only_the_resume_roles():
+    roles = [{"id": "jsq", "company": "Juniper Square"}, {"id": "shop", "company": "Shopalyst"},
+             {"id": "sup-nit", "company": "NIT Rourkela"}, {"id": "sup-jsq", "company": "Juniper Square"}]
+    text = "Work Experience\nAI Engineer Intern\nJuniper  Square Remote\nEducation National Institute of Technology"
+    got = at.roles_on_resume(roles, "r.pdf", text_fn=lambda p: text)
+    assert [r["id"] for r in got] == ["jsq", "sup-jsq"]  # work_history merges the two Juniper Square entries
+
+    def broken(p):
+        raise OSError("unreadable")
+
+    assert [r["id"] for r in at.roles_on_resume(roles, "r.pdf", text_fn=broken)] == ["jsq", "shop"]
