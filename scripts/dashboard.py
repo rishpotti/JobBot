@@ -256,6 +256,10 @@ def _action_cell(r: dict) -> str:
     if str(r.get("status", "")).strip().lower() in q.MANUAL_ONLY_FROM:
         manual = ('<button data-act="manual" title="Keep this one for me to apply by hand; apply sessions skip it">'
                   'Manual only</button> ')
+    status = str(r.get("status", "")).strip().lower()
+    if status in q.BACK_TO_READY_FROM and "referral:" not in str(r.get("apply_notes", "")):
+        manual += ('<button data-act="ready" title="Let apply sessions take this job again (e.g. after you answered '
+                   'its question in the Sheet); the daily manual picks then leave it alone">Back to ready</button> ')
     rt = ""
     if retailorable(r):
         rt = (f' <label class="rt" title="Tick to rebuild this resume (Re-tailor selected); the job keeps its status">'
@@ -517,7 +521,7 @@ document.addEventListener('click',e=>{
 LIVE_JS = """
 const TOKEN=document.querySelector('meta[name=token]').content;
 const msg=document.getElementById('msg');
-const LABEL={applied:'Marked applied',skip:'Not interested',manual:'Manual only'};
+const LABEL={applied:'Marked applied',skip:'Not interested',manual:'Manual only',ready:'Back to ready'};
 async function post(body){
   const r=await fetch('/action',{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard-Token':TOKEN},
     body:JSON.stringify(body)});
@@ -875,7 +879,7 @@ class DashboardState:
     # -- actions --
     def handle(self, body: dict) -> dict:
         action = body.get("action")
-        if action in ("applied", "skip", "manual", "undo"):
+        if action in ("applied", "skip", "manual", "ready", "undo"):
             key = body.get("job_key")
             if not isinstance(key, str) or not key.strip():
                 raise ActionError(400, "job_key is required")
@@ -934,9 +938,14 @@ class DashboardState:
         self.log({"action": "manual", "job_key": key, "prior": res["prior"], "after_status": "manual"})
         return {"ok": True, "job_key": key, "status": "manual"}
 
+    def _do_ready(self, key: str) -> dict:
+        res = self._queue_call(q.mark_back_to_ready, key)
+        self.log({"action": "ready", "job_key": key, "prior": res["prior"], "after_status": "ready"})
+        return {"ok": True, "job_key": key, "status": "ready"}
+
     def _do_undo(self, key: str) -> dict:
         entry = self.last_entry(key)
-        undoable = ("applied", "skip", "manual")
+        undoable = ("applied", "skip", "manual", "ready")
         if not entry or entry.get("action") not in undoable or not isinstance(entry.get("prior"), dict):
             raise ActionError(409, "nothing to undo for this row (only dashboard actions can be undone)")
         jobs = q.need_tab(self.sh, "Jobs")

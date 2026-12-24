@@ -923,3 +923,18 @@ def test_claim_refusal_names_the_reason():
         assert q.claim(sh, None, False, targets=targets, job_key=key) is None
         assert words in q.claim_refusal(sh, key, False, targets), key
     assert "limit" in q.claim_refusal(sh, "new", False, {**targets, "apply_max_per_day": 0})
+
+
+def test_back_to_ready_drops_manual_tag_and_reservation_skips_it():
+    sh = FakeSheet()
+    ready(sh, "r0", 0.9)
+    ready(sh, "r1", 0.8)
+    t = {**TARGETS, "manual_top_n": 1}
+    q.reserve_manual(sh, False, targets=t)
+    assert sh.jobs()["r0"]["status"] == "manual"
+    q.mark_back_to_ready(sh, "r0", False)
+    row = sh.jobs()["r0"]
+    assert row["status"] == "ready" and "manual:" not in row["apply_notes"] and "ready:user" in row["apply_notes"]
+    t2 = {**TARGETS, "manual_top_n": 2}  # room for one more today: it goes to r1, never back to r0
+    res = q.reserve_manual(sh, False, targets=t2)
+    assert [r["job_key"] for r in res["reserved"]] == ["r1"] and sh.jobs()["r0"]["status"] == "ready"

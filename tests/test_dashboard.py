@@ -745,3 +745,16 @@ def test_indeed_link_rows_get_no_tick_and_are_refused(served, monkeypatch):
     monkeypatch.setattr(dash, "_is_windows", lambda: True)
     code, body = post(call, {"action": "apply", "job_keys": ["ind"]})
     assert code == 409 and "Indeed listing" in body["error"]
+
+
+def test_back_to_ready_from_needs_human_and_undo(served, tmp_path):
+    sh, call, _, _ = served
+    page = call("GET")[1].decode()
+    assert 'data-act="ready"' in page
+    assert post(call, {"action": "ready", "job_key": "needs_human"})[0] == 200
+    assert cell(sh, "needs_human", "status") == "ready"
+    assert cell(sh, "needs_human", "apply_notes") == "ready:user"
+    assert post(call, {"action": "ready", "job_key": "manual"})[0] == 409  # a referral company's row
+    assert post(call, {"action": "ready", "job_key": "rated"})[0] == 409
+    assert post(call, {"action": "undo", "job_key": "needs_human"})[0] == 200
+    assert cell(sh, "needs_human", "status") == "needs_human"

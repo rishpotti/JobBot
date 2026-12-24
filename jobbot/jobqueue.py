@@ -1415,7 +1415,7 @@ def finish(sh, job_key: str, status: str, reason: str, confirmation: str, record
 
 
 MANUAL_APPLY_FROM = ("ready", "manual", "rated", "new", "needs_human")
-UNDO_COLUMNS = ("status", "fit_notes", "apply_notes", "applied_at")
+UNDO_COLUMNS = ("status", "fit_notes", "apply_notes", "applied_at", "needs_human_reason")
 NOT_INTERESTED_NOTE = "user: not interested"
 
 
@@ -1476,6 +1476,31 @@ def mark_manual_only(sh, job_key: str, dry_run: bool) -> dict:
     jobs.set(row, "status", "manual")
     jobs.set(row, "apply_notes", _join(MANUAL_ONLY_TAG, *_drop(row.get("apply_notes"), "manual:", "claimed:")))
     return {"job_key": job_key, "status": "manual", "prior": prior, "cell_writes": jobs.flush(dry_run)}
+
+
+BACK_TO_READY_FROM = ("manual", "needs_human")
+BACK_TO_READY_TAG = "ready:user"
+
+
+def mark_back_to_ready(sh, job_key: str, dry_run: bool) -> dict:
+    """The user wants an apply session to take this row (e.g. after answering its question in the Sheet): status ready,
+    manual: tags and needs_human_reason cleared, note `ready:user` (the daily manual reservation then skips it).
+    Never a referral company's row: those are applied to by hand after asking for the referral."""
+    jobs = need_tab(sh, "Jobs")
+    row = _find_row(jobs, job_key)
+    current = str(row.get("status", "")).strip().lower()
+    if current not in BACK_TO_READY_FROM:
+        allowed = ", ".join(BACK_TO_READY_FROM)
+        raise ValueError(f"row is {row.get('status')!r}; only {allowed} rows can go back to ready")
+    if any(seg.startswith("referral:") for seg in _segments(row.get("apply_notes"))):
+        raise ValueError("a referral company's job: ask for the referral and apply by hand")
+    prior = _prior(row)
+    jobs.set(row, "status", "ready")
+    if "needs_human_reason" in jobs.index:
+        jobs.set(row, "needs_human_reason", "")
+    kept = _drop(row.get("apply_notes"), "manual:", "claimed:", BACK_TO_READY_TAG)
+    jobs.set(row, "apply_notes", _join(BACK_TO_READY_TAG, *kept))
+    return {"job_key": job_key, "status": "ready", "prior": prior, "cell_writes": jobs.flush(dry_run)}
 
 
 def restore_row(sh, job_key: str, prior: dict, dry_run: bool) -> dict:
@@ -1589,7 +1614,10 @@ def reserve_manual(sh, dry_run: bool, targets: dict | None = None) -> dict:
     referral = [r for r in all_ready if is_manual_company(r, targets)]  # do not count toward the top-n picks
     for r in referral:
         _mark_referral(jobs, r, targets, at)
-    ready = sorted((r for r in all_ready if r not in referral), key=_claim_key, reverse=True)
+    # a row the user sent back to ready (dashboard "Back to ready") is meant for an apply session: never reserved
+    ready = sorted((r for r in all_ready
+                    if r not in referral and BACK_TO_READY_TAG not in _segments(r.get("apply_notes"))),
+                   key=_claim_key, reverse=True)
     picked = ready[:room]
     for r in picked:
         jobs.set(r, "status", "manual")
