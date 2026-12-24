@@ -326,13 +326,16 @@ def resolve_site(url: str, ats: str, walls: dict[str, str]) -> str | None:
 
 
 def accounts_needed(rows: list[dict], work: Path) -> list[dict]:
-    """Login sites of ready rows with no ledger entry: site, company, jobs, best_priority, example_url, ats.
+    """Login sites of ready or manual rows (any row an apply session can be started for) with no ledger entry: site,
+    company, jobs, best_priority, example_url, ats. Referral rows are left out (never applied to by a session).
     Includes sites learned from account_walls.jsonl. Sorted by waiting jobs, then best priority. Pure."""
     have = accounts(work)
     walls = account_walls(work)
     groups: dict[str, list[dict]] = {}
     for r in rows:
-        if str(r.get("status", "")).strip().lower() != "ready":
+        if str(r.get("status", "")).strip().lower() not in q.CLAIM_BY_KEY_FROM:
+            continue
+        if any(seg.strip().startswith("referral:") for seg in str(r.get("apply_notes") or "").split("|")):
             continue
         site = resolve_site(str(r.get("url", "")), str(r.get("ats", "")), walls)
         if site and site not in have:

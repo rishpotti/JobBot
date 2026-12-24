@@ -456,3 +456,14 @@ def test_source_url_is_a_canonical_column_and_wiring():
     order = [ps1.index("scripts.backfill_text --max"), ps1.index("--resolve-links"),
              ps1.index("scripts.notify ack-poll")]
     assert order == sorted(order)
+
+
+def test_accounts_needed_includes_manual_rows_but_not_referral_ones(tmp_path):
+    work = tmp_path / "work"
+    rows = [
+        {**row("1", "https://gaig.wd1.myworkdayjobs.com/GAIG_External/job/1", "workday", "manual", company="GAIG"),
+         "apply_notes": "manual:2026-12-24"},
+        {**row("2", "https://ref.wd5.myworkdayjobs.com/ext/job/1", "workday", "manual", company="Ref"),
+         "apply_notes": "manual:user | referral:Jane"},
+    ]
+    assert [n["site"] for n in at.accounts_needed(rows, work)] == ["gaig"]
