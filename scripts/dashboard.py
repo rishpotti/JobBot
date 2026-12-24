@@ -562,6 +562,8 @@ function updPick(){const n=picked().length;const b=document.getElementById('appl
   tb.textContent='Tailor selected ('+t+')';tb.disabled=t===0||t>25;
   const r=rpicked().length;const rb=document.getElementById('retailorSel');
   rb.textContent='Re-tailor selected ('+r+')';rb.disabled=r===0||r>25;}
+function unpick(cls,keys){const ks=new Set(keys);  // untick the jobs a session was started for
+  document.querySelectorAll('input.'+cls).forEach(c=>{if(ks.has(c.value))c.checked=false;});updPick();}
 function bindPick(c){c.addEventListener('change',()=>{
   document.querySelectorAll('input.'+c.className).forEach(o=>{if(o.value===c.value)o.checked=c.checked;});updPick();});}
 function wire(root){
@@ -583,17 +585,18 @@ async function loadAll(){for(const b of [...document.querySelectorAll('button.sh
 f.addEventListener('input',()=>{if(f.value.trim())loadAll();});
 document.getElementById('applySel').addEventListener('click',async()=>{
   const keys=picked();msg.textContent='Starting a session for '+keys.length+' job(s)...';
-  try{await post({action:'apply',job_keys:keys,dry:document.getElementById('applyDry').checked});
+  try{await post({action:'apply',job_keys:keys,dry:document.getElementById('applyDry').checked});unpick('pick',keys);
     msg.textContent='Apply session for '+keys.length+' selected job(s) opened in a new terminal window.';}
   catch(err){msg.textContent='Could not start: '+err.message;}});
 document.getElementById('tailorSel').addEventListener('click',async()=>{
   const keys=tpicked();msg.textContent='Starting a tailor session for '+keys.length+' job(s)...';
-  try{await post({action:'tailor',job_keys:keys,dry:document.getElementById('applyDry').checked});
+  try{await post({action:'tailor',job_keys:keys,dry:document.getElementById('applyDry').checked});unpick('tpick',keys);
     msg.textContent='Tailor session for '+keys.length+' job(s) opened in a new terminal window; they end as manual.';}
   catch(err){msg.textContent='Could not start: '+err.message;}});
 document.getElementById('retailorSel').addEventListener('click',async()=>{
   const keys=rpicked();msg.textContent='Starting a re-tailor session for '+keys.length+' job(s)...';
   try{await post({action:'retailor',job_keys:keys,dry:document.getElementById('applyDry').checked});
+    unpick('rpick',keys);
     msg.textContent='Re-tailor session for '+keys.length+' job(s) opened in a new terminal; they keep their status.';}
   catch(err){msg.textContent='Could not start: '+err.message;}});
 wire(document);
@@ -603,6 +606,8 @@ document.querySelectorAll('td.wd button').forEach(b=>b.addEventListener('click',
   catch(err){tr.classList.remove('done');b.disabled=false;b.textContent='Account created';
     msg.textContent='Not saved: '+err.message;}}));
 document.getElementById('refresh').addEventListener('click',()=>location.reload());
+document.getElementById('clearSel').addEventListener('click',()=>{
+  document.querySelectorAll('input.pick,input.tpick,input.rpick').forEach(c=>{c.checked=false;});updPick();});
 document.getElementById('applyGo').addEventListener('click',async()=>{
   const n=parseInt(document.getElementById('applyN').value,10);msg.textContent='Starting...';
   try{await post({action:'apply',n:n,dry:document.getElementById('applyDry').checked});
@@ -658,6 +663,8 @@ def render(d: dict, generated: datetime | None = None, token: str | None = None,
                'Tailor selected (0)</button>'
                '<button id="retailorSel" disabled title="Tick re-tailor on ready or manual jobs (up to 25)">'
                'Re-tailor selected (0)</button>'
+               '<button id="clearSel" title="Untick every job (apply, tailor and re-tailor ticks)">'
+               'Clear selection</button>'
                f'<button id="pauseBtn" data-paused="{"1" if paused else "0"}">'
                f'{"Resume scheduled runs" if paused else "Pause scheduled runs (4h)"}</button>'
                f'<span class="sub" id="pauseState">{esc(pause_state)}</span><span id="msg"></span></div>'

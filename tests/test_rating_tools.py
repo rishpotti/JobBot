@@ -547,3 +547,16 @@ def test_fresh_schedule_is_three_runs_and_small_runs_are_skipped():
     assert "[int]$MinFreshRows = 3" in ps1
     assert "$Fresh -and $probeN -ge 0 -and $probeN -lt $MinFreshRows -and $backlogN -le 0" in ps1
     assert "scripts.rating_tools *" in ps1  # prepare/finish/publish run under the existing pattern
+
+
+def test_session_done_marks_only_a_tailor_window(tmp_path, monkeypatch):
+    from scripts import rating_tools as rt_mod
+
+    monkeypatch.delenv("JOBBOT_TAILOR_SESSION", raising=False)
+    assert rt_mod.cmd_session_done(tmp_path)["session_done"] is False
+    assert not (tmp_path / "tailor_sessions").exists()
+    monkeypatch.setenv("JOBBOT_TAILOR_SESSION", "../evil")
+    assert rt_mod.cmd_session_done(tmp_path)["session_done"] is False
+    monkeypatch.setenv("JOBBOT_TAILOR_SESSION", "t20261224-123")
+    assert rt_mod.cmd_session_done(tmp_path)["session_done"] is True
+    assert (tmp_path / "tailor_sessions" / "session-t20261224-123.done").is_file()

@@ -44,14 +44,22 @@ $Allowed = @(
 ) -join ','
 
 $ends = $(if ($Force) { 'each keeps its status' } else { 'each ends as manual (you apply by hand)' })
-Write-Host "Tailor session for $($keys.Count) job(s): $ends. Type /exit when it reports RETAILOR: ok." -ForegroundColor Cyan
+Write-Host "Tailor session for $($keys.Count) job(s): $ends. The window closes about 30 s after RETAILOR: ok." -ForegroundColor Cyan
 Write-Host "Starting: claude `"$prompt`""
 $log = Join-Path $Repo 'logs\dashboard_actions.jsonl'
 New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
 $entry = @{ ts = (Get-Date).ToUniversalTime().ToString('s') + 'Z'; action = 'tailor_session'; n = $keys.Count
             dry = [bool]$Dry; force = [bool]$Force } | ConvertTo-Json -Compress
 [IO.File]::AppendAllText($log, $entry + "`n", (New-Object Text.UTF8Encoding($false)))
+# When /retailor ends ok it runs `rating_tools session-done`; a hidden watcher then stops claude about 30 seconds later
+# and this window closes. After an error or a busy lock it stays open so you can read it.
+$env:JOBBOT_TAILOR_SESSION = 't{0}-{1}' -f (Get-Date -Format 'yyyyMMddHHmmss'), $PID
+Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+    ('"{0}"' -f (Join-Path $PSScriptRoot 'apply_session_watch.ps1')), '-ParentPid', $PID, '-Session',
+    $env:JOBBOT_TAILOR_SESSION, '-MarkerDir', 'tailor_sessions') | Out-Null
 # The prompt goes first: --allowedTools takes a list and would swallow a prompt placed after it.
 & $ClaudePath $prompt --model sonnet --permission-mode default --allowedTools $Allowed
 $code = $LASTEXITCODE
-if ($code) { Write-Host "claude exited with code $code." -ForegroundColor Yellow; Read-Host 'Press Enter to close' }
+$done = Join-Path $Repo "work\tailor_sessions\session-$($env:JOBBOT_TAILOR_SESSION).done"
+if (Test-Path $done) { Remove-Item $done -Force }   # closed by the watcher after RETAILOR: ok: nothing to show
+elseif ($code) { Write-Host "claude exited with code $code." -ForegroundColor Yellow; Read-Host 'Press Enter to close' }

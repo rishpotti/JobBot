@@ -234,6 +234,7 @@ def test_get_page_has_token_and_buttons(served):
     page = payload.decode()
     assert status == 200 and 'content="tok123"' in page
     assert 'data-act="applied"' in page and "Start apply session" in page and 'data-key="ready"' in page
+    assert 'id="clearSel"' in page and "unpick('pick',keys)" in page and "unpick('rpick',keys)" in page
     assert call("GET", host="evil.example")[0] == 403
     assert call("GET", host=f"localhost:{port}")[0] == 200
     assert call("GET", "/other")[0] == 404

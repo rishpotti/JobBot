@@ -33,4 +33,6 @@ These are the tailoring steps of `/rate-jobs` (steps 4-7), for just KEYS. They s
    parallel; each replies with one line (`FAILED ...` skips that row only). Then step 6.
 6. `python -m scripts.rating_tools publish DRY` (collect, then `sheet import-ratings work/ready.jsonl`; a ready or manual
    row keeps its status and gets the new resume_file; a never-tailored `rated` row picked by hand becomes `manual`).
-7. Print one line per job (company, decision, resume file) and end with `RETAILOR: ok <count>`.
+7. Print one line per job (company, decision, resume file), then run `python -m scripts.rating_tools session-done`
+   (in the dashboard's tailor window it closes the window about 30 s later; anywhere else it does nothing), and end
+   with `RETAILOR: ok <count>`. Also run it before `RETAILOR: ok 0` in step 1. Never run it after an error or busy.

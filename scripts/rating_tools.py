@@ -123,6 +123,27 @@ def clear_stage_files(work: Path) -> None:
             shutil.rmtree(work / d, ignore_errors=True)
 
 
+TAILOR_SESSION_ENV = "JOBBOT_TAILOR_SESSION"
+TAILOR_SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+
+
+def cmd_session_done(work: Path, dry_run: bool = False) -> dict:
+    """End of a /retailor run in the dashboard's tailor window (scripts/tailor_session.ps1 sets JOBBOT_TAILOR_SESSION):
+    writes work/tailor_sessions/session-<id>.done, and scripts/apply_session_watch.ps1 closes that window about 30 s
+    later. Anywhere else (an apply session's re-tailor, a terminal) there is no id and nothing happens."""
+    import os
+
+    sid = os.environ.get(TAILOR_SESSION_ENV, "").strip()
+    if not TAILOR_SESSION_RE.match(sid):
+        return {"session_done": False, "note": "no tailor session window: nothing to close"}
+    f = work / "tailor_sessions" / f"session-{sid}.done"
+    if dry_run:
+        return {"session_done": False, "dry_run": True, "note": f"would write {f}"}
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(datetime.now().isoformat(timespec="seconds"), encoding="utf-8")
+    return {"session_done": True, "note": "the window closes in about 30 seconds"}
+
+
 def cmd_reset(work: Path) -> dict:
     """Start of a run: clear every stage file plus the export outputs, so a failed export cannot leave old rows."""
     clear_stage_files(work)
@@ -886,6 +907,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--size", type=int, default=10)
     sub.add_parser("finalize")
     sub.add_parser("reset")
+    sp = sub.add_parser("session-done", help="end of /retailor: the dashboard's tailor window closes about 30 s later")
+    sp.add_argument("--dry-run", action="store_true", help="say what would happen; write no marker")
     sp = sub.add_parser("tailor-plan")
     sp.add_argument("--top", type=int, help="default: tailor_top_n from targets.yaml")
     sp.add_argument("--only", nargs="*", default=None, metavar="JOB_KEY",
@@ -917,6 +940,8 @@ def run(args, runner: SheetRunner | None = None) -> dict:
         return cmd_publish(work, args.dry_run, runner)
     if cmd == "reset":
         return cmd_reset(work)
+    if cmd == "session-done":
+        return cmd_session_done(work, args.dry_run)
     if cmd == "batches":
         return cmd_batches(work, args.size, allow_example=args.allow_example)
     if cmd == "merge":
