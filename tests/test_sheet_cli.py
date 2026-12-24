@@ -909,3 +909,17 @@ def test_reprioritize_decays_recency_and_writes_only_changes():
     assert rows["done"]["priority"] == "0.1"
     later = q.reprioritize(sh, True, targets=TARGETS, at=NOW + timedelta(days=3))
     assert later["changed"] == 2  # both decay three days on
+
+
+def test_claim_refusal_names_the_reason():
+    sh = FakeSheet()
+    sh.add("Jobs", **job("ind", status="manual", url="https://www.indeed.com/viewjob?jk=1"))
+    sh.add("Jobs", **job("done", status="applied"))
+    sh.add("Jobs", **job("new", status="new"))
+    sh.add("Jobs", **job("ref", status="ready", company="Refco"))
+    targets = {**TARGETS, "manual_companies": ["Refco"]}
+    for key, words in (("ind", "Indeed listing"), ("done", "already applied"), ("new", "status is 'new'"),
+                       ("ref", "referral company"), ("zz", "not in the Sheet")):
+        assert q.claim(sh, None, False, targets=targets, job_key=key) is None
+        assert words in q.claim_refusal(sh, key, False, targets), key
+    assert "limit" in q.claim_refusal(sh, "new", False, {**targets, "apply_max_per_day": 0})

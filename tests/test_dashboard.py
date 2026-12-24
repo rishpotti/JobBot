@@ -734,3 +734,13 @@ def test_apply_selected_takes_manual_rows_but_not_referral_ones(served, monkeypa
     assert not calls
     assert post(call, {"action": "apply", "job_keys": ["mine", "ready"]}) == (200, {"started": True})
     assert "-Job 'mine,ready'" in calls[0][0][0][-1]
+
+
+def test_indeed_link_rows_get_no_tick_and_are_refused(served, monkeypatch):
+    sh, call, _, _ = served
+    sh.add("Jobs", **job("ind", status="manual", url="https://www.indeed.com/viewjob?jk=1", resume_file="r.pdf"))
+    page = call("GET")[1].decode()
+    assert 'class="pick" value="ind"' not in page and "no company link" in page
+    monkeypatch.setattr(dash, "_is_windows", lambda: True)
+    code, body = post(call, {"action": "apply", "job_keys": ["ind"]})
+    assert code == 409 and "Indeed listing" in body["error"]

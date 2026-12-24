@@ -1290,6 +1290,40 @@ def claim(sh, ats: str | None, dry_run: bool, targets: dict | None = None, job_k
     return {k: row.get(k, "") for k in CLAIM_FIELDS}
 
 
+def claim_refusal(sh, job_key: str, dry_run: bool, targets: dict | None = None) -> str:
+    """Why `claim(job_key=...)` returned nothing, in words the user can act on (same checks, same order)."""
+    targets = targets or get_targets()
+    at = now()
+    jobs = need_tab(sh, "Jobs")
+    row = next((r for r in jobs.rows if r["job_key"] == job_key), None)
+    if row is None:
+        return "not in the Sheet"
+    status = str(row.get("status", "")).strip().lower()
+    today = local_date(at, targets)
+    in_flight = sum(1 for r in jobs.rows if str(r.get("status", "")).lower() == "applying" or (
+        str(r.get("status", "")).lower() == "applied" and (ts := parse_ts(r.get("applied_at"))) is not None
+        and local_date(ts, targets) == today))
+    if in_flight >= targets["apply_max_per_day"] and not dry_run:
+        return f"today's application limit is reached ({in_flight} of apply_max_per_day {targets['apply_max_per_day']})"
+    if status == "applied":
+        return "already applied"
+    if status == "applying":
+        return "another apply session has it right now"
+    if not dry_run and status not in CLAIM_BY_KEY_FROM:
+        return f"status is {status!r}; only ready or manual rows can be applied to"
+    if not dry_run and is_indeed_url(row.get("url")):
+        return ("the link is still the Indeed listing (no company application page found yet): apply by hand, "
+                "or put the company's posting link on the row")
+    if not dry_run and is_manual_company(row, targets):
+        return "referral company: ask for the referral and apply by hand"
+    company = str(row.get("company", "")).strip().lower()
+    n = applied_counts(sh, at).get(company, 0)
+    if not dry_run and n >= targets["per_company_per_30d"]:
+        return (f"{n} applications to {row.get('company', '')} in the last 30 days "
+                f"(per_company_per_30d is {targets['per_company_per_30d']})")
+    return "the row changed while it was being claimed (another session or the dashboard); try again"
+
+
 def release(sh, job_key: str, note: str, dry_run: bool) -> dict:
     """Puts an `applying` row back to `ready`, or `manual` for a picked manual row (the user skipped it or the session
     was cut short)."""

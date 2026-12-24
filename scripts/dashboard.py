@@ -271,10 +271,22 @@ def _pick_cell(r: dict) -> str:
 PICKABLE = ("ready", "manual")  # Apply to selected: ready rows, and manual rows the user picks (never referral ones)
 
 
+def _no_pick_cell(r: dict) -> str:
+    """No tick box; an Indeed listing in an apply-able status says why (the session would refuse it)."""
+    status = str(r.get("status", "")).strip().lower()
+    if status in PICKABLE and q.is_indeed_url(r.get("url")):
+        return ('<td><span class="pill" title="The link is still the Indeed listing; apply sessions need the '
+                "company's own application page. Apply by hand, or wait for link resolution.\">"
+                "no company link</span></td>")
+    return "<td></td>"
+
+
 def pickable(r: dict) -> bool:
     status = str(r.get("status", "")).strip().lower()
     if status == "manual" and ("referral:" in str(r.get("apply_notes", "")) or q.is_manual_company(r, _visa_targets())):
         return False  # a referral company: ask for the referral and apply by hand
+    if q.is_indeed_url(r.get("url")):
+        return False  # apply sessions never claim an Indeed listing; it waits for the company's own link
     return status in PICKABLE
 
 
@@ -333,7 +345,7 @@ def job_table(rows: list[dict], kind: str = "job", actions: bool = False, limit:
             badge += f' <span class="pill visa">{esc(label)}</span>'
         cells = [f"<td>{esc(r.get('company'))}{badge}</td>", f"<td>{_link(r.get('url'), r.get('title'))}</td>"]
         if pick:
-            cells.insert(0, _pick_cell(r) if pickable(r) else _tailor_cell(r) if tailorable(r) else "<td></td>")
+            cells.insert(0, _pick_cell(r) if pickable(r) else _tailor_cell(r) if tailorable(r) else _no_pick_cell(r))
         if kind == "manual":
             notes = str(r.get("apply_notes", "")) + " " + str(r.get("tags", ""))
             route = ("ask for referral" if "referral:" in notes
@@ -968,6 +980,9 @@ class DashboardState:
             if k not in rows:
                 raise ActionError(404, f"job_key {k} not found")
             status = str(rows[k].get("status", "")).strip().lower()
+            if q.is_indeed_url(rows[k].get("url")):
+                raise ActionError(409, f"{rows[k].get('company', k)}: the link is still the Indeed listing (no company "
+                                       "application page yet); apply by hand")
             if not pickable(rows[k]):
                 raise ActionError(409, f"{k} is {status!r}; only ready rows and manual rows (not referral companies) "
                                        "can be applied to")

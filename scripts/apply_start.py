@@ -125,7 +125,11 @@ def session_start(sh, work: Path, root: Path, o: Opts, loaders=None, fetch=None)
         claim = q.claim(sh, o.ats, o.dry, job_key=key, exclude=excl, skip_without_account=key is None, work=work)
         if claim is None:
             if key:
-                skipped.append([key, "claim failed (not ready, capped, or taken)"])
+                try:
+                    why = q.claim_refusal(sh, key, o.dry)
+                except Exception as exc:  # noqa: BLE001 - the reason is a courtesy; never fail the session on it
+                    why = f"reason unknown ({str(exc)[:80]})"
+                skipped.append([key, f"not claimed: {why}"])
                 continue
             break
         k = claim["job_key"]
