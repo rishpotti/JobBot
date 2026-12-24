@@ -115,6 +115,8 @@ class Master:
         self.extras: list[dict] = list(data.get("extras") or [])
         self.skill_categories: tuple[str, ...] | None = (
             tuple(data["skill_categories"]) if data.get("skill_categories") else None)
+        # resume_master.yaml `experience_heading:` (e.g. "Work Experience"); default "Experience"
+        self.experience_heading: str = str(data.get("experience_heading") or "Experience").strip() or "Experience"
 
     def skill_terms(self) -> set[str]:
         out: set[str] = set()
@@ -370,9 +372,10 @@ def _dates(start, end) -> str:
     return f"{s} -- {e}".strip(" -") if s or e else ""
 
 
-def _link(url: str, label: str) -> Raw:
+def _link(url: str, label: str, underline: bool = True) -> Raw:
     safe = re.sub(r"([%#&])", r"\\\1", str(url))
-    return Raw(f"\\href{{{safe}}}{{\\underline{{{tex_escape(label)}}}}}")
+    text = tex_escape(label)
+    return Raw(f"\\href{{{safe}}}{{\\underline{{{text}}}}}" if underline else f"\\href{{{safe}}}{{{text}}}")
 
 
 def header_items(profile: dict) -> list[Raw]:
@@ -380,11 +383,12 @@ def header_items(profile: dict) -> list[Raw]:
     hdr = profile.get("resume_header")
     if isinstance(hdr, dict) and hdr:
         items: list[Raw] = []
+        ul = hdr.get("underline_links", True) is not False  # resume_header.underline_links: false = plain links
         if hdr.get("phone"):
             items.append(Raw(tex_escape(hdr["phone"])))
         if hdr.get("email"):
-            items.append(_link(f"mailto:{hdr['email']}", hdr["email"]))
-        items += [_link(lk["url"], lk["label"]) for lk in hdr.get("links") or []]
+            items.append(_link(f"mailto:{hdr['email']}", hdr["email"], ul))
+        items += [_link(lk["url"], lk["label"], ul) for lk in hdr.get("links") or []]
         if hdr.get("extra"):
             items.append(Raw(tex_escape(hdr["extra"])))
         return items
@@ -442,6 +446,7 @@ def build_context(profile: dict, master: Master, res: dict, variant: dict) -> di
         "summary": variant.get("summary") or "",
         "education": education_rows(profile),
         "experience": entries("experience"),
+        "experience_heading": master.experience_heading,
         "projects": entries("projects"),
         "skills": skill_lines(master, res["skills"]),
         "extras": extras,

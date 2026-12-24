@@ -196,3 +196,15 @@ def test_keywords_cli_with_plan(cdir, tmp_path, capsys):
     rep = json.loads(capsys.readouterr().out)
     by = {r["term"]: r for r in rep["terms"]}
     assert by["Python"]["resume_count"] >= 2 and by["Rust"]["status"] == "gap" and by["RAG"]["status"] == "have"
+
+
+def test_plain_header_links_and_experience_heading_options():
+    profile = {**copy.deepcopy(PROFILE), "resume_header": {
+        "email": "a@example.com", "underline_links": False,
+        "links": [{"label": "linkedin.com/in/x", "url": "https://www.linkedin.com/in/x"}]}}
+    master = {**copy.deepcopy(MASTER), "experience_heading": "Work Experience"}
+    tex = _tex(profile, master)
+    assert r"\href{https://www.linkedin.com/in/x}{linkedin.com/in/x}" in tex
+    assert r"\href{mailto:a@example.com}{a@example.com}" in tex and r"\underline" not in tex
+    assert r"\section{Work Experience}" in tex
+    assert r"\section{Experience}" in _tex(copy.deepcopy(PROFILE), copy.deepcopy(MASTER))  # default

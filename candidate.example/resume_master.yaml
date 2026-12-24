@@ -108,6 +108,7 @@ projects:
         metrics: ["2 of 5 nodes"]
 # The labels of the skills lines on the resume, in order. Optional: leave it out for these five. Use your own
 # (e.g. ["Clinical Skills", "Certifications", "Equipment"]); every skill's `category` must be one of them.
+# experience_heading: Work Experience   # optional title of the Experience section (default "Experience")
 skill_categories: ["Languages", "GenAI & Agents", "Machine Learning", "Data & Systems", "Cloud & Tools"]
 skills:
   - {id: sk-python, name: Python, aliases: [py], category: Languages}

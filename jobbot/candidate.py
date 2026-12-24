@@ -293,6 +293,7 @@ def load_master() -> dict:
         "education": master["education"],
         "extras": master["extras"],
         "skill_categories": list(categories),
+        "experience_heading": str(master_data.get("experience_heading") or "").strip(),
         "index": index,
     }
     return copy.deepcopy(merged)
