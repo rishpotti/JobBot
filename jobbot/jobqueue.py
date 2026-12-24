@@ -878,13 +878,53 @@ RESUME_SOURCES = ("resume_master.yaml", "supplement.yaml", "variants.yaml")
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+# profile.yaml fields printed on a resume (render_resume: header, name, education). Only a change to one of these makes
+# resumes outdated; form answers, salary, EEO and the rest of profile.yaml do not.
+PROFILE_RESUME_FIELDS = ("name", "resume_header", "education", "links", "phone", "email", "location")
+PROFILE_STAMP = ".profile_resume_stamp.json"
+
+
+def profile_resume_changed_at(cand_dir: Path) -> float:
+    """When the resume part of profile.yaml last changed (0 when unknown). A fingerprint of PROFILE_RESUME_FIELDS is
+    kept in <cand_dir>/.profile_resume_stamp.json; when it differs, the change dates from profile.yaml's mtime. The
+    first call only records the fingerprint (0: nothing becomes outdated just because the stamp is new)."""
+    import hashlib
+
+    import yaml
+
+    prof = Path(cand_dir) / "profile.yaml"
+    stamp = Path(cand_dir) / PROFILE_STAMP
+    try:
+        data = yaml.safe_load(prof.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return 0.0
+    part = {k: data.get(k) for k in PROFILE_RESUME_FIELDS} if isinstance(data, dict) else {}
+    digest = hashlib.sha256(json.dumps(part, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    try:
+        old = json.loads(stamp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = None
+    if isinstance(old, dict) and old.get("sha256") == digest:
+        return float(old.get("since") or 0.0)
+    since = prof.stat().st_mtime if isinstance(old, dict) else 0.0
+    try:
+        tmp = stamp.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"sha256": digest, "since": since}), encoding="utf-8")
+        tmp.replace(stamp)
+    except OSError:
+        pass
+    return since
+
+
 def resume_sources_mtime(cand_dir: Path | None = None) -> float:
-    """Newest modification time of the files every resume is built from (0 when none can be read)."""
+    """Newest modification time of the files every resume is built from (0 when none can be read): resume_master,
+    supplement, variants, and the last change to the resume part of profile.yaml (header, name, education)."""
     if cand_dir is None:
         from jobbot import candidate
 
         cand_dir = Path(candidate.candidate_dir())
     times = [(Path(cand_dir) / n).stat().st_mtime for n in RESUME_SOURCES if (Path(cand_dir) / n).is_file()]
+    times.append(profile_resume_changed_at(Path(cand_dir)))
     return max(times, default=0.0)
 
 

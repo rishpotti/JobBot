@@ -623,3 +623,28 @@ def test_retailored_manual_row_stays_manual(tmp_path):
     assert res["rated"] == 1 and not res["rejected"]
     row = sh.jobs()["man"]
     assert row["status"] == "manual" and row["resume_file"] == "resumes/b.pdf"
+
+
+def test_profile_resume_fields_make_resumes_outdated_but_form_answers_do_not(tmp_path):
+    import os
+
+    from jobbot import jobqueue as jq
+
+    cand = tmp_path / "cand"
+    cand.mkdir()
+    (cand / "resume_master.yaml").write_text("a: 1\n", encoding="utf-8")
+    os.utime(cand / "resume_master.yaml", (1000, 1000))
+    prof = cand / "profile.yaml"
+
+    def write(text, t):
+        prof.write_text(text, encoding="utf-8")
+        os.utime(prof, (t, t))
+
+    write("name: A\nresume_header: {links: [{label: LinkedIn, url: old}]}\nhow_heard: x\n", 2000)
+    assert jq.resume_sources_mtime(cand) == 1000  # first call only records the fingerprint
+    write("name: A\nresume_header: {links: [{label: LinkedIn, url: old}]}\nhow_heard: y\n", 3000)
+    assert jq.resume_sources_mtime(cand) == 1000  # a form answer changed: resumes stay current
+    write("name: A\nresume_header: {links: [{label: LinkedIn, url: new}]}\nhow_heard: y\n", 4000)
+    assert jq.resume_sources_mtime(cand) == 4000  # the header changed: resumes older than this are outdated
+    write("name: A\nresume_header: {links: [{label: LinkedIn, url: new}]}\nhow_heard: z\n", 5000)
+    assert jq.resume_sources_mtime(cand) == 4000  # the header change keeps its time

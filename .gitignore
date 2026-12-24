@@ -16,3 +16,4 @@ logs/
 
 # Claude Code agent worktrees
 .claude/worktrees/
+.profile_resume_stamp.json
