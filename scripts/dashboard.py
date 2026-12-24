@@ -268,7 +268,14 @@ def _pick_cell(r: dict) -> str:
     return f'<td><input type="checkbox" class="pick" value="{esc(r.get("job_key"))}" aria-label="select"></td>'
 
 
-PICKABLE = ("ready",)  # apply sessions claim only ready rows
+PICKABLE = ("ready", "manual")  # Apply to selected: ready rows, and manual rows the user picks (never referral ones)
+
+
+def pickable(r: dict) -> bool:
+    status = str(r.get("status", "")).strip().lower()
+    if status == "manual" and ("referral:" in str(r.get("apply_notes", "")) or q.is_manual_company(r, _visa_targets())):
+        return False  # a referral company: ask for the referral and apply by hand
+    return status in PICKABLE
 
 
 def _tailor_cell(r: dict) -> str:
@@ -312,7 +319,7 @@ def job_table(rows: list[dict], kind: str = "job", actions: bool = False, limit:
         head.insert(2, "Route")
     if kind == "needs":
         head.append("Reason")
-    pick = actions and kind == "job"
+    pick = actions and kind in ("job", "manual")
     if pick:
         head.insert(0, "")
     if actions:
@@ -326,8 +333,7 @@ def job_table(rows: list[dict], kind: str = "job", actions: bool = False, limit:
             badge += f' <span class="pill visa">{esc(label)}</span>'
         cells = [f"<td>{esc(r.get('company'))}{badge}</td>", f"<td>{_link(r.get('url'), r.get('title'))}</td>"]
         if pick:
-            status = str(r.get("status", "")).strip().lower()
-            cells.insert(0, _pick_cell(r) if status in PICKABLE else _tailor_cell(r) if tailorable(r) else "<td></td>")
+            cells.insert(0, _pick_cell(r) if pickable(r) else _tailor_cell(r) if tailorable(r) else "<td></td>")
         if kind == "manual":
             notes = str(r.get("apply_notes", "")) + " " + str(r.get("tags", ""))
             route = ("ask for referral" if "referral:" in notes
@@ -634,7 +640,7 @@ def render(d: dict, generated: datetime | None = None, token: str | None = None,
                '<label>Jobs <input id="applyN" type="number" min="1" max="10" value="3"></label>'
                '<label><input id="applyDry" type="checkbox"> dry run</label>'
                '<button id="applyGo">Start apply session</button>'
-               '<button id="applySel" disabled title="Tick jobs in Hot or Ready (up to 10)">'
+               '<button id="applySel" disabled title="Tick ready or manual jobs (up to 10)">'
                'Apply to selected (0)</button>'
                '<button id="tailorSel" disabled title="Tick rated jobs in the below-the-line table (up to 25)">'
                'Tailor selected (0)</button>'
@@ -945,7 +951,8 @@ class DashboardState:
         return self._launch(n, dry, [])
 
     def _do_apply_selected(self, keys, dry) -> dict:
-        """An apply session for exactly these ready rows (the session claims each by job_key, in this order)."""
+        """An apply session for exactly these ready or manual rows (the session claims each by job_key, in this order;
+        a manual row goes back to manual if it is released)."""
         if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k.strip() for k in keys):
             raise ActionError(400, "job_keys must be a non-empty list of job keys")
         keys = list(dict.fromkeys(k.strip() for k in keys))
@@ -961,8 +968,9 @@ class DashboardState:
             if k not in rows:
                 raise ActionError(404, f"job_key {k} not found")
             status = str(rows[k].get("status", "")).strip().lower()
-            if status not in PICKABLE:
-                raise ActionError(409, f"{k} is {status!r}; only ready rows can be applied to")
+            if not pickable(rows[k]):
+                raise ActionError(409, f"{k} is {status!r}; only ready rows and manual rows (not referral companies) "
+                                       "can be applied to")
         return self._launch(len(keys), dry, keys)
 
     @staticmethod

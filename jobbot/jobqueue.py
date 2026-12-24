@@ -1222,10 +1222,20 @@ def is_indeed_url(url) -> bool:
     return host == "indeed.com" or host.endswith(".indeed.com")
 
 
+CLAIM_BY_KEY_FROM = ("ready", "manual")  # a manual row is claimed only when the user names it (Apply to selected)
+
+
+def back_status(row: dict) -> str:
+    """Where a released, requeued or reclaimed row goes: `manual` when it carries a manual: tag (the user's
+    Manual only or the daily reservation), so no apply session picks it on its own; else `ready`."""
+    return "manual" if any(s.startswith("manual:") for s in _segments(row.get("apply_notes"))) else "ready"
+
+
 def claim(sh, ats: str | None, dry_run: bool, targets: dict | None = None, job_key: str | None = None,
           exclude: list[str] | None = None, skip_without_account: bool = False,
           work: Path | None = None, skip_workday_without_account: bool = False) -> dict | None:
-    """Claims the best ready row (or the row `job_key`). A dry run with job_key returns any non-applied row.
+    """Claims the best ready row (or the row `job_key`, which may also be a manual row the user picked; a referral
+    company's row never). A dry run with job_key returns any non-applied row.
     `exclude`: job_keys never returned (a dry run changes nothing, so it would hand back the same top row).
     `skip_without_account` (alias `skip_workday_without_account`): rows whose login site (Workday tenant, iCIMS,
     ...) has no entry in the accounts ledger (work/apply/accounts.jsonl) are not returned.
@@ -1249,7 +1259,7 @@ def claim(sh, ats: str | None, dry_run: bool, targets: dict | None = None, job_k
     if job_key:
         row = next((r for r in jobs.rows if r["job_key"] == job_key), None)
         status = str(row.get("status", "")).strip().lower() if row else ""
-        if row is None or status == "applied" or (not dry_run and status != "ready"):
+        if row is None or status == "applied" or (not dry_run and status not in CLAIM_BY_KEY_FROM):
             return None
         if not dry_run and is_indeed_url(row.get("url")):
             return None  # waits for its real application link
@@ -1281,7 +1291,8 @@ def claim(sh, ats: str | None, dry_run: bool, targets: dict | None = None, job_k
 
 
 def release(sh, job_key: str, note: str, dry_run: bool) -> dict:
-    """Puts an `applying` row back to `ready` (the user skipped it or the session was cut short)."""
+    """Puts an `applying` row back to `ready`, or `manual` for a picked manual row (the user skipped it or the session
+    was cut short)."""
     jobs = need_tab(sh, "Jobs")
     row = next((r for r in jobs.rows if r["job_key"] == job_key), None)
     if row is None:
@@ -1289,10 +1300,11 @@ def release(sh, job_key: str, note: str, dry_run: bool) -> dict:
     if str(row.get("status", "")).strip().lower() != "applying":
         raise ValueError(f"row is {row.get('status')!r}; only an applying row can be released")
     stamp = f"released:{iso(now())}" + (f" {note.strip()}" if note.strip() else "")
-    jobs.set(row, "status", "ready")
+    back = back_status(row)
+    jobs.set(row, "status", back)
     # keep the claim stamp as history (the row is no longer applying, so reclaim ignores it)
     jobs.set(row, "apply_notes", _join(*_segments(row.get("apply_notes")), stamp))
-    return {"job_key": job_key, "status": "ready", "cell_writes": jobs.flush(dry_run)}
+    return {"job_key": job_key, "status": back, "cell_writes": jobs.flush(dry_run)}
 
 
 FINISH_FROM = ("applying", "manual", "needs_human", "ready")
@@ -1451,7 +1463,7 @@ def reclaim(sh, dry_run: bool, work_dir: Path | None = None) -> list[str]:
                 jobs.set(r, "needs_human_reason", POSSIBLE_SUBMIT)
                 jobs.set(r, "apply_notes", _join(*kept, f"reclaim-held:{iso(at)}"))
             else:
-                jobs.set(r, "status", "ready")
+                jobs.set(r, "status", back_status(r))
                 jobs.set(r, "apply_notes", _join(*kept, f"reclaimed:{iso(at)}"))
             freed.append(r["job_key"])
     jobs.flush(dry_run)
@@ -1594,7 +1606,7 @@ def requeue_answered(sh, dry_run: bool, work_dir: Path | None = None) -> list[st
 
 
 def _to_ready(jobs, row: dict, note: str) -> None:
-    jobs.set(row, "status", "ready")
+    jobs.set(row, "status", back_status(row))  # a picked manual row goes back to manual
     if "needs_human_reason" in jobs.index:
         jobs.set(row, "needs_human_reason", "")
     jobs.set(row, "apply_notes", _join(*_segments(row.get("apply_notes")), f"requeued:{iso(now())} {note}".strip()))
@@ -1608,8 +1620,9 @@ def requeue(sh, job_key: str, note: str, dry_run: bool) -> dict:
         raise LookupError(f"job_key {job_key} not found")
     if str(row.get("status", "")).strip().lower() != "needs_human":
         raise ValueError(f"row is {row.get('status')!r}; only a needs_human row can be requeued")
+    back = back_status(row)
     _to_ready(jobs, row, note.strip() or "by hand")
-    return {"job_key": job_key, "status": "ready", "cell_writes": jobs.flush(dry_run)}
+    return {"job_key": job_key, "status": back, "cell_writes": jobs.flush(dry_run)}
 
 
 # ── expire ───────────────────────────────────────────────────────────────────

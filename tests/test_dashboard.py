@@ -718,3 +718,19 @@ def test_retailor_selected_validates_and_launches_with_force(served, monkeypatch
                                   "-ClaudePath 'C:/bin/claude.exe' -Force")
     log = [json.loads(x) for x in (tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines()]
     assert log[-1]["action"] == "retailor" and log[-1]["job_keys"] == ["rdy", "url:https://x.com/jobs/1"]
+
+
+def test_apply_selected_takes_manual_rows_but_not_referral_ones(served, monkeypatch):
+    sh, call, _, _ = served
+    sh.add("Jobs", **job("mine", status="manual", apply_notes="manual:user", resume_file="resumes/m.pdf"))
+    sh.add("Jobs", **job("ref", status="manual", apply_notes="referral:2026-06-10"))
+    page = call("GET")[1].decode()
+    assert 'class="pick" value="mine"' in page and 'class="pick" value="ref"' not in page
+    calls = []
+    monkeypatch.setattr(dash.subprocess, "Popen", lambda *a, **k: calls.append((a, k)))
+    monkeypatch.setattr(dash, "_is_windows", lambda: True)
+    monkeypatch.setattr(dash.shutil, "which", lambda name: f"C:/bin/{name}.exe")
+    assert post(call, {"action": "apply", "job_keys": ["ref"]})[0] == 409
+    assert not calls
+    assert post(call, {"action": "apply", "job_keys": ["mine", "ready"]}) == (200, {"started": True})
+    assert "-Job 'mine,ready'" in calls[0][0][0][-1]

@@ -702,6 +702,23 @@ def test_claim_job_key_dry_run_any_status_but_applied():
     assert q.claim(sh, None, True, targets=TARGETS, job_key="d") is None
 
 
+def test_picked_manual_row_is_claimed_by_key_only_and_goes_back_to_manual():
+    sh = FakeSheet()
+    sh.add("Jobs", **job("m", status="manual", priority="0.99", apply_notes="manual:user"))
+    sh.add("Jobs", **job("ref", status="manual", company="Refco", apply_notes="referral:2026-06-10"))
+    targets = {**TARGETS, "manual_companies": ["Refco"]}
+    assert q.claim(sh, None, False, targets=targets) is None  # never picked on its own
+    assert q.claim(sh, None, False, targets=targets, job_key="ref") is None  # referral company: by hand only
+    assert q.claim(sh, None, False, targets=targets, job_key="m")["job_key"] == "m"
+    assert sh.jobs()["m"]["status"] == "applying"
+    assert q.release(sh, "m", "skipped", False)["status"] == "manual"
+    assert sh.jobs()["m"]["status"] == "manual" and "manual:user" in sh.jobs()["m"]["apply_notes"]
+    # a requeued picked manual row also goes back to manual
+    sh.add("Jobs", **job("h", status="needs_human", apply_notes="manual:2026-06-09"))
+    assert q.requeue(sh, "h", "fixed", False)["status"] == "manual" and sh.jobs()["h"]["status"] == "manual"
+    assert q.back_status({"apply_notes": "claimed:x | released:y"}) == "ready"
+
+
 def test_cli_claim_out_writes_json_and_exit_3_when_none(tmp_path, capsys):
     sh = FakeSheet()
     ready(sh, "a", 0.5)

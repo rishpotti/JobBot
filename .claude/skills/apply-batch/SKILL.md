@@ -84,7 +84,7 @@ stop the whole batch and go to step 3.
            Submit in the open tab, then reply submitted", and on "submitted" SendMessage the same applier "the user
            clicked Submit; read the page and report" (if the user would rather not, finish `needs_human`, reason
            "submit not approved").
-        On skip run `python -m scripts.sheet release KEY` (back to ready) or finish as `needs_human` with the user's reason.
+        On skip run `python -m scripts.sheet release KEY` (back to ready, or manual for a manual row the user picked) or finish as `needs_human` with the user's reason.
         Dry: on "looks right", test that permission prompts reach the user: `python -m scripts.apply_tools approve KEY
         --probe` (arms a harmless hover over the Submit button; nothing is submitted), call
         `mcp__claude-in-chrome__computer` with exactly its `input`, and tell the user "a TEST permission prompt (harmless

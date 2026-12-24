@@ -83,7 +83,7 @@ $prompt = "/apply-batch $N"
 if ($Ats) { $prompt += " --ats $Ats" }
 if ($Job) {
     $keys = @($Job -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-    foreach ($k in $keys) { if ($k -notmatch '^[A-Za-z0-9:._-]{1,120}$') { throw "bad job key: $k" } }
+    foreach ($k in $keys) { if ($k -notmatch '^[A-Za-z0-9:._\-/%?=~+]{1,300}$') { throw "bad job key: $k" } }
     $N = [Math]::Max($N, $keys.Count)
     $prompt = "/apply-batch $N --job " + ($keys -join ',')
     if ($Ats) { $prompt += " --ats $Ats" }
