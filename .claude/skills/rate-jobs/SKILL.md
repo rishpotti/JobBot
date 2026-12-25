@@ -56,7 +56,9 @@ report and does everything its name's steps used to do. You only run them, dispa
    (add " dry" when dry). Up to 4 may run in parallel (each writes only its own `work/plans/`, `work/diffs/` and
    `work/covers/` files); wait for a group to finish before starting the next. Each replies with one line. A line
    starting `FAILED` skips that row only (note it for the summary); stop only on a systemic error (every row failing the
-   same way). Do not read the plans or diffs yourself.
+   same way). Do not read the plans or diffs yourself. To check where one row stands (a reply you cannot place, a
+   row missing from a report), run `python -m scripts.rating_tools row-status --job-key <KEY>`; never grep or read
+   `work/*.jsonl` directly (that is denied and fails the run).
    Then `python -m scripts.rating_tools publish DRY` (collect the finished rows into `work/ready.jsonl` and
    `sheet import-ratings` them).
 8. `waas` rows: write a founder note of at most 600 characters, facts only from `work/candidate_brief.md` and the

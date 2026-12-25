@@ -144,6 +144,41 @@ def cmd_session_done(work: Path, dry_run: bool = False) -> dict:
     return {"session_done": True, "note": "the window closes in about 30 seconds"}
 
 
+ROW_STATUS_FIELDS = ("company", "title", "variant", "best_variant", "tailor_decision", "fit", "priority", "explicit",
+                     "backlog", "manual_pick", "coverage", "resume_file", "plan_path", "cover_path", "why")
+
+
+def cmd_row_status(work: Path, job_key: str, dry_run: bool = False) -> dict:
+    """Where one job_key stands in this run's work files (tailor plan, to-tailor list, decisions, ready list) and
+    which of its output files exist. Short fields only, never the posting text: the orchestrator uses this instead
+    of reading or grepping work/ files. Read-only (`dry_run` changes nothing)."""
+    key = str(job_key or "").strip()
+    if not key:
+        raise ToolError("row-status needs --job-key")
+
+    def find(name: str) -> dict | None:
+        for r in read_jsonl_opt(work / name):
+            if str(r.get("job_key", "")) == key:
+                return {k: r[k] for k in ROW_STATUS_FIELDS if k in r}
+        return None
+
+    sk = safe_key(key)
+    files = {"diff": work / "diffs" / f"{sk}.txt", "cover_letter": work / "covers" / f"{sk}.txt"}
+    out: dict = {"job_key": key, "dry_run": dry_run}
+    for label, name in (("tailor_plan", "tailor_plan.jsonl"), ("to_tailor", "to_tailor.jsonl"),
+                        ("decision", "decisions.jsonl"), ("ready", "ready.jsonl")):
+        out[label] = find(name)
+    plans = sorted((work / "plans").glob(f"{sk}*")) if (work / "plans").is_dir() else []
+    out["files"] = {k: f.is_file() for k, f in files.items()} | {"plan": bool(plans)}
+    dec = out["decision"] or {}
+    if dec.get("resume_file"):
+        out["files"]["resume"] = (work.parent / str(dec["resume_file"])).is_file()
+    seen = [k for k in ("tailor_plan", "to_tailor", "decision", "ready") if out[k]]
+    out["summary"] = ("not in this run's work files" if not seen
+                      else "in " + ", ".join(seen) + ("" if out["ready"] else "; not in ready.jsonl yet"))
+    return out
+
+
 def cmd_reset(work: Path) -> dict:
     """Start of a run: clear every stage file plus the export outputs, so a failed export cannot leave old rows."""
     clear_stage_files(work)
@@ -909,6 +944,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("reset")
     sp = sub.add_parser("session-done", help="end of /retailor: the dashboard's tailor window closes about 30 s later")
     sp.add_argument("--dry-run", action="store_true", help="say what would happen; write no marker")
+    sp = sub.add_parser("row-status", help="where one job stands in this run's work files (instead of grepping them)")
+    sp.add_argument("--job-key", required=True)
+    sp.add_argument("--dry-run", action="store_true", help="read-only either way")
     sp = sub.add_parser("tailor-plan")
     sp.add_argument("--top", type=int, help="default: tailor_top_n from targets.yaml")
     sp.add_argument("--only", nargs="*", default=None, metavar="JOB_KEY",
@@ -942,6 +980,8 @@ def run(args, runner: SheetRunner | None = None) -> dict:
         return cmd_reset(work)
     if cmd == "session-done":
         return cmd_session_done(work, args.dry_run)
+    if cmd == "row-status":
+        return cmd_row_status(work, args.job_key, args.dry_run)
     if cmd == "batches":
         return cmd_batches(work, args.size, allow_example=args.allow_example)
     if cmd == "merge":

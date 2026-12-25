@@ -560,3 +560,20 @@ def test_session_done_marks_only_a_tailor_window(tmp_path, monkeypatch):
     monkeypatch.setenv("JOBBOT_TAILOR_SESSION", "t20261224-123")
     assert rt_mod.cmd_session_done(tmp_path)["session_done"] is True
     assert (tmp_path / "tailor_sessions" / "session-t20261224-123.done").is_file()
+
+
+def test_row_status_reports_one_row_without_posting_text(tmp_path):
+    from scripts import rating_tools as rt_mod
+
+    key = "landed:abc-1"
+    (tmp_path / "to_tailor.jsonl").write_text(json.dumps(
+        {"job_key": key, "company": "Acme", "tailor_decision": "swap", "posting_excerpt": "SECRET POSTING"}) + "\n",
+        encoding="utf-8")
+    (tmp_path / "diffs").mkdir()
+    (tmp_path / "diffs" / f"{rt_mod.safe_key(key)}.txt").write_text("d", encoding="utf-8")
+    out = rt_mod.cmd_row_status(tmp_path, key)
+    assert out["to_tailor"] == {"company": "Acme", "tailor_decision": "swap"}
+    assert "SECRET POSTING" not in json.dumps(out)
+    assert out["files"]["diff"] is True and out["ready"] is None
+    assert "not in ready.jsonl yet" in out["summary"]
+    assert rt_mod.cmd_row_status(tmp_path, "other:1")["summary"] == "not in this run's work files"

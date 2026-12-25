@@ -30,7 +30,8 @@ These are the tailoring steps of `/rate-jobs` (steps 4-7), for just KEYS. They s
 4. `python -m scripts.rating_tools decide DRY`. `as_is` rows get the base PDF; the rest are listed in the report's `to_tailor_keys`.
 5. For each key in `to_tailor_keys` (from the `decide` report) dispatch one fresh `tailor` subagent (Agent tool,
    `subagent_type: tailor`, model `sonnet`); prompt: "Tailor job_key <KEY>." (add " dry" when dry). Up to 4 in
-   parallel; each replies with one line (`FAILED ...` skips that row only). Then step 6.
+   parallel; each replies with one line (`FAILED ...` skips that row only). Then step 6. To check one row, run
+   `python -m scripts.rating_tools row-status --job-key <KEY>`; never grep or read `work/*.jsonl` yourself.
 6. `python -m scripts.rating_tools publish DRY` (collect, then `sheet import-ratings work/ready.jsonl`; a ready or manual
    row keeps its status and gets the new resume_file; a never-tailored `rated` row picked by hand becomes `manual`).
 7. Print one line per job (company, decision, resume file), then run `python -m scripts.rating_tools session-done`

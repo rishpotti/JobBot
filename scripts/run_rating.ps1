@@ -16,7 +16,7 @@
   Fresh runs only: skip the run (no claude, no cost) when the pre-check finds fewer than this many new rows to rate
   (default 3) and no hot rated row is waiting for a resume. Daily runs ignore it.
 .PARAMETER Model
-  Orchestrator model for the /rate-jobs session (default: haiku for -Fresh, sonnet otherwise). Scorer and tailor
+  Orchestrator model for the /rate-jobs session (default: haiku; pass sonnet to go back). Scorer and tailor
   subagents keep their own models.
 .PARAMETER CandidateDir
   Folder with the candidate files; exported as JOBBOT_CANDIDATE_DIR (default: <repo>\candidate).
@@ -89,8 +89,9 @@ if (-not $ClaudePath) {
     if ($cmd) { $ClaudePath = $cmd.Source }
 }
 $prompt = '/rate-jobs' + $(if ($Fresh) { ' fresh' } else { '' }) + $(if ($Dry) { ' dry' } else { '' })
-# Orchestrator model (the skill inherits it; scorers stay haiku, tailors sonnet). Fresh runs on haiku since 2026-12-19 (trial).
-if (-not $Model) { $Model = $(if ($Fresh) { 'haiku' } else { 'sonnet' }) }
+# Orchestrator model (the skill inherits it; scorers stay haiku, tailors sonnet). Fresh runs on haiku since 2026-12-19,
+# daily runs since 2026-12-25 (trial; -Model sonnet reverts).
+if (-not $Model) { $Model = 'haiku' }
 if ($MaxChunks -le 0) { $MaxChunks = $(if ($Dry -or $Fresh) { 1 } else { 10 }) }
 $finalStatus = 'ok'
 $finalExit = 0

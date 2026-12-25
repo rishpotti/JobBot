@@ -143,6 +143,7 @@ def test_empty_sheet(tmp_path):
 
 import http.client  # noqa: E402
 import json  # noqa: E402
+import os  # noqa: E402
 import re  # noqa: E402
 import threading  # noqa: E402
 
@@ -487,11 +488,42 @@ def test_cache_reads_once_and_writes_through():
     cache = dash.SheetCache(sh)
     for _ in range(3):
         assert [r["job_key"] for r in q.need_tab(cache, "Jobs").rows] == ["a"]
-    assert CountingWS.reads == len(dash.CACHE_TABS)  # one load, then memory
+    loads = len(dash.CACHE_TABS) + 1  # the cached tabs, plus the Archive tab once for the applied count
+    assert CountingWS.reads == loads  # one load, then memory
     q.mark_not_interested(cache, "a", False)
     assert cell(sh, "a", "status") == "skip"  # written to the Sheet
     assert q.need_tab(cache, "Jobs").rows[0]["status"] == "skip"  # and patched in memory
-    assert CountingWS.reads == len(dash.CACHE_TABS)
+    assert CountingWS.reads == loads
+    cache.reload()  # a background reload: the cached tabs again, not the Archive (re-read every 30 min)
+    assert CountingWS.reads == loads + len(dash.CACHE_TABS)
+
+
+def test_reload_reuses_the_tab_list_until_full():
+    sh = WritableSheet()
+    sh.add("Jobs", **job("a"))
+    calls = []
+    orig = sh.worksheets
+    sh.worksheets = lambda: calls.append(1) or orig()
+    cache = dash.SheetCache(sh)
+    cache.reload()
+    cache.reload()
+    assert len(calls) == 1  # one metadata read; later reloads reuse the tab list
+    cache.reload(full=True)  # "Reload from the Sheet now"
+    assert len(calls) == 2
+
+
+def test_applied_total_counts_archived_rows():
+    sh = WritableSheet()
+    sh.add("Jobs", **job("a", status="applied", applied_at="2026-12-20T10:00:00Z"))
+    sh.add("Archive", **job("old", status="applied", applied_at="2026-10-01T10:00:00Z"))
+    sh.add("Archive", **job("gone", status="skip"))
+    cache = dash.SheetCache(sh)
+    d = dash.collect(cache, today=date(2026, 12, 25))
+    assert d["applied_archived"] == 1
+    assert dash.section_counts(d)["applied"] == 2
+    assert len(d["applied"]) == 1  # the table lists the Jobs rows; the archived one is a note
+    assert "older applications in the Archive tab" in dash.applied_table(d)
+    assert dash.section_counts(dash.collect(sh, today=date(2026, 12, 25)))["applied"] == 2  # the static page too
 
 
 def test_refresh_row_sees_outside_changes_and_moved_rows():
@@ -764,8 +796,99 @@ def test_version_endpoint_bumps_on_a_write_and_page_has_live_wrappers(served):
     sh, call, _, _ = served
     page = call("GET")[1].decode()
     assert 'id="liveTop"' in page and 'id="liveCards"' in page and 'id="recent"' in page and "/version" in page
+    assert "function tfetch" in page and "AbortController" in page  # a stuck request never freezes the page
+    assert "GONE[a]" in page and "Still saving" in page  # applied/skipped rows leave at once; slow saves say so
     v0 = json.loads(call("GET", "/version")[1])["v"]
     assert post(call, {"action": "skip", "job_key": "ready"})[0] == 200
     v1 = json.loads(call("GET", "/version")[1])["v"]
     assert v1 > v0
     assert call("GET", "/version", host="evil.example")[0] == 403
+
+
+def test_slow_actions_are_noted_apart_from_the_action_log(tmp_path):
+    state = dash.DashboardState(WritableSheet(), token="t", log_path=tmp_path / "actions.jsonl", root=tmp_path)
+    state.note_slow({"action": "applied", "job_key": "k"}, 1.0)
+    assert not (tmp_path / dash.SLOW_LOG.name).exists()
+    state.note_slow({"action": "applied", "job_key": "k"}, dash.SLOW_ACTION_SECONDS + 1)
+    line = json.loads((tmp_path / dash.SLOW_LOG.name).read_text(encoding="utf-8"))
+    assert line["action"] == "applied" and line["seconds"] >= dash.SLOW_ACTION_SECONDS
+    assert not (tmp_path / "actions.jsonl").exists()  # Undo reads the action log; slow notes never land there
+
+
+class FakeProc:
+    def __init__(self, exit_code=None):
+        self.returncode = exit_code
+        self.stopped = False
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.stopped = True
+        self.returncode = 0
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+def test_supervisor_restarts_the_server_when_code_changes(capsys):
+    prints = iter(["a", "a", "b", "b", "b", "b"])  # unchanged, then a save (checked twice: change + settle)
+    procs = []
+
+    def spawn():
+        procs.append(FakeProc())
+        return procs[-1]
+
+    assert dash.supervise(open_browser=False, spawn=spawn, fingerprint=lambda: next(prints),
+                          sleep=lambda s: None, cycles=3) == 0
+    assert len(procs) == 2  # first start + one restart
+    assert procs[0].stopped and procs[1].stopped  # old one stopped before the new one; the last on exit
+    assert "restarting" in capsys.readouterr().out
+
+
+def test_supervisor_waits_for_a_change_after_a_crash(capsys):
+    procs = []
+
+    def spawn():
+        procs.append(FakeProc(exit_code=1))  # e.g. a half-saved file: the child dies at once
+        return procs[-1]
+
+    dash.supervise(open_browser=False, spawn=spawn, fingerprint=lambda: "same", sleep=lambda s: None, cycles=4)
+    assert len(procs) == 1  # no restart loop on a crash; the next code change starts it again
+    assert capsys.readouterr().out.count("stopped (exit 1)") == 1
+
+
+def test_child_uses_the_supervisor_token_and_version_has_the_build(monkeypatch, tmp_path):
+    monkeypatch.setenv(dash.TOKEN_ENV, "tok123")
+    server = dash.make_server(WritableSheet(), port=0, token=os.environ.get(dash.TOKEN_ENV),
+                              log_path=tmp_path / "a.jsonl", root=tmp_path)
+    try:
+        assert server.state.token == "tok123"
+    finally:
+        server.server_close()
+    page = dash.render(dash.collect(seeded()), token="t")
+    assert "codeReload" in page and "j.build" in page
+
+
+def test_code_fingerprint_changes_on_save(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    f = tmp_path / "scripts" / "x.py"
+    f.write_text("a = 1\n", encoding="utf-8")
+    before = dash.code_fingerprint(tmp_path)
+    st = f.stat()
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+    assert dash.code_fingerprint(tmp_path) != before
+    (tmp_path / "scripts" / "y.py").write_text("", encoding="utf-8")
+    assert dash.code_fingerprint(tmp_path).startswith("2-")
+
+
+def test_a_client_hanging_up_is_not_reported(capsys, tmp_path):
+    server = dash.make_server(WritableSheet(), port=0, log_path=tmp_path / "a.jsonl", root=tmp_path)
+    try:
+        try:
+            raise ConnectionAbortedError(10053, "aborted")
+        except ConnectionAbortedError:
+            server.handle_error(None, ("127.0.0.1", 1))
+        assert capsys.readouterr().err == ""
+    finally:
+        server.server_close()

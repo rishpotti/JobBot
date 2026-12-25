@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from datetime import UTC, date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -44,6 +45,14 @@ BELOW_LINE_MIN_FIT = 5
 LIVE_ROWS = 50  # live page: rows per long table before "Show all" (the rest is fetched on demand)
 CACHE_TABS = ("Jobs", "Questions", "Outreach")
 CACHE_REFRESH_SECONDS = 20  # the page polls /version every few seconds and redraws on a change
+TABS_REFRESH_SECONDS = 600  # the tab list (one metadata read) is re-read this often, not on every reload
+ARCHIVE_REFRESH_SECONDS = 1800  # applied rows moved to Archive (after 30 days) still count; re-read this often
+SLOW_ACTION_SECONDS = 4.0  # a button that takes longer is noted in logs/dashboard_slow.jsonl (Sheet quota backoff?)
+SLOW_LOG = ROOT / "logs" / "dashboard_slow.jsonl"
+CHILD_ENV = "JOBBOT_DASH_CHILD"  # set by the `serve` supervisor on the server process it runs
+TOKEN_ENV = "JOBBOT_DASH_TOKEN"  # the supervisor's token: the same across restarts, so open pages keep working
+WATCH_GLOBS = ("scripts/*.py", "jobbot/**/*.py")  # a change here restarts the served dashboard
+WATCH_SECONDS = 1.5
 
 
 def esc(value) -> str:
@@ -126,14 +135,15 @@ def collect(sh, today: date | None = None, work: Path | None = None, top_fit_min
     top = [r for r in ready + manual if not str(r.get("hot", "")).strip() and _num(r, "fit_score") >= top_fit_min]
     needs = by.get("needs_human", [])
     applied = sorted(by.get("applied", []), key=lambda r: str(r.get("applied_at", "")), reverse=True)
+    archived = archived_applied(sh)  # applied rows moved to the Archive tab after q.ARCHIVE_DAYS still count
     below = [r for r in by.get("rated", []) if _num(r, "fit_score") >= BELOW_LINE_MIN_FIT]
     below = sorted(below, key=lambda r: (-_num(r, "fit_score"), -_num(r, "priority")))[:BELOW_LINE_TOP]
 
     week_start = today - timedelta(days=today.weekday())
     weeks = [week_start - timedelta(weeks=i) for i in range(7, -1, -1)]
     counts = dict.fromkeys(weeks, 0)
-    for r in applied:
-        d = _day(r.get("applied_at"))
+    for at in [r.get("applied_at") for r in applied] + archived:
+        d = _day(at)
         if d:
             ws = d - timedelta(days=d.weekday())
             if ws in counts:
@@ -164,7 +174,7 @@ def collect(sh, today: date | None = None, work: Path | None = None, top_fit_min
     return {
         "hot": ordered(hot), "top_fit": sorted(top, key=lambda r: -_num(r, "priority")),
         "ready": ordered(ready), "manual": ordered(manual),
-        "needs": ordered(needs), "questions": questions, "applied": applied,
+        "needs": ordered(needs), "questions": questions, "applied": applied, "applied_archived": len(archived),
         "weeks": list(counts.items()), "applied_week": counts[week_start],
         "expired": len(by.get("expired", [])), "below": below, "outreach": outreach,
         "backlog": len(by.get("new", [])),
@@ -176,7 +186,8 @@ def collect(sh, today: date | None = None, work: Path | None = None, top_fit_min
 def section_counts(d: dict) -> dict[str, int]:
     return {"hot": len(d["hot"]), "top_fit": len(d["top_fit"]), "ready": len(d["ready"]),
             "referral_manual": len(d["manual"]),
-            "needs_you": len(d["needs"]) + len(d["questions"]), "applied": len(d["applied"]),
+            "needs_you": len(d["needs"]) + len(d["questions"]),
+            "applied": len(d["applied"]) + d.get("applied_archived", 0),
             "applied_this_week": d["applied_week"], "expired": d["expired"],
             "rated_below_line": len(d["below"]), "outreach": len(d["outreach"]),
             "rated_backlog_new": d["backlog"]}
@@ -404,6 +415,9 @@ def applied_table(d: dict) -> str:
         out.append(f'<tr data-q="{_search_attr(r)}"><td>{esc(str(r.get("applied_at", ""))[:10])}</td>'
                    f'<td>{esc(r.get("company"))}</td><td>{_link(r.get("url"), r.get("title"))}</td></tr>')
     out.append("</tbody></table>")
+    if d.get("applied_archived"):
+        out.append(f'<p class="empty">Plus {d["applied_archived"]} older applications in the Archive tab '
+                   f'(moved there after {q.ARCHIVE_DAYS} days; counted above).</p>')
     return "".join(out)
 
 
@@ -523,6 +537,9 @@ LIVE_JS = """
 const TOKEN=document.querySelector('meta[name=token]').content;
 const msg=document.getElementById('msg');
 const LABEL={applied:'Marked applied',skip:'Not interested',manual:'Manual only',ready:'Back to ready'};
+function tfetch(url,opts,ms){  // a GET that gives up after `ms`, so one stuck request never freezes the live updates
+  const c=new AbortController();const t=setTimeout(()=>c.abort(),ms||15000);
+  return fetch(url,{...(opts||{}),signal:c.signal}).finally(()=>clearTimeout(t));}
 async function post(body){
   const r=await fetch('/action',{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard-Token':TOKEN},
     body:JSON.stringify(body)});
@@ -553,12 +570,17 @@ function drawRecent(){const box=document.getElementById('recent');if(!box)return
   recent.forEach(e=>{const s=document.createElement('span');s.className='rec';
     s.textContent=e.label+': '+e.company+' ';const a=document.createElement('a');a.href='#';a.textContent='Undo';
     a.addEventListener('click',ev=>{ev.preventDefault();undo(e.key,e.label);});s.appendChild(a);box.appendChild(s);});}
+const GONE={applied:1,skip:1};  // actions that take a job out of every job table
 async function act(key,a){  // the row changes at once; the Sheet write and the redraw follow within a second or two
   const company=companyOf(key);rowsFor(key).forEach(tr=>setDone(tr,LABEL[a]+' (saving)'));updPick();
-  try{await post({action:a,job_key:key});rowsFor(key).forEach(tr=>setDone(tr,LABEL[a]));msg.textContent='';
+  const slow=setTimeout(()=>{msg.textContent='Still saving '+company+': the Google Sheet is answering slowly '+
+    '(its per-minute limit); this finishes by itself, no need to click again.';},5000);
+  try{await post({action:a,job_key:key});clearTimeout(slow);msg.textContent='';
+    if(GONE[a])rowsFor(key).forEach(tr=>tr.remove());else rowsFor(key).forEach(tr=>setDone(tr,LABEL[a]));
+    updPick();
     const i=recent.findIndex(e=>e.key===key);if(i>=0)recent.splice(i,1);
     recent.unshift({key,label:LABEL[a],company});recent.splice(5);drawRecent();refreshLive();}
-  catch(err){rowsFor(key).forEach(setOpen);updPick();msg.textContent='Not saved: '+err.message;}
+  catch(err){clearTimeout(slow);rowsFor(key).forEach(setOpen);updPick();msg.textContent='Not saved: '+err.message;}
 }
 async function undo(key,label){
   rowsFor(key).forEach(setOpen);updPick();
@@ -589,7 +611,7 @@ function wire(root){
 async function showAll(b){
   const body=b.closest('div.body');const chosen=new Set(picked().concat(tpicked(),rpicked()));
   b.disabled=true;b.textContent='Loading...';
-  try{const r=await fetch('/section?name='+encodeURIComponent(b.dataset.section));
+  try{const r=await tfetch('/section?name='+encodeURIComponent(b.dataset.section),{},20000);
     if(!r.ok)throw new Error('HTTP '+r.status);
     body.innerHTML=await r.text();wire(body);resort(body);const det=body.closest('details');if(det)det.dataset.all='1';
     body.querySelectorAll('input.pick,input.tpick,input.rpick').forEach(c=>{if(chosen.has(c.value))c.checked=true;});
@@ -622,11 +644,17 @@ function wireAccounts(root){root.querySelectorAll('td.wd button').forEach(b=>b.a
 wire(document);wireAccounts(document);
 // Live updates: redraw the tiles, accounts and sections in place (ticks, open sections, Show all, sorting and the
 // filter are kept) after every action and whenever /version says the Sheet data changed.
-let liveV=null,busy=false,again=false;
+let liveV=null,liveB=null,busy=false,again=false;
+function codeReload(){  // the server restarted with new code: reload the page, keeping the ticks
+  try{sessionStorage.setItem('ticks',JSON.stringify(picked().concat(tpicked(),rpicked())));}catch(e){}
+  location.reload();}
+try{const t=JSON.parse(sessionStorage.getItem('ticks')||'[]');sessionStorage.removeItem('ticks');
+  const ks=new Set(t);if(ks.size){document.querySelectorAll('input.pick,input.tpick,input.rpick').forEach(c=>{
+    if(ks.has(c.value)&&!c.disabled)c.checked=true;});updPick();}}catch(e){}
 async function refreshLive(){
   if(busy){again=true;return;}busy=true;
   try{
-    const r=await fetch('/',{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);
+    const r=await tfetch('/',{cache:'no-store'},20000);if(!r.ok)throw new Error('HTTP '+r.status);
     const doc=new DOMParser().parseFromString(await r.text(),'text/html');
     const top=doc.getElementById('liveTop'),cards=doc.getElementById('liveCards');if(!top||!cards)return;
     const ticks={};['pick','tpick','rpick'].forEach(c=>{ticks[c]=new Set(
@@ -651,8 +679,9 @@ async function refreshLive(){
 }
 async function poll(){
   if(document.hidden)return;
-  try{const r=await fetch('/version',{cache:'no-store'});const j=await r.json();
+  try{const r=await tfetch('/version',{cache:'no-store'},5000);const j=await r.json();
     const age=document.getElementById('age');if(age)age.textContent=j.age;
+    if(liveB!==null&&j.build&&j.build!==liveB){codeReload();return;}if(j.build)liveB=j.build;
     if(liveV!==null&&j.v!==liveV)refreshLive();liveV=j.v;}catch(e){}
 }
 poll();setInterval(poll,4000);
@@ -778,6 +807,42 @@ class CachedWorksheet:
 _A1 = re.compile(r"([A-Z]+)(\d+)")
 
 
+def archived_applied_dates_from(wss) -> list[str]:
+    """applied_at of every applied row in the Archive tab: applied rows move there after q.ARCHIVE_DAYS and must
+    still count. Reads only its header and two columns; [] when there is no Archive tab or the read fails."""
+    ws = next((w for w in wss if getattr(w, "title", "") == "Archive"), None)
+    if ws is None:
+        return []
+    try:
+        if hasattr(ws, "row_values") and hasattr(ws, "col_values"):
+            hdr = [str(h).strip() for h in ws.row_values(1)]
+            if "status" not in hdr or "applied_at" not in hdr:
+                return []
+            sts = ws.col_values(hdr.index("status") + 1)[1:]
+            ats = ws.col_values(hdr.index("applied_at") + 1)[1:]
+        else:  # test fakes
+            allv = ws.get_all_values()
+            hdr = [str(h).strip() for h in (allv[0] if allv else [])]
+            if "status" not in hdr or "applied_at" not in hdr:
+                return []
+            i, j = hdr.index("status"), hdr.index("applied_at")
+            sts = [r[i] if i < len(r) else "" for r in allv[1:]]
+            ats = [r[j] if j < len(r) else "" for r in allv[1:]]
+    except Exception as exc:  # noqa: BLE001 - the count is a nicety; never break the page for it
+        print(f"archive read failed: {exc}", flush=True)
+        return []
+    ats = list(ats) + [""] * max(0, len(sts) - len(ats))
+    return [str(a) for s, a in zip(sts, ats, strict=False) if str(s).strip().lower() == "applied"]
+
+
+def archived_applied(sh) -> list[str]:
+    """The live cache keeps its own copy; anything else (the static page) reads the Archive tab once."""
+    fn = getattr(sh, "archived_applied_at", None)
+    if callable(fn):
+        return fn()
+    return archived_applied_dates_from(sh.worksheets())
+
+
 class SheetCache:
     """Jobs/Questions/Outreach values held in memory for the live dashboard. Reads cost nothing; a full reload
     (one batch read) runs in the background every CACHE_REFRESH_SECONDS and on "Reload from the Sheet now".
@@ -791,6 +856,9 @@ class SheetCache:
         self._reloading = False
         self._pending: list[tuple[str, list]] = []
         self.loaded_at: datetime | None = None
+        self._wss_at = 0.0  # time.monotonic() of the last tab-list read
+        self._archive: list[str] = []  # applied_at of the applied rows in the Archive tab
+        self._archive_at = 0.0
         self.version = 0  # bumped whenever the cached values change (reload, a write, a re-read row): the page redraws
 
     def _fetch(self, wss) -> dict[str, list[list[str]]]:
@@ -802,18 +870,35 @@ class SheetCache:
             return {t: [list(map(str, r)) for r in vr.get("values", [])] for t, vr in zip(titles, ranges, strict=True)}
         return {w.title: [list(r) for r in w.get_all_values()] for w in wss if w.title in CACHE_TABS}
 
-    def reload(self) -> None:
+    def reload(self, full: bool = False) -> None:
+        """One batch read of the cached tabs. The tab list is re-read only every TABS_REFRESH_SECONDS (or `full`,
+        or after a failed read), so a background reload costs one Sheet read, not two: the per-minute read quota is
+        shared with apply sessions and rating runs, and running out makes every button wait for the retry backoff."""
         with self.lock:
             self._reloading = True
             self._pending = []
+        tabs_fresh = (self._wss is not None and not full
+                      and time.monotonic() - self._wss_at < TABS_REFRESH_SECONDS)
         try:
-            wss = self.sh.worksheets()
-            vals = self._fetch(wss)
+            wss = self._wss if tabs_fresh else self.sh.worksheets()
+            try:
+                vals = self._fetch(wss)
+            except Exception:
+                if not tabs_fresh:
+                    raise
+                wss = self.sh.worksheets()  # a tab was renamed or added: read the list again and retry once
+                tabs_fresh = False
+                vals = self._fetch(wss)
         finally:
             with self.lock:
                 self._reloading = False
+        if full or time.monotonic() - self._archive_at >= ARCHIVE_REFRESH_SECONDS:
+            self._archive = archived_applied_dates_from(wss)
+            self._archive_at = time.monotonic()
         with self.lock:
             before = self._vals
+            if not tabs_fresh:
+                self._wss_at = time.monotonic()
             self._wss, self._vals = wss, vals
             for title, updates in self._pending:  # writes made while the reload was reading
                 self._apply(title, updates)
@@ -825,6 +910,10 @@ class SheetCache:
     def _ensure(self) -> None:
         if self._wss is None:
             self.reload()
+
+    def archived_applied_at(self) -> list[str]:
+        """applied_at of the applied rows already moved to the Archive tab (re-read every ARCHIVE_REFRESH_SECONDS)."""
+        return list(self._archive)
 
     def worksheets(self):
         self._ensure()
@@ -919,6 +1008,21 @@ class DashboardState:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         with self.log_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    def note_slow(self, body: dict, seconds: float) -> None:
+        """A button that took longer than SLOW_ACTION_SECONDS: one line in logs/dashboard_slow.jsonl and the console
+        (kept apart from the action log, which Undo reads)."""
+        if seconds < SLOW_ACTION_SECONDS:
+            return
+        entry = {"time": q.iso(q.now()), "action": body.get("action"), "job_key": body.get("job_key"),
+                 "seconds": round(seconds, 1)}
+        print(f"slow action: {entry}", flush=True)
+        try:
+            path = self.log_path.parent / SLOW_LOG.name
+            with path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(entry) + "\n")
+        except OSError:
+            pass
 
     def last_entry(self, job_key: str) -> dict | None:
         if not self.log_path.exists():
@@ -1188,12 +1292,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._doc(unquote(params.get("f", "")))
         if path == "/version":  # polled by the page: cheap, never reads the Sheet
             st = self.state
-            return self._json(200, {"v": st.cache.version, "age": st.cache.age_label()})
+            return self._json(200, {"v": st.cache.version, "age": st.cache.age_label(), "build": BUILD_ID})
         if path not in ("/", "/index.html", "/section"):
             return self._json(404, {"error": "not found"})
         st = self.state
         try:
-            if params.get("reload") == "1" or st.cache.stale(CACHE_REFRESH_SECONDS * 3):
+            if params.get("reload") == "1":
+                st.cache.reload(full=True)
+            elif st.cache.stale(CACHE_REFRESH_SECONDS * 3):
                 st.cache.reload()
             d = collect(st.sh, work=st.root / "work")
             if path == "/section":
@@ -1249,21 +1355,61 @@ class Handler(BaseHTTPRequestHandler):
         token = str(self.headers.get("X-Dashboard-Token") or body.get("token") or "")
         if not hmac.compare_digest(token.encode(), self.state.token.encode()):
             return self._json(403, {"error": "bad or missing token"})
+        t0 = time.monotonic()
         try:
             self._json(200, self.state.handle(body))
         except ActionError as exc:
             self._json(exc.status, {"error": exc.message})
         except Exception as exc:  # noqa: BLE001 - e.g. a Sheet API failure
             self._json(500, {"error": f"{type(exc).__name__}: {exc}"})
+        finally:
+            self.state.note_slow(body, time.monotonic() - t0)
+
+
+def code_fingerprint(root: Path = ROOT) -> str:
+    """Changes whenever a watched code file is saved, added or removed."""
+    files = sorted({f for g in WATCH_GLOBS for f in root.glob(g) if f.is_file()})
+    stamp = 0
+    for f in files:
+        try:
+            stamp = max(stamp, f.stat().st_mtime_ns)
+        except OSError:
+            continue
+    return f"{len(files)}-{stamp}"
+
+
+BUILD_ID = code_fingerprint()  # the code this process loaded; the page reloads itself when /version shows another
+
+
+class _Server(ThreadingHTTPServer):
+    # On Windows SO_REUSEADDR lets a second server bind a port that is still in use, and an old dashboard would then
+    # keep answering some requests; there the bind must fail instead (a closed port is free again at once anyway).
+    allow_reuse_address = sys.platform != "win32"
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        # The page or the supervisor gave up on a request (a timeout, a closed tab): nothing went wrong here.
+        if isinstance(sys.exc_info()[1], (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
 
 
 def make_server(sh, port: int = DEFAULT_PORT, token: str | None = None, log_path: Path = ACTION_LOG,
-                root: Path = ROOT) -> ThreadingHTTPServer:
-    """A server bound to 127.0.0.1; falls back to a free port when `port` is taken."""
-    try:
-        server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    except OSError:
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+                root: Path = ROOT, strict_port: bool = False) -> ThreadingHTTPServer:
+    """A server bound to 127.0.0.1; falls back to a free port when `port` is taken, unless `strict_port` (a restart
+    under the supervisor waits up to 10 s for its old port so open pages keep their address)."""
+    server = None
+    for _ in range(20 if strict_port else 1):
+        try:
+            server = _Server(("127.0.0.1", port), Handler)
+            break
+        except OSError:
+            if strict_port:
+                time.sleep(0.5)
+    if server is None:
+        if strict_port:
+            raise OSError(f"port {port} is still in use")
+        server = _Server(("127.0.0.1", 0), Handler)
     server.state = DashboardState(sh, token, log_path, root)  # type: ignore[attr-defined]
     return server
 
@@ -1277,13 +1423,15 @@ def _refresher(cache: SheetCache, stop: threading.Event) -> None:
 
 
 def serve(sh, port: int = DEFAULT_PORT, open_browser: bool = True) -> int:
-    server = make_server(sh, port)
+    child = os.environ.get(CHILD_ENV) == "1"
+    cache = sh if isinstance(sh, SheetCache) else SheetCache(sh)
+    cache.reload()  # before the port opens: the first page load is instant and no request waits on the Sheet
+    server = make_server(cache, port, token=os.environ.get(TOKEN_ENV) or None, strict_port=child)
     state = server.state  # type: ignore[attr-defined]
-    state.cache.reload()  # first page load is instant
     stop = threading.Event()
     threading.Thread(target=_refresher, args=(state.cache, stop), daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}/"
-    print(f"dashboard at {url} (Ctrl+C to stop)", flush=True)
+    print(f"dashboard at {url}" + ("" if child else " (Ctrl+C to stop)"), flush=True)
     if open_browser:
         webbrowser.open(url)
     try:
@@ -1296,10 +1444,80 @@ def serve(sh, port: int = DEFAULT_PORT, open_browser: bool = True) -> int:
     return 0
 
 
+def _wait_up(port: int, seconds: float = 30.0) -> bool:
+    import urllib.request
+
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/version", timeout=2):  # noqa: S310 - localhost
+                return True
+        except OSError:
+            time.sleep(0.5)
+    return False
+
+
+def _stop(proc) -> None:
+    if proc is None or proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5)
+
+
+def supervise(port: int = DEFAULT_PORT, open_browser: bool = True, root: Path = ROOT, spawn=None,
+              fingerprint=None, sleep=time.sleep, cycles: int | None = None) -> int:
+    """`serve`: runs the dashboard in a child process and restarts it about a second after a watched code file
+    changes (WATCH_GLOBS), so code edits never need a manual restart. Same port and token across restarts; the page
+    notices the new code through /version and reloads itself. A child that crashes (say a half-saved file) is
+    started again on the next change. `--no-reload` serves in this process instead."""
+    token = secrets.token_urlsafe(32)
+    fingerprint = fingerprint or (lambda: code_fingerprint(root))
+
+    def start():
+        env = {**os.environ, CHILD_ENV: "1", TOKEN_ENV: token}
+        args = [sys.executable, "-m", "scripts.dashboard", "serve", "--port", str(port), "--no-open"]
+        return subprocess.Popen(args, cwd=str(root), env=env)  # noqa: S603
+
+    spawn = spawn or start
+    seen = fingerprint()
+    proc = spawn()
+    print(f"watching code for changes: the dashboard restarts by itself (port {port}; Ctrl+C to stop)", flush=True)
+    if open_browser and _wait_up(port):
+        webbrowser.open(f"http://127.0.0.1:{port}/")
+    reported = False
+    n = 0
+    try:
+        while cycles is None or n < cycles:
+            n += 1
+            sleep(WATCH_SECONDS)
+            now = fingerprint()
+            if now != seen:
+                sleep(0.5)  # let a multi-file save finish
+                seen = fingerprint()
+                print("code changed: restarting the dashboard", flush=True)
+                _stop(proc)
+                proc = spawn()
+                reported = False
+            elif proc.poll() is not None and not reported:
+                print(f"the dashboard stopped (exit {proc.returncode}); it starts again on the next code change, "
+                      "or press Ctrl+C and run serve again", flush=True)
+                reported = True
+    except KeyboardInterrupt:
+        pass
+    finally:
+        _stop(proc)
+    return 0
+
+
 def build_serve_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="scripts.dashboard serve", description="live dashboard with action buttons")
     p.add_argument("--port", type=int, default=DEFAULT_PORT)
     p.add_argument("--no-open", action="store_true", help="do not open the browser")
+    p.add_argument("--no-reload", action="store_true", help="serve in this process; do not restart on code changes")
     return p
 
 
@@ -1349,6 +1567,8 @@ def main(argv: list[str] | None = None, sh=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     serving = bool(argv) and argv[0] == "serve"
     args = build_serve_parser().parse_args(argv[1:]) if serving else build_parser().parse_args(argv)
+    if serving and sh is None and not args.no_reload and os.environ.get(CHILD_ENV) != "1":
+        return supervise(args.port, not args.no_open)
     if sh is None:
         from jobbot import config
         from jobbot.sinks.sheet import open_sheet
