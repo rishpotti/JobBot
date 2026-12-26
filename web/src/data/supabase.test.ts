@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
 import { LEAN_FIELDS } from './api';
 import { ApiError } from './errors';
-import { jwtAal, SupabaseApi, SupabaseAuth } from './supabase';
+import { jwtAal, searchFilter, SupabaseApi, SupabaseAuth } from './supabase';
 
 type Op = [string, unknown[]];
 type Result = { data?: unknown; error?: { message: string; code?: string } | null; count?: number | null };
@@ -66,9 +66,25 @@ describe('SupabaseApi', () => {
     expect(ops(s.log[0]!, 'eq')).toEqual([]); // archived included
   });
 
-  it('fails clearly when a short page is not the last', async () => {
-    const s = stub({ jobs_board: [{ data: rows(1, 600), count: 1500, error: null }, { data: [], error: null }] });
-    await expect(new SupabaseApi(s.sb).listJobs()).rejects.toMatchObject({ code: 'short_page' });
+  it('lists again from the start once when the count changed between pages', async () => {
+    const s = stub({ jobs_board: [{ data: rows(1, 600), count: 1500, error: null }, { data: [], error: null },
+      { data: rows(1, 700), count: 700, error: null }] });
+    const out = await new SupabaseApi(s.sb).listJobs();
+    expect(out).toHaveLength(700);
+    expect(s.log).toHaveLength(3);
+  });
+
+  it('escapes LIKE wildcards and quotes the PostgREST value', () => {
+    expect(searchFilter('50%_off')).toBe(['company', 'title', 'location', 'fit_notes']
+      .map((c) => `${c}.ilike."%50\\\\%\\\\_off%"`).join(','));
+    expect(searchFilter('a,b(c)"d')).toContain('ilike."%a,b(c)\\"d%"');
+    expect(searchFilter('  x  ')).toContain('ilike."%x%"');
+  });
+
+  it('sends the search as one or-filter', async () => {
+    const s = stub({ jobs_board: [{ data: rows(1, 2), error: null }] });
+    await new SupabaseApi(s.sb).listJobs({ search: 'acme', limit: 100 });
+    expect(ops(s.log[0]!, 'or')).toEqual([[searchFilter('acme')]]);
   });
 
   it('maps every action to its RPC and surfaces the SQLSTATE', async () => {

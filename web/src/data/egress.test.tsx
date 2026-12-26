@@ -115,4 +115,32 @@ describe('rollback', () => {
     await waitFor(() => expect(status(a!.job_key)?.status).toBe('ready'), { timeout: 2000 }); // A rolled back
     expect(status(b!.job_key)).toBeUndefined(); // B was not reverted by A's rollback
   });
+
+  it('a job beyond the top 300 is found by the server-side search', async () => {
+    const seed = makeSeed();
+    const extra = Array.from({ length: 320 }, (_, i) => ({
+      ...seed.jobs[3]!, posting_id: 2000 + i, job_key: `bulk-${i}`, section: 'ready' as const, company: `Filler ${i}`,
+      priority: 90 - i * 0.01, fit_notes: '',
+    }));
+    extra.push({ ...extra[0]!, posting_id: 3000, job_key: 'needle', company: 'Zed_100%', priority: 1, fit_notes: 'loves RUST' });
+    seed.jobs.push(...extra);
+    const { wrapper } = setup(new FakeApi({ seed }));
+    const { result } = renderHook(() => ({ top: useJobs({ limit: 300 }), hit: useJobs({ limit: 100, search: 'rust' }) }), { wrapper });
+    await waitFor(() => expect(result.current.hit.data).toBeDefined());
+    await waitFor(() => expect(result.current.top.data).toBeDefined());
+    expect(result.current.top.data!.some((j) => j.job_key === 'needle')).toBe(false);
+    expect(result.current.hit.data!.map((j) => j.job_key)).toContain('needle');
+  });
+
+  it('refetches the lists once after the connection comes back, at most once a minute', async () => {
+    const { data, wrapper } = setup();
+    const { result } = renderHook(() => ({ jobs: useJobs({ sections: ['ready'] }), sync: useRealtimeSync() }), { wrapper });
+    await waitFor(() => expect(result.current.jobs.data).toBeDefined());
+    data.calls.length = 0;
+    data.emitResync();
+    data.emitResync();
+    await waitFor(() => expect(count(data, 'listJobs')).toBe(1), WAIT);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(count(data, 'listJobs')).toBe(1);
+  });
 });

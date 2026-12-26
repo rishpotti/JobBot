@@ -27,6 +27,14 @@ export function createSupabaseClient(url: string, publishableKey: string): Supab
   });
 }
 
+/** `%`, `_` and backslash are LIKE wildcards/escape: make them literal. */
+export const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+/** PostgREST `or=` value: each pattern is double-quoted so `,` `(` `)` stay literal; inside the quotes backslash and a double quote are escaped. */
+export function searchFilter(term: string): string {
+  const pat = `"%${likeEscape(term.trim()).replace(/[\\"]/g, (c) => `\\${c}`)}%"`;
+  return ['company', 'title', 'location', 'fit_notes'].map((c) => `${c}.ilike.${pat}`).join(',');
+}
+
 function fail(e: { message: string; code?: string }): never {
   throw new ApiError(e.message, e.code ?? '');
 }
@@ -49,6 +57,7 @@ export class SupabaseApi implements DataApi {
     const base = (count: boolean) => {
       let q = this.sb.from('jobs_board').select(LEAN_SELECT, count ? { count: 'exact' } : undefined);
       if (opts.sections?.length) q = q.in('section', opts.sections);
+      if (opts.search?.trim()) q = q.or(searchFilter(opts.search));
       if (opts.archivedOnly) q = q.eq('archived', true);
       else if (!opts.includeArchived) q = q.eq('archived', false);
       return q;
@@ -59,22 +68,25 @@ export class SupabaseApi implements DataApi {
       if (error) fail(error);
       return ((data ?? []) as unknown[]).map(lean);
     }
-    const out: JobRow[] = [];
-    let total: number | null = null;
-    for (let after = 0; ; ) {
-      const { data, error, count } = await base(total === null).gt('posting_id', after).order('posting_id').limit(PAGE);
-      if (error) fail(error);
-      const rows = ((data ?? []) as unknown[]).map(lean);
-      if (total === null) total = count ?? null;
-      out.push(...rows);
-      const last = rows[rows.length - 1];
-      if (!last) break;
-      after = last.posting_id;
-      if (total !== null && out.length >= total) break;
-      if (total === null && rows.length < PAGE) break;
-    }
-    if (total !== null && out.length !== total) {
-      throw new ApiError(`Incomplete list: got ${out.length} of ${total} rows (a page came back short)`, 'short_page');
+    // Rows can be added or leave the filter between pages; keyset paging never skips or repeats, so a count mismatch
+    // means a concurrent change: list once more from the start and accept that second result.
+    let out: JobRow[] = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      out = [];
+      let total: number | null = null;
+      for (let after = 0; ; ) {
+        const { data, error, count } = await base(total === null).gt('posting_id', after).order('posting_id').limit(PAGE);
+        if (error) fail(error);
+        const rows = ((data ?? []) as unknown[]).map(lean);
+        if (total === null) total = count ?? null;
+        out.push(...rows);
+        const last = rows[rows.length - 1];
+        if (!last) break;
+        after = last.posting_id;
+        if (total !== null && out.length >= total) break;
+        if (total === null && rows.length < PAGE) break;
+      }
+      if (total === null || out.length === total) break;
     }
     return out;
   }
@@ -141,7 +153,7 @@ export class SupabaseApi implements DataApi {
 
   /** One channel per call (unique topic) so a remount never meets a half-closed channel; the returned function
    *  removes it (supabase-js resolves that asynchronously, which is why the topic must not be reused). */
-  subscribe(onChange: (table: 'user_jobs' | 'questions' | 'runs', info?: ChangeInfo) => void): () => void {
+  subscribe(onChange: (table: 'user_jobs' | 'questions' | 'runs', info?: ChangeInfo) => void, onResync?: () => void): () => void {
     let ch = this.sb.channel(`jobbot-changes-${++channelSeq}`);
     for (const table of ['user_jobs', 'questions', 'runs'] as const) {
       ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, (payload) => {
@@ -153,7 +165,13 @@ export class SupabaseApi implements DataApi {
           ? { postingId: id, ...(Number.isFinite(v) && (payload as { new?: unknown }).new ? { version: v } : {}) } : undefined);
       });
     }
-    ch.subscribe();
+    let down = false;
+    ch.subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        if (down) onResync?.();
+        down = false;
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') down = true;
+    });
     return () => { void this.sb.removeChannel(ch); };
   }
 }
@@ -175,7 +193,11 @@ export class SupabaseAuth implements AuthApi {
   /** Local reads only for a verified session (aal2 implies a TOTP factor), so the installed app opens offline. */
   async session() {
     const { data, error } = await this.sb.auth.getSession();
-    if (error) fail(error);
+    if (error) {
+      // A failed token refresh offline is not a sign-out: tell the app so it can show the offline shell.
+      if (error.name === 'AuthRetryableFetchError') throw new ApiError(error.message, 'network');
+      fail(error);
+    }
     const s = data.session;
     if (!s) return null;
     const aal = jwtAal(s.access_token);

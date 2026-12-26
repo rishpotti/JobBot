@@ -39,10 +39,11 @@ export function sortJobs(rows: JobRow[], sort: SortKey): JobRow[] {
   return [...rows].sort((a, b) => cmp[sort](a, b) || a.posting_id - b.posting_id);
 }
 
+/** Local filter over the lean columns (a one-character box); longer searches run on the server. */
 export function matchesQuery(j: JobRow, q: string): boolean {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const hay = [j.company, j.title, j.location, j.ats, j.fit_notes, j.status].join(' ').toLowerCase();
+  const hay = [j.company, j.title, j.location, j.ats, j.status].join(' ').toLowerCase();
   return words.every((w) => hay.includes(w));
 }
 

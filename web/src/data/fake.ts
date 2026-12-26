@@ -74,7 +74,8 @@ export class FakeApi implements DataApi {
     const fit = opts.orderBy === 'fit';
     let rows = this.jobs
       .filter((j) => (j.archived ? opts.includeArchived || opts.archivedOnly : !opts.archivedOnly)
-        && (!opts.sections?.length || opts.sections.includes(j.section)))
+        && (!opts.sections?.length || opts.sections.includes(j.section))
+        && (!opts.search?.trim() || [j.company, j.title, j.location, j.fit_notes].some((f) => f.toLowerCase().includes((opts.search as string).trim().toLowerCase()))))
       .sort((a, b) => ((fit ? b.fit_score : b.priority) ?? -Infinity) - ((fit ? a.fit_score : a.priority) ?? -Infinity) || a.posting_id - b.posting_id);
     if (opts.limit) rows = rows.slice(0, opts.limit);
     return this.rec('listJobs', rows.map(toLean), true);
@@ -188,9 +189,14 @@ export class FakeApi implements DataApi {
     return [...this.runs].sort((a, b) => b.run_at.localeCompare(a.run_at)).slice(0, limit).map((r) => ({ ...r }));
   }
 
-  subscribe(onChange: (table: Table, info?: ChangeInfo) => void): () => void {
+  private resyncs = new Set<() => void>();
+  /** Test hook: the live connection came back after a gap. */
+  emitResync() { for (const r of this.resyncs) r(); }
+
+  subscribe(onChange: (table: Table, info?: ChangeInfo) => void, onResync?: () => void): () => void {
     this.listeners.add(onChange);
-    return () => void this.listeners.delete(onChange);
+    if (onResync) this.resyncs.add(onResync);
+    return () => { this.listeners.delete(onChange); if (onResync) this.resyncs.delete(onResync); };
   }
 
   private consumeFailure() {

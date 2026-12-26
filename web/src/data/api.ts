@@ -14,7 +14,9 @@ export interface RunRow { id: number; run_at: string; mode: string; slot: string
   note: string; rows_written: number; errors: string; duration_s: number }
 /** Additive to the contract (egress): list queries are lean; the full row is fetched when the drawer opens. */
 export interface JobsQuery { sections?: Section[]; includeArchived?: boolean; archivedOnly?: boolean; limit?: number;
-  orderBy?: 'priority' | 'fit' }
+  orderBy?: 'priority' | 'fit';
+  /** Case-insensitive substring of company, title, location or fit_notes, matched on the server (lean rows back). */
+  search?: string }
 export const LEAN_FIELDS = ['posting_id', 'job_key', 'company', 'title', 'location', 'url', 'ats', 'status', 'section',
   'fit_score', 'priority', 'hot', 'archived', 'posted_at', 'applied_at', 'outcome', 'needs_human_reason',
   'version'] as const satisfies readonly (keyof JobRow)[];
@@ -30,6 +32,8 @@ export function toLean(row: JobRow): JobRow {
   for (const k of LEAN_FIELDS) out[k] = row[k];
   return out as unknown as JobRow;
 }
+export const SEARCH_MIN = 2;
+export const SEARCH_LIMIT = 100;
 export type ChangeInfo = { postingId?: number; version?: number };
 export interface DataApi {
   listJobs(opts?: JobsQuery): Promise<JobRow[]>;                    // lean rows (LEAN_FIELDS)
@@ -41,7 +45,8 @@ export interface DataApi {
   listQuestions(opts?: { openOnly?: boolean }): Promise<QuestionRow[]>;
   answerQuestion(id: number, answer: string): Promise<QuestionRow>;
   listRuns(limit?: number): Promise<RunRow[]>;
-  subscribe(onChange: (table: 'user_jobs' | 'questions' | 'runs', info?: ChangeInfo) => void): () => void;  // returns unsubscribe
+  /** `onResync` fires when the live connection came back after a gap (events may have been missed). Returns unsubscribe. */
+  subscribe(onChange: (table: 'user_jobs' | 'questions' | 'runs', info?: ChangeInfo) => void, onResync?: () => void): () => void;
 }
 export interface AuthApi {
   session(): Promise<{ email: string; aal: 'aal1' | 'aal2'; hasTotp: boolean } | null>;

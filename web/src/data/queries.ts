@@ -1,19 +1,22 @@
 import { useEffect } from 'react';
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { toLean, type DataApi, type JobAction, type JobRow, type JobsQuery, type QuestionRow, type Section } from './api';
 import { useBackend } from './backend';
 
 const MIN = 60_000;
 /** Realtime events are collected for this long, then the changed rows are fetched in one request. */
 export const REALTIME_DEBOUNCE_MS = 1000;
+/** After a gap in Realtime (reconnect, or the page hidden this long) the active lists are refetched, at most this often. */
+export const HIDDEN_RESYNC_MS = 2 * MIN;
+export const RESYNC_MIN_GAP_MS = MIN;
 /** A burst with more changed rows than this refetches the lean lists once instead of fetching by id. */
 export const BURST_THRESHOLD = 200;
 const COUNTS_DELAY_MS = 15_000;
 
-type NormQuery = { sections: Section[] | null; includeArchived: boolean; archivedOnly: boolean; limit: number | null; orderBy: string | null };
+type NormQuery = { sections: Section[] | null; includeArchived: boolean; archivedOnly: boolean; limit: number | null; orderBy: string | null; search: string | null };
 const norm = (q: JobsQuery = {}): NormQuery => ({
   sections: q.sections?.length ? q.sections : null, includeArchived: !!q.includeArchived, archivedOnly: !!q.archivedOnly,
-  limit: q.limit ?? null, orderBy: q.orderBy ?? null,
+  limit: q.limit ?? null, orderBy: q.orderBy ?? null, search: q.search?.trim() || null,
 });
 
 export const keys = {
@@ -34,7 +37,8 @@ const LIST_OPTS = { staleTime: 5 * MIN, refetchOnWindowFocus: false } as const;
 
 export function useJobs(opts: JobsQuery = {}) {
   const { data } = useBackend();
-  return useQuery({ queryKey: keys.jobsList(opts), queryFn: () => data.listJobs(opts), ...LIST_OPTS });
+  return useQuery({ queryKey: keys.jobsList(opts), queryFn: () => data.listJobs(opts), ...LIST_OPTS,
+    ...(opts.search ? { placeholderData: keepPreviousData } : {}) });
 }
 
 /** Active rows per section (head counts: no row data). */
@@ -106,7 +110,8 @@ export function patchJobs(qc: QueryClient, rows: JobRow[], gone: number[] = []) 
       changed = true;
       if (belongs(nr, q)) out.push(nr);
     }
-    for (const nr of pending.values()) if (belongs(nr, q)) { out.push(nr); changed = true; }
+    // A search list holds what the server matched; a changed row is updated there but never newly added.
+    if (!q.search) for (const nr of pending.values()) if (belongs(nr, q)) { out.push(nr); changed = true; }
     if (changed) qc.setQueryData(key, out);
   }
 }
@@ -155,8 +160,9 @@ export function optimisticPatch(row: JobRow, action: JobAction): Partial<JobRow>
   switch (action) {
     case 'applied': return { status: 'applied', section: 'applied' };
     case 'skip': return { status: 'skip', section: 'other' };
-    case 'manual': return { status: 'manual', section: row.hot ? 'hot' : 'manual' };
-    case 'ready': return { status: 'ready', section: row.hot ? 'hot' : 'ready' };
+    // The server files hot and top-fit rows under those sections whatever their status, so they stay put.
+    case 'manual': return { status: 'manual', section: row.hot ? 'hot' : row.section === 'top_fit' ? 'top_fit' : 'manual' };
+    case 'ready': return { status: 'ready', section: row.hot ? 'hot' : row.section === 'top_fit' ? 'top_fit' : 'ready' };
     default: return null;
   }
 }
@@ -272,6 +278,26 @@ export function useRealtimeSync() {
       countsSoon(qc);
     };
 
+    let lastResync = -Infinity;
+    const resync = () => {
+      const now = Date.now();
+      if (!alive || now - lastResync < RESYNC_MIN_GAP_MS) return;
+      lastResync = now;
+      void qc.invalidateQueries({ queryKey: keys.jobs });
+      void qc.invalidateQueries({ queryKey: keys.jobAny, refetchType: 'active' });
+      void qc.invalidateQueries({ queryKey: keys.questions });
+      void qc.invalidateQueries({ queryKey: keys.runs });
+      countsSoon(qc, 0);
+    };
+    let hiddenAt: number | null = document.visibilityState === 'hidden' ? Date.now() : null;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') { hiddenAt = hiddenAt ?? Date.now(); return; }
+      const was = hiddenAt;
+      hiddenAt = null;
+      if (was !== null && Date.now() - was > HIDDEN_RESYNC_MS) resync();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     const off = data.subscribe((table, info) => {
       if (table === 'user_jobs') {
         if (info?.postingId === undefined) overflow = true;
@@ -284,9 +310,10 @@ export function useRealtimeSync() {
         small.delete(table);
         void qc.invalidateQueries({ queryKey: table === 'questions' ? keys.questions : keys.runs });
       }, REALTIME_DEBOUNCE_MS));
-    });
+    }, resync);
     return () => {
       alive = false;
+      document.removeEventListener('visibilitychange', onVisibility);
       off();
       clearTimeout(jobsTimer);
       for (const t of small.values()) clearTimeout(t);

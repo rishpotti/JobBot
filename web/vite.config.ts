@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
-import { headersFile, securityHeaders, supabaseOrigins } from './headers.ts';
+import { checkPublicEnv, headersFile, securityHeaders, supabaseOrigins } from './headers.ts';
 
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
@@ -22,6 +22,8 @@ export default defineConfig(({ command, mode }) => {
     }
     if (!supabaseOrigins(url)) throw new Error('VITE_SUPABASE_URL is not a valid http(s) URL.');
     if (!env.VITE_SUPABASE_PUBLISHABLE_KEY) throw new Error('VITE_SUPABASE_PUBLISHABLE_KEY is missing.');
+    const bad = checkPublicEnv(url, env.VITE_SUPABASE_PUBLISHABLE_KEY);
+    if (bad) throw new Error(bad);
   }
 
   const headersPlugin: Plugin = {

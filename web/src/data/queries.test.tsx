@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { BackendContext } from './backend';
 import { ApiError } from './errors';
 import { FakeApi, FakeAuth } from './fake';
-import { useAct, useAnswer, useJobs, useQuestions } from './queries';
+import { optimisticPatch, useAct, useAnswer, useJobs, useQuestions } from './queries';
+import { EMPTY_JOB } from './api';
 
 function setup(latencyMs = 0) {
   const data = new FakeApi({ latencyMs });
@@ -59,5 +60,14 @@ describe('useAnswer', () => {
     act(() => result.current.ans.mutate({ id, answer: 'Yes' }));
     await waitFor(() => expect(result.current.ans.isSuccess).toBe(true));
     await waitFor(() => expect(result.current.q.data).toHaveLength(1));
+  });
+});
+
+describe('optimisticPatch', () => {
+  it('keeps a top-fit row in top_fit for manual/ready', () => {
+    const row = { ...EMPTY_JOB, section: 'top_fit' as const };
+    expect(optimisticPatch(row, 'manual')).toMatchObject({ section: 'top_fit' });
+    expect(optimisticPatch(row, 'ready')).toMatchObject({ section: 'top_fit' });
+    expect(optimisticPatch({ ...row, section: 'ready' }, 'manual')).toMatchObject({ section: 'manual' });
   });
 });

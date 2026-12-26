@@ -54,3 +54,29 @@ export function headersFile(supabaseUrl: string): string {
     '',
   ].join('\n');
 }
+
+/** Problem with the public build values, or null. Never includes the values themselves. */
+export function checkPublicEnv(url: string, key: string): string | null {
+  try {
+    const u = new URL(url);
+    const local = u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1');
+    const hosted = u.protocol === 'https:' && u.hostname.endsWith('.supabase.co') && u.hostname.length > '.supabase.co'.length;
+    if (!local && !hosted) return 'VITE_SUPABASE_URL must be an https *.supabase.co URL (or http localhost).';
+  } catch {
+    return 'VITE_SUPABASE_URL is not a valid URL.';
+  }
+  if (key.startsWith('sb_secret_')) return 'VITE_SUPABASE_PUBLISHABLE_KEY is a secret key. Use the publishable key.';
+  if (key.startsWith('sb_publishable_')) return null;
+  const parts = key.split('.');
+  if (parts.length === 3) {
+    try {
+      const p = parts[1] as string;
+      const json = atob(p.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(p.length / 4) * 4, '='));
+      if ((JSON.parse(json) as { role?: unknown }).role === 'anon') return null;
+      return 'VITE_SUPABASE_PUBLISHABLE_KEY is a JWT whose role is not anon. Use the publishable (anon) key.';
+    } catch {
+      return 'VITE_SUPABASE_PUBLISHABLE_KEY is not a readable JWT.';
+    }
+  }
+  return 'VITE_SUPABASE_PUBLISHABLE_KEY must start with sb_publishable_ (or be the anon JWT).';
+}

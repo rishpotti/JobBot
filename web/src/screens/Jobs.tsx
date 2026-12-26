@@ -1,6 +1,6 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type { JobsQuery } from '../data/api';
+import { SEARCH_LIMIT, SEARCH_MIN, type JobsQuery } from '../data/api';
 import { useJobCounts, useJobs } from '../data/queries';
 import { Button, Checkbox, EmptyState, Kbd, cn } from '../ui';
 import { INPUT } from '../auth/AuthLayout';
@@ -26,20 +26,29 @@ export function Jobs() {
 
   // Only what the list shows is downloaded: the chosen section (or the main sections for All), lean columns, active
   // rows unless "Show archived"; the below line is cut to its best BELOW_TOP on the server unless "Show all".
-  const query: JobsQuery = section === 'all' ? { sections: ALL_SECTIONS, includeArchived: archived, limit: ALL_LIMIT }
+  // Two or more characters (after a short pause) search the whole database on the server; one character filters locally.
+  const [debounced, setDebounced] = useState(text.trim());
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(text.trim()), 300);
+    return () => clearTimeout(t);
+  }, [text]);
+  const serverSearch = debounced.length >= SEARCH_MIN ? debounced : '';
+  const query: JobsQuery = serverSearch
+    ? { sections: section === 'all' ? undefined : [section], includeArchived: archived, limit: SEARCH_LIMIT, search: serverSearch }
+    : section === 'all' ? { sections: ALL_SECTIONS, includeArchived: archived, limit: ALL_LIMIT }
     : section === 'below' ? { sections: ['below'], includeArchived: archived, ...(showAll ? {} : { limit: BELOW_TOP, orderBy: 'fit' as const }) }
       : { sections: [section], includeArchived: archived };
   const q = useJobs(query);
   const counts = useJobCounts().data;
   const all = q.data;
-  const view = useMemo(() => viewJobs(all ?? [], { section, q: text, sort, archived, showAll }), [all, section, text, sort, archived, showAll]);
+  const view = useMemo(() => viewJobs(all ?? [], { section, q: serverSearch || text.trim().length >= SEARCH_MIN ? '' : text, sort, archived, showAll: showAll || !!serverSearch }), [all, section, text, serverSearch, sort, archived, showAll]);
   const total = section === 'below' ? counts?.below ?? view.total : section === 'all' ? ALL_SECTIONS.reduce((n, s) => n + (counts?.[s] ?? 0), 0) : view.total;
   useTriageKeys(view.rows, () => search.current?.focus());
 
   return (
     <Page title="Jobs">
       <div className="flex flex-wrap items-center gap-2">
-        <input ref={search} type="search" aria-label="Search jobs" placeholder="Search company, title, place ( / )"
+        <input ref={search} type="search" aria-label="Search jobs" placeholder="Search company, title, place, notes ( / )"
           value={text} onChange={(e) => set('q', e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Escape') search.current?.blur(); }}
           className={cn(INPUT, 'max-w-sm flex-1')} />
@@ -66,11 +75,14 @@ export function Jobs() {
         </EmptyState>
       ) : (
         <>
-          {section === 'all' && total > ALL_LIMIT && (
+          {!serverSearch && section === 'all' && total > ALL_LIMIT && (
             <p className="text-mut">Showing the top {ALL_LIMIT} by priority of {total}. Pick a section to see the rest.</p>
           )}
+          {serverSearch && view.rows.length >= SEARCH_LIMIT && (
+            <p className="text-mut">Showing the first {SEARCH_LIMIT} matches by priority. Type more to narrow it.</p>
+          )}
           <JobList rows={view.rows} label="Jobs" onOpen={drawer.open} />
-          {section === 'below' && total > BELOW_TOP && (
+          {!serverSearch && section === 'below' && total > BELOW_TOP && (
             <Button onClick={() => set('all', showAll ? null : '1')}>
               {showAll ? `Show only the top ${BELOW_TOP}` : `Showing the top ${BELOW_TOP} of ${total}. Show all`}
             </Button>

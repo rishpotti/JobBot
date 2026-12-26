@@ -3,6 +3,24 @@
 Running notes on how the engineering loop (`docs/ENGINEERING_LOOP.md`) costs time or tokens, so the loop can be
 refined. Newest first. Each entry: what happened, what it cost, what to try instead.
 
+## Phase 3a: the web app (2026-12-26, third run of the loop)
+
+Token use: S 131k, R 50k, W1 118k build + 193k resumed fix, W2 108k, review 140k + 97k (fresh), fixers 59k + final.
+About 0.95M tokens for ~6k lines of TypeScript/SQL/Python (excluding the lockfile).
+
+- **A lesson from phase 2 was not carried into the spec.** Phase 2's notes said "state an egress budget per path"; the
+  3a spec gave the web app no budget, and the first build downloaded every job (incl. 2.6k archived) on each open and
+  again on every change (~6-8 MB). The review caught it; the fix cost W1's most expensive round (193k). Try: a
+  standing checklist the lead runs over every spec (egress budget, ordering, dry-run returns, privileges, offline).
+- **A missing tool blocked a subproject.** No Node.js on the machine: W1/W2 waited for the user's install, and the
+  winget prompt needed a second try. Try: step 1 of the loop checks tools (node, git, psql...) and lists installs.
+- **Disjoint file ownership across fixers worked** (W1 data layer vs a fresh fixer on two screens + scripts); the only
+  leftover (demo seed mode) was a two-line lead fix.
+- **The lead's own demo walk-through** (fake backend in Chrome: sign-in, Today, Jobs, drawer via keyboard) took a few
+  calls and confirmed the UX before review; phone layout could not be checked by resizing (window minimum width), so
+  Playwright's phone viewport remains the check.
+- **Reviewers keep finding real issues in round 2** (search scope, missed-event reconcile): two rounds are worth it.
+
 ## Phase 2: Jobs and Archive in Postgres (2026-12-26, second run of the loop)
 
 Token use: B2 131k build + 160k resumed fix, C2 84k, A2 84k, D2 89k, review 106k (round 1) + 75k (round 2, fresh),

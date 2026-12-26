@@ -2,13 +2,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useQueryClient } from '@tanstack/react-query';
 import type { AuthApi } from '../data/api';
 import { useBackend } from '../data/backend';
-import { errorMessage } from '../data/errors';
+import { ApiError, errorMessage } from '../data/errors';
 import { useToast } from '../ui/Toast';
 
 export type SessionInfo = { email: string; aal: 'aal1' | 'aal2'; hasTotp: boolean } | null;
 export type AuthState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
+  | { status: 'offline'; message: string }
   | { status: 'ready'; session: SessionInfo };
 
 interface AuthCtx { state: AuthState; auth: AuthApi; refresh: () => Promise<void>; signOut: (scope: 'local' | 'global') => Promise<void> }
@@ -32,7 +33,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       next = { status: 'ready', session: await auth.session() };
     } catch (e) {
-      next = { status: 'error', message: e instanceof Error ? e.message : 'Could not check your session' };
+      next = e instanceof ApiError && e.code === 'network'
+        ? { status: 'offline', message: 'You are offline and your sign-in has expired. Sign in again when online.' }
+        : { status: 'error', message: e instanceof Error ? e.message : 'Could not check your session' };
     }
     const sig = JSON.stringify(next);
     if (sig === last.current) return; // token refreshes must not re-render the app
