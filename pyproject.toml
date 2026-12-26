@@ -10,3 +10,4 @@ select = ["E", "F", "W", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["pg: needs a Postgres (JOBBOT_TEST_PG_DSN, or a local pgserver); skipped when neither is available"]

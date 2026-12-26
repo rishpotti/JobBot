@@ -1,3 +1,4 @@
 -r requirements.txt
 pytest
 ruff
+pgserver  # local Postgres for the pg tests (CI uses a service container instead)
