@@ -33,11 +33,18 @@ jobs:
           pip install -r requirements.txt
       - name: Pick tabs
         id: tabs
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_TABS: ${{ github.event.inputs.tabs }}
         run: |
-          case "${{ github.event.schedule }}" in
+          case "$SCHEDULE" in
             "30 8 * * *") TABS=Jobs ;;
             "30 9 * * 0") TABS=Jobs,Archive ;;
-            *) TABS="${{ github.event.inputs.tabs || 'Jobs,Archive' }}" ;;
+            *) TABS="${INPUT_TABS:-Jobs,Archive}" ;;
+          esac
+          case "$TABS" in
+            Jobs|Archive|Jobs,Archive) ;;
+            *) echo "ERROR: tabs must be Jobs, Archive or Jobs,Archive" >&2; exit 2 ;;
           esac
           echo "tabs=$TABS" >> "$GITHUB_OUTPUT"
       - name: Mirror to the Google Sheet
@@ -49,4 +56,5 @@ jobs:
           JOBBOT_PG_DSN:        ${{ secrets.JOBBOT_SCRAPER_PG_DSN }}
           JOBBOT_PG_CACHE_DIR:  ""
           PYTHONUNBUFFERED:     "1"
-        run: python -m scripts.sheet_mirror --tabs "${{ steps.tabs.outputs.tabs }}"
+          TABS:                 ${{ steps.tabs.outputs.tabs }}
+        run: python -m scripts.sheet_mirror --tabs "$TABS"

@@ -92,6 +92,7 @@ def test_digest_notify_and_other_readers(sh, monkeypatch):
     assert {r["job_key"] for r in rows} == {"a", "b", "c", "d", "e"}
     assert sink.read_jobs_since(sh, "2026-06-11T00:00:00Z") == []
     ws = next(w for w in sh.worksheets() if w.title == "Jobs")
+    ws.get_all_values()  # row numbers refer to the latest read of the tab (records_since does not set them)
     ws.batch_update([{"range": a1("hot", 2), "values": [["TRUE"]]}])
     pushes = []
     monkeypatch.setattr(notify, "push", lambda t, m, u, dry: pushes.append(t) or True)

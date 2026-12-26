@@ -123,7 +123,7 @@ the repository variable `JOBBOT_CLOUD_STORE=pg` switches the scraper's Jobs and 
 `sheet_mirror.yml`; refuses unless Jobs are on pg or `--force`).
 Cutover runbook: (1) `scripts.pause on`; nobody uses the dashboard. (2) `scripts.migrate jobs --dry-run`, then
 `scripts.migrate jobs` (counts + checksum). (3) The user sets the Actions variable `JOBBOT_CLOUD_STORE=pg`. (4)
-`scripts.migrate jobs` again (rows the scraper added to the Sheet meanwhile). (5) `scripts.db use pg --entity jobs`;
+`scripts.migrate jobs --update` (new rows the scraper added to the Sheet meanwhile, and Sheet edits to rows already copied; a location the scraper merged into Postgres in those few minutes is overwritten by the Sheet's). (5) `scripts.db use pg --entity jobs`;
 restart `scripts.dashboard serve`. (6) `/rate-jobs dry`, `/apply-batch dry`, `scripts.db status`. (7) `scripts.pause
 off`. Rollback: `scripts.sheet_mirror --force --tabs Jobs,Archive` (Postgres → Sheet), unset the Actions variable,
 `scripts.db use sheet --entity jobs`, restart the dashboard.

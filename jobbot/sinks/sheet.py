@@ -311,5 +311,8 @@ def read_jobs_since(sh, since_iso: str) -> list[dict]:
     ws = _find(sh, "Jobs")
     if ws is None:
         return []
+    since = getattr(ws, "records_since", None)
+    if callable(since):  # Postgres-backed tab: a filtered query, not the whole tab
+        return [r for r in since(since_iso) if r.get("job_key")]
     records = ws.get_all_records(numericise_ignore=["all"])
     return [r for r in records if str(r.get("scraped_at", "")) >= since_iso and r.get("job_key")]

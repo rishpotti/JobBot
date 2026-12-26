@@ -119,3 +119,19 @@ def test_same_operations_same_grids(env, tmp_path, monkeypatch):  # noqa: F811
     assert len(pick) == 3 and ("d", "skip") in pick  # the scenario really exercised the Archive move
     assert {"a", "b", "n2"} <= set(statuses)
     assert {"manual", "applied", "needs_human", "expired"} <= set(statuses.values())
+
+
+def test_archive_append_carries_the_rows_values(env, tmp_path):  # noqa: F811
+    def run(sh):
+        jobs, arch = sh.worksheets()[0], sh.worksheets()[4]
+        jobs.append_rows([sink.job_to_row(job(k, status="ready"), sink.JOBS_COLUMNS) for k in ("a", "b")])
+        jobs.get_all_values()
+        arch.append_rows([sink.job_to_row(job("a", status="expired", my_notes="edited"), sink.JOBS_COLUMNS)])
+        jobs.delete_rows(2)
+        cols = [sink.JOBS_COLUMNS.index(c) for c in ("job_key", "status", "my_notes")]
+        return grid(sh, "Jobs"), [[r[i] for i in cols] for r in grid(sh, "Archive")[1:]]
+
+    want = run(ParitySheet())
+    got = run(HybridSheet(ParitySheet))
+    assert got[1] == want[1] == [["a", "expired", "edited"]]
+    assert got[0][1:] == want[0][1:] and [r[0] for r in got[0][1:]] == ["b"]

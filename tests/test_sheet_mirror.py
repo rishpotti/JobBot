@@ -36,6 +36,10 @@ class FakeWS:
             for k in [k for k in self.grid if first <= k[0] <= last]:
                 del self.grid[k]
 
+    def col_values(self, col):
+        n = max((r for (r, c) in self.grid if c == col and self.grid[(r, c)] != ""), default=0)
+        return [self.grid.get((r, col), "") for r in range(1, n + 1)]
+
     def rows(self):
         n = max((r for r, _ in self.grid), default=0)
         return [[self.grid.get((r, c), "") for c in range(1, len(JOBS_COLUMNS) + 1)] for r in range(1, n + 1)]
@@ -83,11 +87,11 @@ def test_mirror_rows_order_chunks_and_leftovers(pg_db, monkeypatch, capsys):
     monkeypatch.setenv("JOBBOT_STORE_JOBS", "pg")
     seed(pg_db)
     sh = FakeSheet()
-    sh.tabs["Jobs"].grid = {(r, 1): "old" for r in range(1, 10)}  # 9 old rows: leftovers below the 3 new ones
+    sh.tabs["Jobs"].grid = {(r, 1): "old" for r in range(1, 4)}  # 3 old rows; row_count 9
     assert mirror.main(["--dry-run"], sh=sh) == 0
     assert "Jobs: 2 rows, Archive: 2 rows" in capsys.readouterr().out and sh.tabs["Jobs"].updates == []
     assert mirror.main([], sh=sh) == 0
-    assert capsys.readouterr().out.strip() == "mirrored Jobs: 2 rows, Archive: 2 rows"
+    assert capsys.readouterr().out.strip() == "mirrored Jobs: 2 rows (Sheet had 2), Archive: 2 rows (Sheet had 0)"
     jobs = sh.tabs["Jobs"].rows()
     assert jobs[0] == list(JOBS_COLUMNS) and [r[0] for r in jobs[1:]] == ["a|1", "c|3"]
     assert jobs[1][JOBS_COLUMNS.index("description")] == "desc a|1" and jobs[1][JOBS_COLUMNS.index("status")] == "a"
@@ -105,3 +109,30 @@ def test_mirror_rows_order_chunks_and_leftovers(pg_db, monkeypatch, capsys):
     assert sh3.tabs["Jobs"].updates == [] and sh3.tabs["Archive"].updates
     monkeypatch.setenv("JOBBOT_STORE_JOBS", "sheet")
     assert mirror.main(["--force"], sh=FakeSheet()) == 0
+
+
+class MissingSheet(FakeSheet):
+    def worksheet(self, title):
+        raise KeyError(title)  # stands in for gspread WorksheetNotFound
+
+
+@pytest.mark.pg
+def test_guard_missing_tab_and_force(pg_db, monkeypatch, capsys):
+    owner = add_auth_user(pg_db, "g@example.com")
+    monkeypatch.setenv("JOBBOT_PG_DSN", agent_dsn(pg_db, owner))
+    monkeypatch.setenv("JOBBOT_STORE_JOBS", "pg")
+    # empty Postgres view vs a Sheet with data: refused, untouched
+    sh = FakeSheet()
+    sh.tabs["Jobs"].grid = {(r, 1): "old" for r in range(1, 6)}
+    assert mirror.main(["--tabs", "Jobs"], sh=sh) == 2
+    err = capsys.readouterr().err
+    assert "ERROR:" in err and "0 rows" in err and "4" in err and sh.tabs["Jobs"].updates == []
+    seed(pg_db)  # Jobs has 2 rows now; a Sheet with 11 data rows would shrink by more than 20%
+    sh.tabs["Jobs"].grid = {(r, 1): "old" for r in range(1, 13)}
+    assert mirror.main(["--tabs", "Jobs"], sh=sh) == 2
+    assert "ERROR:" in capsys.readouterr().err and sh.tabs["Jobs"].updates == []
+    assert mirror.main(["--tabs", "Jobs", "--force"], sh=sh) == 0
+    assert sh.tabs["Jobs"].updates
+    # missing tab: a clear error, no traceback
+    assert mirror.main(["--tabs", "Jobs"], sh=MissingSheet()) == 2
+    assert "ERROR: no tab named 'Jobs'" in capsys.readouterr().err

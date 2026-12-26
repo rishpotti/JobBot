@@ -85,14 +85,28 @@ def write_tab(ws, header: list[str], rows: list[list[str]], max_rows: int = CHUN
         ws.batch_clear([f"A{start}:{col_letter(max(ws.col_count, ncols))}{old_rows}"])
 
 
-def mirror(sh, tabs: list[str], max_rows: int = CHUNK_ROWS, max_bytes: int = CHUNK_BYTES) -> dict[str, int]:
+def mirror(sh, tabs: list[str], max_rows: int = CHUNK_ROWS, max_bytes: int = CHUNK_BYTES, force: bool = False,
+           errors: list[str] | None = None) -> dict[str, tuple[int, int]]:
+    """Writes each tab; returns {tab: (new rows, the Sheet's previous data rows)}. A tab that is missing, or that
+    would be emptied or shrink by more than 20% (unless force), is skipped and described in errors."""
     from jobbot.sinks.sheet import JOBS_COLUMNS
 
+    errors = errors if errors is not None else []
     done = {}
     for tab in tabs:
+        try:
+            ws = sh.worksheet(tab)
+        except Exception:  # gspread WorksheetNotFound or any lookup failure
+            errors.append(f"no tab named {tab!r} in the Sheet")
+            continue
         rows = tab_rows(tab)
-        write_tab(sh.worksheet(tab), list(JOBS_COLUMNS), rows, max_rows, max_bytes)
-        done[tab] = len(rows)
+        current = max(len(ws.col_values(1)) - 1, 0)
+        if not force and (not rows or len(rows) < 0.8 * current):
+            errors.append(f"refusing to overwrite tab {tab!r}: Postgres has {len(rows)} rows but the Sheet has "
+                          f"{current} (use --force)")
+            continue
+        write_tab(ws, list(JOBS_COLUMNS), rows, max_rows, max_bytes)
+        done[tab] = (len(rows), current)
     return done
 
 
@@ -101,7 +115,7 @@ def build_parser() -> argparse.ArgumentParser:
                                 formatter_class=argparse.RawTextHelpFormatter)
     p.add_argument("--tabs", default="Jobs,Archive", help="comma separated; default Jobs,Archive")
     p.add_argument("--dry-run", action="store_true", help="print the row counts; write nothing")
-    p.add_argument("--force", action="store_true", help="mirror even when JOBBOT_STORE_JOBS is not pg")
+    p.add_argument("--force", action="store_true", help="mirror even if not pg, or if a tab would empty or shrink >20%")
     return p
 
 
@@ -130,12 +144,16 @@ def main(argv: list[str] | None = None, sh=None) -> int:
             from jobbot.sinks.sheet import open_google_sheet
 
             sh = open_google_sheet()
-        done = mirror(sh, tabs)
+        errors: list[str] = []
+        done = mirror(sh, tabs, force=args.force, errors=errors)
     except (ValueError, RuntimeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
-    print("mirrored " + ", ".join(f"{t}: {n} rows" for t, n in done.items()))
-    return 0
+    if done:
+        print("mirrored " + ", ".join(f"{t}: {n} rows (Sheet had {old})" for t, (n, old) in done.items()))
+    for e in errors:
+        print(f"ERROR: {e}", file=sys.stderr)
+    return 2 if errors else 0
 
 
 if __name__ == "__main__":

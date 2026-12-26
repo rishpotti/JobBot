@@ -29,7 +29,7 @@ from jobbot.store.jobs_schema import JOBS_TABS, POSTING_COLUMNS, USER_COLUMNS
 HEADER = tuple(JOBS_COLUMNS)
 WIDTH = len(HEADER)
 _POSTING = frozenset(POSTING_COLUMNS)
-OVERLAP = timedelta(seconds=10)
+OVERLAP = timedelta(minutes=5)  # re-checked on every delta (keys only); later commits are caught by the sweep
 FULL_RELOAD = timedelta(hours=24)
 CACHE_ENV = "JOBBOT_PG_CACHE_DIR"
 _ROOT = Path(__file__).resolve().parent.parent.parent
@@ -72,6 +72,10 @@ def _select_expr(name: str, tab: str | None = None) -> str:
     return f"p.{name}" if name in _POSTING else f"u.{name}"
 
 
+def _tab_clause_where(tab: str) -> str:
+    return "u.archived_at is null" if tab == "Jobs" else "u.archived_at is not null"
+
+
 def _tab_clause(tab: str) -> str:
     if tab == "Jobs":
         return "u.archived_at is null order by u.seq"
@@ -79,9 +83,14 @@ def _tab_clause(tab: str) -> str:
 
 
 _ROW_COLUMNS = ", ".join(f"{_select_expr(c)} as {c}" for c in HEADER)
-_ROW_SELECT = (f"select p.id as pid, u.seq as seq, u.archived_at as archived_at, "
-               f"greatest(p.updated_at, u.updated_at) as changed, {_ROW_COLUMNS} "
-               "from public.user_jobs u join public.postings p on p.id = u.posting_id")
+_STAMP = "(extract(epoch from greatest(p.updated_at, u.updated_at)) * 1000000)::bigint"
+_FROM = "from public.user_jobs u join public.postings p on p.id = u.posting_id"
+_ROW_SELECT = (f"select p.id as pid, u.seq as seq, u.archived_at as archived_at, u.version as version, "
+               f"{_STAMP} as stamp, greatest(p.updated_at, u.updated_at) as changed, {_ROW_COLUMNS} {_FROM}")
+_KEYS_SELECT = f"select p.id as pid, u.version as version, {_STAMP} as stamp {_FROM}"  # no descriptions
+_AGG_SELECT = (f"select count(*)::numeric as pid, coalesce(sum(u.version), 0)::numeric as version, "
+               f"coalesce(sum({_STAMP}), 0)::numeric as stamp {_FROM}")
+FORMAT = 2
 
 
 def _transaction(fn):
@@ -117,12 +126,26 @@ class SyncCache:
     def __init__(self, dsn: str):
         self.dsn = dsn
         self.lock = threading.RLock()
-        self.rows: dict[int, list] = {}
+        self.rows: dict[int, list] = {}  # posting id -> [seq, archived_at, 47 values, version, stamp]
         self.high_water: datetime | None = None
         self.full_at: datetime | None = None
         self._loaded = False
+        self._identity: str | None = None
 
     # ── disk cache ───────────────────────────────────────────────────────────
+    def identity(self) -> str:
+        """Who and what this cache is of: the owner the role is linked to plus the database's identity (cluster id and
+        database oid), so a relinked owner or a restored/recreated database never reads another's snapshot."""
+        if self._identity is None:
+            owner = pg._run("select jobbot_private.current_user_id()::text as o")[0]["o"]
+            try:
+                sysid = pg._run("select system_identifier::text as i from pg_control_system()")[0]["i"]
+            except Exception:  # noqa: BLE001 - not readable by this role: the database oid still tells databases apart
+                sysid = ""
+            oid = pg._run("select oid::text as o from pg_database where datname = current_database()")[0]["o"]
+            self._identity = f"{owner}/{sysid}/{oid}"
+        return self._identity
+
     def _path(self) -> Path | None:
         raw = os.environ.get(CACHE_ENV)
         if raw is not None and not raw.strip():
@@ -130,8 +153,8 @@ class SyncCache:
         from psycopg.conninfo import conninfo_to_dict
 
         info = conninfo_to_dict(self.dsn)
-        ident = f"{info.get('host', '')}/{info.get('dbname', '')}/{info.get('user', '')}"
-        digest = hashlib.sha256(ident.encode("utf-8")).hexdigest()[:12]
+        ident = f"{info.get('host', '')}:{info.get('port', '')}/{info.get('dbname', '')}/{info.get('user', '')}"
+        digest = hashlib.sha256(f"{ident}/{self.identity()}".encode()).hexdigest()[:12]
         return (Path(raw) if raw else _ROOT / "work" / ".pgcache") / f"jobs-{digest}.pkl"
 
     def _load_disk(self) -> bool:
@@ -140,7 +163,7 @@ class SyncCache:
             return False
         try:
             data = pickle.loads(path.read_bytes())  # noqa: S301 - our own cache file
-            if data["header"] != HEADER:
+            if data["header"] != HEADER or data["format"] != FORMAT or data["identity"] != self.identity():
                 return False
             self.rows, self.high_water, self.full_at = data["rows"], data["high_water"], data["full_at"]
         except Exception:  # noqa: BLE001 - a corrupt or foreign cache is just ignored
@@ -156,8 +179,9 @@ class SyncCache:
             path.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
             with os.fdopen(fd, "wb") as f:
-                pickle.dump({"header": HEADER, "rows": self.rows, "high_water": self.high_water,
-                             "full_at": self.full_at}, f, protocol=pickle.HIGHEST_PROTOCOL)
+                pickle.dump({"header": HEADER, "format": FORMAT, "identity": self.identity(), "rows": self.rows,
+                             "high_water": self.high_water, "full_at": self.full_at}, f,
+                            protocol=pickle.HIGHEST_PROTOCOL)
             os.replace(tmp, path)
         except OSError:
             pass  # the cache is an optimisation
@@ -166,7 +190,7 @@ class SyncCache:
     def _merge(self, fetched: list[dict]) -> bool:
         changed = False
         for r in fetched:
-            rec = [r["seq"], r["archived_at"], [r[c] for c in HEADER]]
+            rec = [r["seq"], r["archived_at"], [r[c] for c in HEADER], r["version"], r["stamp"]]
             if self.rows.get(r["pid"]) != rec:
                 self.rows[r["pid"]] = rec
                 changed = True
@@ -181,20 +205,60 @@ class SyncCache:
         self._loaded = True
         self._save_disk()
 
+    def _stale(self) -> bool:
+        return self.full_at is None or _utcnow() - self.full_at > FULL_RELOAD
+
+    def _differs(self, k: dict) -> bool:
+        rec = self.rows.get(k["pid"])
+        return rec is None or rec[3] != k["version"] or rec[4] != k["stamp"]
+
+    def _fetch(self, pids: list[int]) -> bool:
+        changed = False
+        for i in range(0, len(pids), 500):
+            changed |= self._merge(pg._run(f"{_ROW_SELECT} where p.id = any(%s)", (pids[i : i + 500],)))
+        return changed
+
+    def _delta(self) -> bool:
+        """Rows changed since the high-water mark (minus the overlap), compared by version/stamp so only real
+        changes are downloaded; then a consistency check of the whole snapshot (count, versions, stamps: one
+        aggregate, no descriptions) that sweeps the keys and re-fetches the rows that differ when a transaction
+        committed later than the overlap after its trigger stamped the row."""
+        if self.high_water is None:  # an empty snapshot: anything at all is new
+            return self._merge(pg._run(_ROW_SELECT))
+        since = self.high_water - OVERLAP
+        # one round trip: the aggregate of the whole snapshot first, then the keys of the rows in the window
+        rows = pg._run(f"select 0 as kind, a.* from ({_AGG_SELECT}) a union all select 1, p.id::numeric, "
+                       f"u.version::numeric, {_STAMP}::numeric {_FROM} where u.updated_at > %s or p.updated_at > %s "
+                       "order by 1", (since, since))
+        agg = {k: int(v) for k, v in rows[0].items() if k != "kind"}
+        keys = [{"pid": int(r["pid"]), "version": int(r["version"]), "stamp": int(r["stamp"])} for r in rows[1:]]
+        changed = self._fetch([k["pid"] for k in keys if self._differs(k)])
+        have = (len(self.rows), sum(r[3] for r in self.rows.values()), sum(r[4] for r in self.rows.values()))
+        if (agg["pid"], agg["version"], agg["stamp"]) != have:
+            sweep = pg._run(_KEYS_SELECT)
+            changed |= self._fetch([k["pid"] for k in sweep if self._differs(k)])
+            gone = set(self.rows) - {k["pid"] for k in sweep}
+            for pid in gone:
+                del self.rows[pid]
+            changed |= bool(gone)
+        return changed
+
     def refresh(self) -> None:
-        """Brings the snapshot up to date: a full load the first time (or past 24 h), else one small delta query."""
+        """Brings the snapshot up to date: a full load the first time (or past 24 h), else a delta."""
         with self.lock:
             if not self._loaded:
                 self._loaded = self._load_disk()
-            if not self._loaded or self.full_at is None or _utcnow() - self.full_at > FULL_RELOAD:
+            if not self._loaded or self._stale():
                 self._full()
                 return
-            if self.high_water is None:  # an empty snapshot: anything at all is new
-                fetched = pg._run(_ROW_SELECT)
-            else:
-                since = self.high_water - OVERLAP
-                fetched = pg._run(f"{_ROW_SELECT} where u.updated_at > %s or p.updated_at > %s", (since, since))
-            if self._merge(fetched):
+            if self._delta():
+                self._save_disk()
+
+    def refresh_if_loaded(self) -> None:
+        """After a write: a delta when a snapshot is already loaded, else nothing (a write must never trigger the
+        full download of every description; the next read loads what it needs)."""
+        with self.lock:
+            if self._loaded and not self._stale() and self._delta():
                 self._save_disk()
 
     def view(self, tab: str) -> list[tuple[int, list[str]]]:
@@ -219,7 +283,7 @@ class SyncCache:
                     if name == "description" and rec[1] is not None:
                         continue  # archived rows never hold their description here
                     vals[HEADER.index(name)] = value
-                self.rows[pid] = [rec[0], rec[1], vals]
+                self.rows[pid] = [rec[0], rec[1], vals, rec[3], rec[4]]
 
 
 _syncs: dict[str, SyncCache] = {}
@@ -251,12 +315,15 @@ class PgWorksheet:
             raise ValueError(f"{tab!r} is not a Postgres-backed tab ({', '.join(JOBS_TABS)})")
         self.title = tab
         self.sync = sync or get_sync()
-        self._map: list[int] | None = None  # posting id of sheet row n at index n - 2, from the latest read
-        self._map_lock = threading.Lock()
+        self._local = threading.local()  # per thread: the row map of that thread's latest read
+
+    @property
+    def _map(self) -> list[int] | None:
+        """Posting id of sheet row n at index n - 2, from this thread's latest read."""
+        return getattr(self._local, "map", None)
 
     def _set_map(self, ids: list[int]) -> None:
-        with self._map_lock:
-            self._map = ids
+        self._local.map = ids
 
     # ── reads ────────────────────────────────────────────────────────────────
     def _grid(self) -> list[list[str]]:
@@ -296,6 +363,18 @@ class PgWorksheet:
     def columns(self, names: list[str]) -> list[list[str]]:
         """Just these columns for every row, in tab order, from a single query (no whole-tab download)."""
         return [list(r) for r in self._query(list(names))[1]]
+
+    def records_since(self, since_iso: str) -> list[dict[str, str]]:
+        """Records of the rows whose scraped_at >= since_iso (ISO strings compare lexically, hence collate "C"), by a
+        filtered query: only those rows' cells are downloaded, never the whole tab."""
+        if self.title == "Jobs":
+            cols = ", ".join(f"{_select_expr(c, 'Jobs')} as {c}" for c in HEADER)
+        else:
+            cols = ", ".join(f"{_select_expr(c, 'Archive')} as {c}" for c in HEADER)
+        order = "u.seq" if self.title == "Jobs" else "u.archived_at, u.seq"
+        rows = pg._run(f"select {cols} {_FROM} where {_tab_clause_where(self.title)} "
+                       f'and p.scraped_at collate "C" >= %s order by {order}', (since_iso,))
+        return [{c: r[c] for c in HEADER} for r in rows]
 
     # ── writes ───────────────────────────────────────────────────────────────
     def batch_update(self, updates: list[dict], value_input_option=None) -> None:
@@ -378,8 +457,11 @@ class PgWorksheet:
                 raise ValueError(f"the user already has a Jobs row for {dup[:5]}; nothing written")
             if archive:
                 moving = [p for p, archived in have.items() if not archived]
-                if moving:
-                    cur.execute("update public.user_jobs set archived_at = now() where posting_id = any(%s)", (moving,))
+                sets = ", ".join(f"{c} = %s" for c in USER_COLUMNS)
+                for r in prepared:  # the archived row carries the appended row's values, like an appended Sheet row
+                    if ids[r[0].strip()] in moving:
+                        cur.execute(f"update public.user_jobs set archived_at = now(), {sets} where posting_id = %s",
+                                    (*(r[i] for i in user_index), ids[r[0].strip()]))
             fresh = [r for r in prepared if ids[r[0].strip()] not in have]
             cols = ", ".join(USER_COLUMNS)
             if archive:
@@ -392,7 +474,7 @@ class PgWorksheet:
                              [(ids[r[0].strip()], *(r[i] for i in user_index)) for r in fresh])
 
         _transaction(work)
-        self.sync.refresh()
+        self.sync.refresh_if_loaded()
 
     def append_row(self, row: list, **kw) -> None:
         self.append_rows([row])
@@ -410,8 +492,7 @@ class PgWorksheet:
         if active:
             raise RuntimeError(f"{len(active)} of rows {start}..{end} are still active in Jobs: Postgres rows are "
                                "archived (append to Archive first), never deleted; nothing changed")
-        with self._map_lock:  # the rows left the Jobs view: later row numbers shift down, like a Sheet
-            del self._map[start - 2 : end - 1]
+        del ids[start - 2 : end - 1]  # the rows left the Jobs view: later row numbers shift down, like a Sheet
 
     def update(self, values=None, range_name=None, **kw) -> None:
         m = _CELL.match(str(range_name or ""))

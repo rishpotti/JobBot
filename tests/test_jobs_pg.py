@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import threading
 from datetime import timedelta
 
 import pytest
@@ -199,8 +201,6 @@ def test_full_reload_after_24_hours(ws, env, monkeypatch):
     sync = jobs.sync
     first = sync.full_at
     admin(env, "update public.user_jobs set status = 'x'")
-    sync.high_water = sync.high_water + timedelta(days=1)  # a delta alone would miss the change
-    assert jobs.get_all_values()[1][H.index("status")] == "new"
     real = jobs_pg._utcnow
     monkeypatch.setattr(jobs_pg, "_utcnow", lambda: real() + timedelta(hours=25))
     assert jobs.get_all_values()[1][H.index("status")] == "x" and sync.full_at > first
@@ -300,3 +300,124 @@ def test_sheet_read_paths_use_columns_only(env, monkeypatch):
     assert [j["job_key"] for j in kept] == ["n3"] and dropped == 2
     rows = {r[0]: r[H.index("location")] for r in jobs.get_all_values()[1:]}
     assert rows == {"a": "Austin, TX; Denver, CO", "b": "NYC"}  # applied rows keep their location
+
+
+# ── fix round 1 ──────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("sql,col,want", [
+    ("update public.user_jobs set status = 'late' where posting_id = (select id from public.postings "
+     "where job_key = 'a')", "status", "late"),
+    ("update public.postings set description = 'backfilled' where job_key = 'a'", "description", "backfilled")])
+def test_late_commit_is_caught_by_the_consistency_check(ws, env, monkeypatch, sql, col, want):
+    import psycopg
+
+    monkeypatch.setattr(jobs_pg, "OVERLAP", timedelta(0))  # the stamp falls outside any overlap, as after minutes
+    jobs, _ = ws
+    jobs.append_rows([row("a"), row("b")])
+    jobs.get_all_values()
+    with psycopg.connect(env) as slow:  # commits on exit
+        slow.execute(sql)  # stamped now, committed after another row's later stamp was read
+        admin(env, "update public.user_jobs set status = 'b2' where posting_id = (select id from public.postings "
+                   "where job_key = 'b')")
+        grid = jobs.get_all_values()
+        assert grid[2][H.index("status")] == "b2" and grid[1][H.index(col)] != want
+    assert jobs.get_all_values()[1][H.index(col)] == want
+
+
+def test_archive_append_applies_the_rows_values(ws):
+    jobs, arch = ws
+    jobs.append_rows([row("a", status="ready")])
+    arch.append_rows([row("a", status="expired", my_notes="changed")])
+    got = arch.get_all_values()[1]
+    assert got[H.index("status")] == "expired" and got[H.index("my_notes")] == "changed"
+    arch.append_rows([row("a", status="other")])  # already archived: left alone
+    assert arch.get_all_values()[1][H.index("status")] == "expired"
+
+
+def test_disk_cache_is_per_owner_and_database(ws, env, tmp_path, monkeypatch):
+    monkeypatch.setenv(jobs_pg.CACHE_ENV, str(tmp_path / "cache"))
+    jobs, _ = ws
+    jobs.append_rows([row("a")])
+    jobs.get_all_values()
+    first = SyncCache(pg._dsn())
+    first.refresh()
+    assert first.identity().count("/") == 2 and first.identity() == jobs.sync.identity()
+    other = add_auth_user(env, "second@example.com")
+    admin(env, "update jobbot_private.agent_owners set user_id = %s where role_name = 'jobbot_agent'", (other,))
+    pg.close_all()
+    relinked = SyncCache(pg._dsn())
+    assert relinked.identity() != first.identity()
+    relinked.refresh()
+    assert relinked.rows == {} and len(list((tmp_path / "cache").glob("jobs-*.pkl"))) == 2
+    mine, theirs = relinked._path(), first._path()
+    assert mine != theirs and theirs.exists()
+    mine.write_bytes(theirs.read_bytes())  # the other owner's snapshot under this owner's file name
+    forged = SyncCache(pg._dsn())
+    assert not forged._load_disk() and forged.rows == {}
+
+
+def test_row_map_is_per_thread(ws, env):
+    jobs, arch = ws
+    jobs.append_rows([row("a"), row("b"), row("c")])
+    read, shifted, errors = threading.Event(), threading.Event(), []
+
+    def writer():
+        try:
+            jobs.get_all_values()  # this thread's map: a, b, c
+            read.set()
+            shifted.wait(5)
+            jobs.batch_update([{"range": "V2", "values": [["mine"]]}])
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    t = threading.Thread(target=writer)
+    t.start()
+    read.wait(5)
+    arch.append_rows([row("a")])
+    assert [r[0] for r in jobs.get_all_values()[1:]] == ["b", "c"]  # this thread's map has shifted
+    shifted.set()
+    t.join(10)
+    assert not errors
+    status = dict(admin(env, "select p.job_key, u.status from public.user_jobs u join public.postings p "
+                              "on p.id = u.posting_id"))
+    assert status["a"] == "mine" and status["b"] == "new"
+
+
+def test_fresh_process_never_downloads_other_descriptions(ws, env, monkeypatch):
+    jobs, _ = ws
+    jobs.append_rows([row(f"old{i}", description="BIGTEXT" * 50, scraped_at="2026-01-01T00:00:00Z", company="Acme",
+                          title=f"Role {i}") for i in range(5)])
+    jobs_pg.reset_caches()
+    returned: list = []
+    real_run, real_tx = pg._run, jobs_pg._transaction
+
+    def spy_run(*a, **kw):
+        out = real_run(*a, **kw)
+        returned.append(out)
+        return out
+
+    class Cur:
+        def __init__(self, cur):
+            self.cur = cur
+
+        def fetchall(self):
+            out = self.cur.fetchall()
+            returned.append(out)
+            return out
+
+        def __getattr__(self, name):
+            return getattr(self.cur, name)
+
+    monkeypatch.setattr(pg, "_run", spy_run)
+    monkeypatch.setattr(jobs_pg, "_transaction", lambda fn: real_tx(lambda cur: fn(Cur(cur))))
+    sh = HybridSheet(RealSheet)
+    new = {"job_key": "new1", "company": "Fresh", "title": "Brand new", "location": "NYC", "description": "NEWTEXT",
+           "scraped_at": "2026-06-10T08:00:00Z"}
+    assert sink.existing_keys(sh) == {f"old{i}" for i in range(5)}
+    assert sink.append_jobs(sh, [new]) == 1
+    kept, dropped = sink.drop_known_roles(sh, [{"job_key": "x", "company": "Acme", "title": "Role 1",
+                                               "location": "Rome"}], MATCHER)
+    recent = sink.read_jobs_since(sh, "2026-06-01")
+    assert dropped == 1 and [r["job_key"] for r in recent] == ["new1"] and recent[0]["description"] == "NEWTEXT"
+    assert "BIGTEXT" not in json.dumps(returned, default=str)
+    assert not jobs.sync._loaded and not sh.worksheets()[0].sync._loaded
