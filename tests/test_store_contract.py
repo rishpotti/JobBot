@@ -81,7 +81,7 @@ def q(key="k1", text="Why us?", **kw):
 
 # ── questions ────────────────────────────────────────────────────────────────
 
-def test_question_add_all_dedupe_and_dry_run(stores):
+def test_question_add_all_dedupe_and_dry_run(stores, backend):
     s = stores.questions
     assert s.add(q(), dry_run=True) is True
     assert s.all() == []
@@ -90,7 +90,8 @@ def test_question_add_all_dedupe_and_dry_run(stores):
     assert s.add(q(key="k2")) is True  # another job: allowed
     assert s.add(q(text="Salary?", asked_at=T1)) is True
     got = s.all()
-    assert [(x.job_key, x.question) for x in got][0] == ("k1", "Salary?")  # oldest first
+    # memory/pg: oldest asked_at first; the Sheet keeps tab (insertion) order, exactly as before
+    assert got[0].question == ("Why us?" if backend == "sheet" else "Salary?")
     first = next(x for x in got if x.question == "Why us?" and x.job_key == "k1")
     assert (first.company, first.field_type, first.options, first.asked_at) == ("Acme", "text", "a; b", T2)
     assert first.answer == "" and first.copied_to_bank is False
@@ -231,6 +232,13 @@ def test_events(stores):
     assert s.recent(2) == [d, c]
     with pytest.raises(ValueError):
         s.append({"job_key": "j1"})
+
+
+def test_same_event_twice_in_one_second(stores):
+    s = stores.events
+    s.append({"action": "applied", "job_key": "j1", "n": 1})
+    second = s.append({"action": "applied", "job_key": "j1", "n": 2})
+    assert s.last_for("j1") == second and len(s.recent()) == 2
 
 
 def test_event_import_is_idempotent(stores):

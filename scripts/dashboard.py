@@ -35,6 +35,7 @@ from urllib.parse import quote, unquote
 
 from jobbot import jobqueue as q
 from jobbot.store import Stores, backend_for, get_stores
+from jobbot.store.sheet import SheetQuestions
 from scripts import apply_tools, pause, runlock
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -163,7 +164,8 @@ def collect(sh, today: date | None = None, work: Path | None = None, top_fit_min
                 counts[ws] += 1
 
     questions = []
-    if backend_for("questions") != "sheet":
+    if stores is not None and not isinstance(stores.questions, SheetQuestions) or (
+            stores is None and backend_for("questions") != "sheet"):
         stores = stores or get_stores(sh=sh)
         questions = [r for r in _question_dicts(stores.questions.all()) if r["question"].strip()
                      and not r["answer"].strip()]
@@ -1019,6 +1021,11 @@ class CachedWorksheet:
         return getattr(self._ws, name)
 
 
+def cached_tabs() -> tuple[str, ...]:
+    """The tabs the cache reads: Questions only while the questions live in the Sheet."""
+    return CACHE_TABS if backend_for("questions") == "sheet" else tuple(t for t in CACHE_TABS if t != "Questions")
+
+
 _A1 = re.compile(r"([A-Z]+)(\d+)")
 
 
@@ -1077,13 +1084,14 @@ class SheetCache:
         self.version = 0  # bumped whenever the cached values change (reload, a write, a re-read row): the page redraws
 
     def _fetch(self, wss) -> dict[str, list[list[str]]]:
-        titles = [w.title for w in wss if w.title in CACHE_TABS]
+        titles_ok = cached_tabs()
+        titles = [w.title for w in wss if w.title in titles_ok]
         batch = getattr(self.sh, "values_batch_get", None)
         if callable(batch) and titles:
             resp = batch([f"'{t}'" for t in titles])
             ranges = resp.get("valueRanges", [])
             return {t: [list(map(str, r)) for r in vr.get("values", [])] for t, vr in zip(titles, ranges, strict=True)}
-        return {w.title: [list(r) for r in w.get_all_values()] for w in wss if w.title in CACHE_TABS}
+        return {w.title: [list(r) for r in w.get_all_values()] for w in wss if w.title in titles_ok}
 
     def reload(self, full: bool = False) -> None:
         """One batch read of the cached tabs. The tab list is re-read only every TABS_REFRESH_SECONDS (or `full`,
@@ -1132,7 +1140,8 @@ class SheetCache:
 
     def worksheets(self):
         self._ensure()
-        return [CachedWorksheet(self, w) if w.title in CACHE_TABS else w for w in self._wss]
+        titles_ok = cached_tabs()
+        return [CachedWorksheet(self, w) if w.title in titles_ok else w for w in self._wss]
 
     def values(self, title: str) -> list[list[str]]:
         self._ensure()
@@ -1399,8 +1408,11 @@ class DashboardState:
             raise ActionError(409, str(exc)) from exc
         copied = q.bank_sync(self.sh, self.bank_path(), False)
         back = q.requeue_answered(self.sh, False, self.root / "work" / "apply")
-        self.log({"action": "answer", "job_key": key, "question": want[:200], "copied": len(copied),
-                  "back_to_ready": back})
+        if backend_for("questions") == "sheet":
+            self.log({"action": "answer", "job_key": key, "question": want[:200], "copied": len(copied),
+                      "back_to_ready": back})
+        elif copied or back:  # the database function already logged the answer itself
+            self.log({"action": "bank_sync", "job_key": key, "copied": len(copied), "back_to_ready": back})
         return {"ok": True, "job_key": key, "back_to_ready": back}
 
     def _do_account_created(self, site) -> dict:

@@ -78,7 +78,7 @@ class SheetQuestions:
         return [_question(r) for r in self._tab().rows]
 
     def all(self) -> list[Question]:
-        return sorted(self._rows(), key=lambda q: q.asked_at)
+        return self._rows()  # tab order, as before
 
     def _append(self, items: list[Question], dry_run: bool) -> None:
         from jobbot import jobqueue

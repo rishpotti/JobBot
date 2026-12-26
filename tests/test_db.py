@@ -156,3 +156,17 @@ def test_setup_writes_a_working_agent_dsn(pg_db, envf, monkeypatch, capsys):
     with psycopg.connect(db.read_env_file(envf)["JOBBOT_SCRAPER_PG_DSN"]) as conn:
         assert conn.execute("select current_user").fetchone()[0] == "jobbot_scraper"
 
+
+
+@pytest.mark.pg
+def test_migrate_refuses_a_changed_applied_file(pg_db, envf, monkeypatch, capsys):
+    import psycopg
+
+    monkeypatch.setenv("JOBBOT_PG_ADMIN_DSN", pg_db)
+    assert run("migrate", "--env-file", str(envf)) == 0  # adopts the raw-applied migration with its checksum
+    with psycopg.connect(pg_db, autocommit=True) as conn:
+        assert conn.execute("select count(*) from jobbot_private.schema_migrations where checksum is null"
+                            ).fetchone()[0] == 0
+        conn.execute("update jobbot_private.schema_migrations set checksum = 'stale'")
+    assert run("migrate", "--env-file", str(envf)) == 1
+    assert "was changed after it was applied" in capsys.readouterr().err

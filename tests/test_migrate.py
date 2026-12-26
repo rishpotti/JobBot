@@ -147,3 +147,24 @@ def test_pg_target(pg_db, files, monkeypatch, capsys):
     work, log = files
     assert migrate.main(["all"], sh=Sheet(QUESTIONS, RUNS), work=work, events_path=log) == 0
     assert capsys.readouterr().out.count("checksum ok") == 4
+
+
+def test_bad_run_at_and_event_time_skipped(capsys, files):
+    runs = [*RUNS, {"run_at": "", "mode": "ats"}, {"run_at": "garbage", "mode": "ats"}]
+    assert run("runs", Sheet(runs=runs), files) == 0
+    out = capsys.readouterr().out
+    assert "3 inserted" in out and "2 skipped" in out and "MISMATCH" not in out
+    log = files[1]
+    log.write_text(log.read_text() + json.dumps({"time": "bad", "action": "x", "job_key": "z"}) + "\n")
+    assert run("events", None, files) == 0
+    out = capsys.readouterr().out
+    assert "3 inserted" in out and "3 skipped" in out and "MISMATCH" not in out
+
+
+def test_load_env_runs_for_accounts(files, monkeypatch):
+    from jobbot import config
+
+    calls = []
+    monkeypatch.setattr(config, "load_env", lambda: calls.append(1))
+    assert run("accounts", None, files) == 0
+    assert calls

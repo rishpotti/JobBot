@@ -9,10 +9,10 @@ revoke all on schema jobbot_private from public, anon;
 do $$
 begin
   if not exists (select from pg_roles where rolname = 'jobbot_agent') then
-    create role jobbot_agent nologin noinherit nosuperuser nobypassrls;
+    create role jobbot_agent nologin noinherit;
   end if;
   if not exists (select from pg_roles where rolname = 'jobbot_scraper') then
-    create role jobbot_scraper nologin noinherit nosuperuser nobypassrls;
+    create role jobbot_scraper nologin noinherit;
   end if;
 end $$;
 
@@ -21,7 +21,8 @@ grant usage on schema jobbot_private to authenticated, jobbot_agent, jobbot_scra
 
 create table if not exists jobbot_private.schema_migrations (
   version text primary key,
-  applied_at timestamptz not null default now()
+  applied_at timestamptz not null default now(),
+  checksum text                                   -- sha256 of the file, filled in by scripts.db migrate
 );
 alter table jobbot_private.schema_migrations enable row level security;
 revoke all on jobbot_private.schema_migrations from public, anon, authenticated, jobbot_scraper;
@@ -39,7 +40,10 @@ revoke all on jobbot_private.agent_owners from public, anon, authenticated, jobb
 create function jobbot_private.current_user_id() returns uuid
   language sql stable security definer set search_path = ''
 as $$
-  select coalesce(auth.uid(), (select o.user_id from jobbot_private.agent_owners o where o.role_name = session_user))
+  -- jobbot logins may set request.jwt.* themselves, so for them only the owner link counts, never auth.uid()
+  select case when session_user in ('jobbot_agent', 'jobbot_scraper')
+              then (select o.user_id from jobbot_private.agent_owners o where o.role_name = session_user)
+              else auth.uid() end
 $$;
 revoke all on function jobbot_private.current_user_id() from public, anon;
 grant execute on function jobbot_private.current_user_id() to authenticated, jobbot_agent, jobbot_scraper;
@@ -172,7 +176,7 @@ create table public.user_settings (
 
 -- ── grants: nothing for anon; DML only where needed ─────────────────────────────────────────────────────────────
 revoke all on all tables in schema public from anon;
-revoke all on all sequences in schema public from anon;
+revoke all on all sequences in schema public from anon, authenticated, jobbot_agent, jobbot_scraper;
 revoke all on all tables in schema public from authenticated, jobbot_agent, jobbot_scraper;
 
 grant select, insert, update, delete on

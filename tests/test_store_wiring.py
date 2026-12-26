@@ -8,8 +8,9 @@ import pytest
 from test_dashboard import WD_URL, cell, job, post, served  # noqa: F401 - `served` is a fixture
 
 from jobbot import jobqueue as q
-from jobbot.store import get_stores, reset_memory
+from jobbot.store import Question, get_stores, reset_memory
 from scripts import apply_tools
+from scripts import dashboard as dash
 from scripts.rating_tools import safe_key
 
 
@@ -47,7 +48,8 @@ def test_question_flow_add_answer_bank_requeue(mem, served, tmp_path):  # noqa: 
     (done,) = mem.questions.all()
     assert done.answer == "Yes" and done.copied_to_bank
     assert cell(sh, "needs_human", "status") == "ready"
-    assert [e["action"] for e in mem.events.recent()] == ["answer"]
+    assert [e["action"] for e in mem.events.recent()] == ["bank_sync"]  # not "answer": the store logs that itself
+    assert mem.events.last_for("needs_human")["copied"] == 1
     assert q.requeue_answered(sh, False, tmp_path / "work" / "apply") == []  # nothing left to requeue
     assert post(call, {"action": "answer", "job_key": "needs_human", "question": "Willing to relocate?",
                        "answer": "No"})[0] == 409
@@ -102,3 +104,20 @@ def test_pg_questions_signature_bumps_the_page_version(served, monkeypatch):  # 
     assert version() == v0 + 1
     state.check_questions(3600)  # rate limited: no store read
     assert version() == v0 + 1
+
+
+def test_questions_off_the_sheet_are_not_read_from_it(mem, served):  # noqa: F811
+    sh, call, _, server = served
+    q.add_question(sh, "needs_human", "Relocate?", "text", "", False)
+    server.state.cache.reload(full=True)
+    assert "Questions" not in server.state.cache._vals
+    d = dash.collect(sh, stores=mem)
+    assert [r["question"] for r in d["questions"]] == ["Relocate?"]  # from the given store, not the Sheet tab
+    sh.add("Questions", job_key="needs_human", question="Sheet only?", answer="")
+    assert [r["question"] for r in dash.collect(sh, stores=mem)["questions"]] == ["Relocate?"]
+
+
+def test_add_question_duplicate_before_job_check(mem):
+    sh = None
+    mem.questions.add(Question(job_key="gone", question="Why?"))
+    assert q.add_question(sh, "gone", "Why? ", "text", "", False) is False

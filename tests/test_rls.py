@@ -136,3 +136,19 @@ def test_answer_question(world):
         assert sqlstate(conn, qa, "x") == "P0002"
         assert sqlstate(conn, qb, "ok") is None
         assert conn.execute("select actor from public.job_events where action = 'answer'").fetchone()[0] == "agent"
+
+
+@pytest.mark.parametrize("claim", ["select set_config('request.jwt.claim.sub', %(b)s, false)",
+                                   "select set_config('request.jwt.claims', json_build_object('sub', %(b)s::text, "
+                                   "'role', 'authenticated', 'aal', 'aal2')::text, false)"])
+def test_agent_cannot_impersonate_another_user(world, claim):
+    dsn, a, b = world
+    with psycopg.connect(agent_dsn(dsn, a), autocommit=True) as conn:
+        conn.execute(claim, {"b": b})
+        assert conn.execute("select jobbot_private.current_user_id()::text").fetchone()[0] == a
+        assert owners(conn, "questions") == {a}
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("insert into public.ats_accounts (user_id, site) values (%s, 'x')", (b,))
+        for role in ("authenticated", "anon", "service_role"):
+            with pytest.raises(psycopg.Error):
+                conn.execute(f"set role {role}")

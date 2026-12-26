@@ -1631,14 +1631,16 @@ def reserve_manual(sh, dry_run: bool, targets: dict | None = None) -> dict:
 # ── questions ────────────────────────────────────────────────────────────────
 
 def add_question(sh, job_key: str, question: str, field_type: str, options: str, dry_run: bool) -> bool:
+    questions = get_stores(sh=sh).questions
+    if any(r.job_key == job_key and r.question.strip() == question.strip() for r in questions.all()):
+        return False
     jobs = open_tab(sh, "Jobs")
     row = next((r for r in (jobs.rows if jobs else []) if r["job_key"] == job_key), None)
     if jobs is not None and row is None:  # e.g. the folder name (safe_key) instead of the job key
         raise LookupError(f"job_key {job_key} not found in Jobs; use the packet's Job key exactly")
     company = row["company"] if row else ""
-    return get_stores(sh=sh).questions.add(
-        Question(job_key=job_key, question=question, company=company, field_type=field_type, options=options,
-                 asked_at=iso(now())), dry_run)
+    return questions.add(Question(job_key=job_key, question=question, company=company, field_type=field_type,
+                                  options=options, asked_at=iso(now())), dry_run)
 
 
 def answer_question(sh, job_key: str, question: str, answer: str, dry_run: bool) -> dict:

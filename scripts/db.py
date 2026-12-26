@@ -13,6 +13,7 @@ process environment win over the file (as with python-dotenv).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import re
 import secrets
@@ -27,6 +28,7 @@ ADMIN_ENV = "JOBBOT_PG_ADMIN_DSN"
 AGENT_ENV = "JOBBOT_PG_DSN"
 SCRAPER_ENV = "JOBBOT_SCRAPER_PG_DSN"
 ENTITIES = ("questions", "runs", "accounts", "events")  # same as jobbot.store.base.ENTITIES (tested)
+LOCK_KEY = 726_001_001  # pg_advisory_lock key for migrate
 COUNT_TABLES = ("questions", "runs", "ats_accounts", "job_events")
 
 _LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
@@ -121,6 +123,26 @@ def role_dsn(admin_dsn: str, role: str, password: str) -> str:
     return make_conninfo(admin_dsn, user=new_user, password=password)
 
 
+_GENERATED: list[str] = []
+
+
+def _known_secrets(env_file: Path) -> tuple[str, ...]:
+    """Every DSN (environment and env file) with its password, plus passwords generated in this run."""
+    from psycopg.conninfo import conninfo_to_dict
+
+    found = list(_GENERATED)
+    file_vars = read_env_file(env_file)
+    for name in (ADMIN_ENV, AGENT_ENV, SCRAPER_ENV):
+        for dsn in (os.environ.get(name), file_vars.get(name)):
+            if dsn:
+                found.append(dsn)
+                try:
+                    found.append(str(conninfo_to_dict(dsn).get("password") or ""))
+                except Exception:
+                    pass
+    return tuple(s for s in found if s)
+
+
 def _admin_dsn(args) -> str:
     name = getattr(args, "dsn_env", None) or ADMIN_ENV
     dsn = env_value(name, args.env_file)
@@ -135,7 +157,8 @@ def _admin_dsn(args) -> str:
 BOOTSTRAP = """
 create schema if not exists jobbot_private;
 create table if not exists jobbot_private.schema_migrations (
-  version text primary key, applied_at timestamptz not null default now());
+  version text primary key, applied_at timestamptz not null default now(), checksum text);
+alter table jobbot_private.schema_migrations add column if not exists checksum text;
 """
 
 
@@ -143,23 +166,43 @@ def migration_files(directory: Path = MIGRATIONS_DIR) -> list[Path]:
     return sorted(directory.glob("*.sql"))
 
 
+def file_checksum(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _has_checksum(conn) -> bool:
+    return conn.execute("select count(*) from information_schema.columns where table_schema = 'jobbot_private' "
+                        "and table_name = 'schema_migrations' and column_name = 'checksum'").fetchone()[0] > 0
+
+
 def run_migrate(admin_dsn: str, dry_run: bool, directory: Path = MIGRATIONS_DIR) -> list[str]:
     """Applies pending migrations in name order, one transaction each; returns the versions (to be) applied."""
     files = migration_files(directory)
     with connect(admin_dsn) as conn:
+        if not dry_run:
+            conn.execute("select pg_advisory_lock(%s)", (LOCK_KEY,))  # one migrate at a time; freed on disconnect
         have_table = conn.execute("select to_regclass('jobbot_private.schema_migrations')").fetchone()[0] is not None
         if not dry_run:
             conn.execute(BOOTSTRAP)
             have_table = True
-        applied = {r[0] for r in conn.execute("select version from jobbot_private.schema_migrations")} \
-            if have_table else set()
+        applied = dict(conn.execute("select version, checksum from jobbot_private.schema_migrations").fetchall()) \
+            if have_table and not (dry_run and not _has_checksum(conn)) else {}
+        by_stem = {f.stem: f for f in files}
+        for version, checksum in applied.items():
+            if checksum and version in by_stem and file_checksum(by_stem[version]) != checksum:
+                raise DbError(f"migration {version} was changed after it was applied; add a new migration instead")
         pending = [f for f in files if f.stem not in applied]
         if not dry_run:
+            for version, checksum in applied.items():  # adopt migrations recorded without a checksum
+                if not checksum and version in by_stem:
+                    conn.execute("update jobbot_private.schema_migrations set checksum = %s where version = %s",
+                                 (file_checksum(by_stem[version]), version))
             for f in pending:
                 with conn.transaction():
                     conn.execute(f.read_text(encoding="utf-8"))
-                    conn.execute("insert into jobbot_private.schema_migrations (version) values (%s) "
-                                 "on conflict do nothing", (f.stem,))
+                    conn.execute("insert into jobbot_private.schema_migrations (version, checksum) values (%s, %s) "
+                                 "on conflict (version) do update set checksum = excluded.checksum",
+                                 (f.stem, file_checksum(f)))
     return [f.stem for f in pending]
 
 
@@ -222,6 +265,7 @@ def cmd_setup(args) -> int:
                   f"new password, write {AGENT_ENV} to {args.env_file.name}")
             return 0
         password = secrets.token_urlsafe(32)
+        _GENERATED.append(password)
         _set_login(conn, "jobbot_agent", password)
         conn.execute("insert into jobbot_private.agent_owners (role_name, user_id) values ('jobbot_agent', %s) "
                      "on conflict (role_name) do update set user_id = excluded.user_id", (owner_id,))
@@ -244,6 +288,7 @@ def cmd_setup_scraper(args) -> int:
               f"to {args.env_file.name}")
         return 0
     password = secrets.token_urlsafe(32)
+    _GENERATED.append(password)
     with connect(admin) as conn:
         _set_login(conn, "jobbot_scraper", password)
     dsn = role_dsn(admin, "jobbot_scraper", password)
@@ -335,7 +380,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
     except Exception as e:  # never let a driver message carry a connection string out
-        secrets_ = tuple(v for n in (ADMIN_ENV, AGENT_ENV, SCRAPER_ENV) if (v := os.environ.get(n)))
+        secrets_ = _known_secrets(getattr(args, "env_file", DEFAULT_ENV))
         print(f"error: {scrub(f'{type(e).__name__}: {e}'.splitlines()[0], *secrets_)}", file=sys.stderr)
         return 1
 

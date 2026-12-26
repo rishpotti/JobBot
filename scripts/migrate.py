@@ -70,13 +70,16 @@ def read_runs(sh) -> tuple[list, list[str], int]:
     from jobbot.store.base import Run
 
     tab = q.open_tab(sh, "Runs")
-    items = []
+    items, skipped = [], 0
     for r in (tab.rows if tab else []):
+        if q.parse_ts(_s(r.get("run_at"))) is None:
+            skipped += 1
+            continue
         errors, sources = _s(r.get("errors")), _s(r.get("sources"))
         items.append(Run(mode=_s(r.get("mode")), status=run_status(errors, sources), run_at=_s(r.get("run_at")),
                          slot=_s(r.get("slot")), sources=sources, filters=_s(r.get("filters")),
                          rows_written=_int(r.get("rows_written")), errors=errors, duration_s=_int(r.get("duration_s"))))
-    return items, [run_key(i) for i in items], 0
+    return items, [run_key(i) for i in items], skipped
 
 
 def run_key(i) -> str:
@@ -115,10 +118,12 @@ def event_key(e: dict) -> str:
 
 
 def read_events(path: Path) -> tuple[list, list[str], int]:
+    from jobbot import jobqueue as q
+
     items, skipped = [], 0
     for rec in _jsonl(path):
         when = _s(rec.get("time") or rec.get("ts")) if rec else ""
-        if not when:
+        if q.parse_ts(when) is None:
             skipped += 1
             continue
         e = {k: v for k, v in rec.items() if k != "ts"}
@@ -161,7 +166,7 @@ def format_line(entity: str, r: dict, skipped: int, src_label: str, dst_label: s
     else:
         line += f", {r['target']} in {dst_label}, checksum " + ("ok" if r["ok"] else "MISMATCH")
     if skipped:
-        line += f", {skipped} skipped (no time/site)"
+        line += f", {skipped} skipped (no site, or no valid time)"
     return line
 
 
@@ -181,11 +186,12 @@ def main(argv: list[str] | None = None, sh=None, work: Path | None = None, event
     wanted = list(ENTITIES) if args.entity == "all" else [args.entity]
     work = work or ROOT / "work"
     events_path = events_path or ROOT / "logs" / "dashboard_actions.jsonl"
+    from jobbot import config
+
+    config.load_env()
     if sh is None and any(e in ("questions", "runs") for e in wanted):
-        from jobbot import config
         from jobbot.sinks.sheet import open_sheet
 
-        config.load_env()
         sh = open_sheet()
     from jobbot import jobqueue as q
     from jobbot.store import make_store

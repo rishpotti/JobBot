@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import threading
-from datetime import datetime
+from datetime import UTC, datetime
 
 from jobbot.store._common import (
     ALREADY_ANSWERED,
@@ -78,6 +78,7 @@ def _run(sql: str, params=(), many: list | None = None, fetch: bool = True) -> l
     dsn = _dsn()
     with _lock:
         for attempt in (0, 1):
+            conn = None
             try:
                 conn = _conn(dsn)
                 with conn.cursor(row_factory=dict_row) as cur:
@@ -87,10 +88,26 @@ def _run(sql: str, params=(), many: list | None = None, fetch: bool = True) -> l
                     cur.execute(sql, params)
                     return cur.fetchall() if fetch and cur.description else []
             except (psycopg.OperationalError, psycopg.InterfaceError):
+                # retry only when the connection itself is gone, not on QueryCanceled / lock timeouts
+                if conn is not None and not (conn.closed or conn.broken):
+                    raise
                 _drop(dsn)
                 if attempt:
                     raise
     return []  # unreachable
+
+
+BATCH = 300
+
+
+def _multi(prefix: str, rows: list[tuple], suffix: str) -> list[dict]:
+    """One multi-row `insert ... values (...), (...) <suffix>` per BATCH rows; the returned rows of all batches."""
+    out: list[dict] = []
+    for i in range(0, len(rows), BATCH):
+        chunk = rows[i : i + BATCH]
+        marks = ", ".join("(" + ", ".join(["%s"] * len(r)) + ")" for r in chunk)
+        out += _run(f"{prefix} values {marks} {suffix}", tuple(v for r in chunk for v in r))
+    return out
 
 
 def _ts(value) -> str:
@@ -108,7 +125,7 @@ _QCOLS = "job_key, company, question, field_type, options, answer, asked_at, ans
 
 def _qparams(q: Question) -> tuple:
     return (q.job_key, q.company, q.question.strip(), q.field_type, q.options, q.answer,
-            parse_iso(q.asked_at), parse_iso(q.answered_at), bool(q.copied_to_bank))
+            parse_iso(q.asked_at) or datetime.now(UTC), parse_iso(q.answered_at), bool(q.copied_to_bank))
 
 
 class PgQuestions:
@@ -134,7 +151,7 @@ class PgQuestions:
         if row is None:
             raise LookupError(f"no question {want[:60]!r} for {job_key}")
         if row["answer"].strip():
-            raise ValueError(f"{ALREADY_ANSWERED} (change it in the Sheet)")
+            raise ValueError(ALREADY_ANSWERED)
         if dry_run:
             return Question(**{**_question(row).__dict__, "answer": answer, "answered_at": iso_now()})
         try:
@@ -162,20 +179,21 @@ class PgQuestions:
         return f"{r['n']}:{r['a']}:{r['c']}:{_ts(r['ma'])}:{_ts(r['mn'])}"
 
     def import_many(self, items: list[Question], dry_run: bool = False) -> int:
-        n = 0
+        first: dict[tuple, Question] = {}
         for it in items:
-            if dry_run:
-                have = _run("select answer from public.questions where job_key = %s and question = %s",
-                            (it.job_key, it.question.strip()))
+            first.setdefault((it.job_key, it.question.strip()), it)
+        if dry_run:
+            n = 0
+            for key, it in first.items():
+                have = _run("select answer from public.questions where job_key = %s and question = %s", key)
                 n += 1 if not have or (not have[0]["answer"].strip() and it.answer.strip()) else 0
-                continue
-            rows = _run("insert into public.questions (job_key, company, question, field_type, options, answer, "
-                        "asked_at, answered_at, copied_to_bank) values (%s, %s, %s, %s, %s, %s, coalesce(%s, now()), "
-                        "%s, %s) on conflict (user_id, job_key, question) do update set answer = excluded.answer, "
-                        "answered_at = excluded.answered_at where public.questions.answer = '' "
-                        "and excluded.answer <> '' returning id", _qparams(it))
-            n += len(rows)
-        return n
+            return n
+        return len(_multi(
+            "insert into public.questions (job_key, company, question, field_type, options, answer, asked_at, "
+            "answered_at, copied_to_bank)", [_qparams(it) for it in first.values()],
+            "on conflict (user_id, job_key, question) do update set answer = excluded.answer, "
+            "answered_at = excluded.answered_at where public.questions.answer = '' and excluded.answer <> '' "
+            "returning id"))
 
 
 def _run_params(r: Run) -> tuple:
@@ -184,14 +202,14 @@ def _run_params(r: Run) -> tuple:
 
 
 _RUN_INSERT = ("insert into public.runs (run_at, mode, slot, status, note, sources, filters, rows_written, errors, "
-               "duration_s) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) on conflict do nothing returning id")
+               "duration_s)")
 
 
 class PgRuns:
     def append(self, run: Run, dry_run: bool = False) -> dict:
         run = prepared_run(run)
         if not dry_run:
-            _run(_RUN_INSERT, _run_params(run))
+            _multi(_RUN_INSERT, [_run_params(run)], "on conflict do nothing returning id")
         return run_record(run)
 
     def recent(self, n: int = 20) -> list[Run]:
@@ -202,14 +220,14 @@ class PgRuns:
                     duration_s=r["duration_s"]) for r in rows]
 
     def import_many(self, items: list[Run], dry_run: bool = False) -> int:
-        n = 0
+        first: dict[tuple, Run] = {}
         for it in items:
-            if dry_run:
-                n += 0 if _run("select 1 from public.runs where run_at = %s and mode = %s and slot = %s",
-                               (parse_iso(it.run_at), it.mode, it.slot)) else 1
-            else:
-                n += len(_run(_RUN_INSERT, _run_params(it)))
-        return n
+            first.setdefault((it.run_at, it.mode, it.slot), it)
+        if dry_run:
+            return sum(0 if _run("select 1 from public.runs where run_at = %s and mode = %s and slot = %s",
+                                 (parse_iso(it.run_at), it.mode, it.slot)) else 1 for it in first.values())
+        return len(_multi(_RUN_INSERT, [_run_params(it) for it in first.values()],
+                          "on conflict do nothing returning id"))
 
 
 class PgAccounts:
@@ -224,15 +242,16 @@ class PgAccounts:
                          (site,)))
 
     def import_many(self, items: list[tuple[str, str]], dry_run: bool = False) -> int:
-        n = 0
+        have = self.sites()
+        new: dict[str, datetime] = {}
         for site, created in items:
             site = check_site(site)
-            if dry_run:
-                n += 0 if _run("select 1 from public.ats_accounts where site = %s", (site,)) else 1
-            else:
-                n += len(_run("insert into public.ats_accounts (site, created_at) values (%s, coalesce(%s, now())) "
-                              "on conflict do nothing returning site", (site, parse_iso(created))))
-        return n
+            if site not in have and site not in new:
+                new[site] = parse_iso(created) or datetime.now(UTC)
+        if dry_run:
+            return len(new)
+        return len(_multi("insert into public.ats_accounts (site, created_at)", list(new.items()),
+                          "on conflict do nothing returning site"))
 
 
 def _jsonb(value):
@@ -249,29 +268,21 @@ def _entry(row: dict) -> dict:
 
 
 class PgEvents:
-    def _insert(self, entry: dict, when: datetime, skip_existing: bool = False) -> bool:
-        action = str(entry["action"])
-        job_key = entry.get("job_key")
-        actor = str(entry.get("actor") or "dashboard")
-        cols = "(job_key, action, actor, detail, at)"
-        if skip_existing:
-            rows = _run(f"insert into public.job_events {cols} select %s, %s, %s, %s, %s where not exists "
-                        "(select 1 from public.job_events where at = %s and action = %s and job_key is not distinct "
-                        "from %s::text) returning id", (job_key, action, actor, _jsonb(entry), when, when, action,
-                                                        job_key))
-        else:
-            rows = _run(f"insert into public.job_events {cols} values (%s, %s, %s, %s, %s) returning id",
-                        (job_key, action, actor, _jsonb(entry), when))
-        return bool(rows)
+    @staticmethod
+    def _row(entry: dict, when: datetime | None) -> tuple:
+        return (entry.get("job_key"), str(entry["action"]), str(entry.get("actor") or "dashboard"),
+                _jsonb(entry), when)
 
     def append(self, entry: dict) -> dict:
         if not entry.get("action"):
             raise ValueError("an event needs an action")
         stored = {"time": iso_now(), **entry}
-        when = parse_iso(stored["time"])
-        if when is None:
+        if parse_iso(stored["time"]) is None:
             raise ValueError(f"bad event time {stored['time']!r}")
-        self._insert(stored, when)
+        # `at` is the server's clock with microseconds (the unique import key must not reject two identical actions
+        # in one second); detail.time keeps the second-precision string
+        _run("insert into public.job_events (job_key, action, actor, detail, at) values (%s, %s, %s, %s, "
+             "clock_timestamp())", self._row(stored, None)[:4], fetch=False)
         return stored
 
     def last_for(self, job_key: str) -> dict | None:
@@ -284,8 +295,9 @@ class PgEvents:
                                         (max(int(n), 0),))]
 
     def import_many(self, items: list[dict], dry_run: bool = False) -> int:
-        n = 0
-        seen: set[tuple] = set()
+        have = {(r["at"], r["action"], r["job_key"]) for r in _run(
+            "select date_trunc('second', at) as at, action, job_key from public.job_events")}
+        new: dict[tuple, tuple] = {}
         for it in items:
             t = event_time(it)
             when = parse_iso(t)
@@ -293,13 +305,10 @@ class PgEvents:
                 continue
             entry = {k: v for k, v in it.items() if k != "ts"}
             entry["time"] = t
-            key = (t, entry["action"], entry.get("job_key"))
-            if key in seen:
-                continue
-            seen.add(key)
-            if dry_run:
-                n += 0 if _run("select 1 from public.job_events where at = %s and action = %s and job_key is not "
-                               "distinct from %s::text", (when, entry["action"], entry.get("job_key"))) else 1
-            else:
-                n += 1 if self._insert(entry, when, skip_existing=True) else 0
-        return n
+            key = (when, str(entry["action"]), entry.get("job_key"))
+            if key not in have and key not in new:
+                new[key] = self._row(entry, when)
+        if dry_run:
+            return len(new)
+        return len(_multi("insert into public.job_events (job_key, action, actor, detail, at)", list(new.values()),
+                          "on conflict do nothing returning id"))
