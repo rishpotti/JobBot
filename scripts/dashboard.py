@@ -34,6 +34,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 from jobbot import jobqueue as q
+from jobbot.store import Stores, backend_for, get_stores
 from scripts import apply_tools, pause, runlock
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -46,6 +47,7 @@ BELOW_LINE_TOP = 50
 BELOW_LINE_MIN_FIT = 5
 LIVE_ROWS = 50  # live page: rows per long table before "Show all" (the rest is fetched on demand)
 CACHE_TABS = ("Jobs", "Questions", "Outreach")
+QUESTIONS_CHECK_SECONDS = 5  # pg: how often the refresher compares the questions signature
 CACHE_REFRESH_SECONDS = 20  # the page polls /version every few seconds and redraws on a change
 TABS_REFRESH_SECONDS = 600  # the tab list (one metadata read) is re-read this often, not on every reload
 ARCHIVE_REFRESH_SECONDS = 1800  # applied rows moved to Archive (after 30 days) still count; re-read this often
@@ -119,8 +121,17 @@ def blocked_html(rows: list[dict]) -> str:
             f'Submit it in the Chrome tab, then reply "submitted" in the apply session.<ul>{items}</ul></div>')
 
 
-def collect(sh, today: date | None = None, work: Path | None = None, top_fit_min: float | None = None) -> dict:
-    """Groups Sheet rows into the dashboard sections. Read-only."""
+def _question_dicts(items) -> list[dict]:
+    """Store Questions as the row dicts the page renders."""
+    return [{"asked_at": i.asked_at, "job_key": i.job_key, "company": i.company, "question": i.question,
+             "field_type": i.field_type, "options": i.options, "answer": i.answer,
+             "copied_to_bank": "TRUE" if i.copied_to_bank else "FALSE"} for i in items]
+
+
+def collect(sh, today: date | None = None, work: Path | None = None, top_fit_min: float | None = None,
+            stores: Stores | None = None) -> dict:
+    """Groups Sheet rows into the dashboard sections. Read-only. Open questions come from the Questions tab (through
+    `sh`, so a cached Sheet costs no read) unless the questions store is on another backend: then from `stores`."""
     if top_fit_min is None:
         top_fit_min = float(_visa_targets().get("top_fit_min", q.DEFAULTS["top_fit_min"]))
     today = today or q.local_date(datetime.now(UTC))
@@ -152,10 +163,15 @@ def collect(sh, today: date | None = None, work: Path | None = None, top_fit_min
                 counts[ws] += 1
 
     questions = []
-    qt = q.open_tab(sh, "Questions")
-    if qt:
-        questions = [r for r in qt.rows if str(r.get("question", "")).strip()
-                     and not str(r.get("answer", "")).strip()]
+    if backend_for("questions") != "sheet":
+        stores = stores or get_stores(sh=sh)
+        questions = [r for r in _question_dicts(stores.questions.all()) if r["question"].strip()
+                     and not r["answer"].strip()]
+    else:
+        qt = q.open_tab(sh, "Questions")
+        if qt:
+            questions = [r for r in qt.rows if str(r.get("question", "")).strip()
+                         and not str(r.get("answer", "")).strip()]
     outreach = []
     ot = q.open_tab(sh, "Outreach")
     if ot:
@@ -1173,6 +1189,11 @@ class SheetCache:
                 self.version += 1
             return True
 
+    def bump(self) -> None:
+        """Marks the page out of date (something outside the cache changed, e.g. questions in Postgres)."""
+        with self.lock:
+            self.version += 1
+
     def age_label(self) -> str:
         return self.loaded_at.strftime("%H:%M:%S") if self.loaded_at else "not loaded"
 
@@ -1197,6 +1218,9 @@ class DashboardState:
         self.sh = self.cache  # every read below comes from the cache; writes go through to the Sheet
         self.token = token or secrets.token_urlsafe(32)
         self.log_path = Path(log_path)
+        self.stores = get_stores(sh=self.cache, work=Path(root) / "work", events_path=self.log_path)
+        self._q_sig: str | None = None
+        self._q_sig_at = 0.0
         self.root = Path(root)
         self.lock = threading.Lock()
         self.apply_proc = None  # Popen of the last launched apply session
@@ -1231,10 +1255,18 @@ class DashboardState:
 
     # -- log --
     def log(self, entry: dict) -> None:
-        entry = {"time": q.iso(q.now()), **entry}
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        self.stores.events.append({"time": q.iso(q.now()), **entry})
+
+    def check_questions(self, min_interval: float = QUESTIONS_CHECK_SECONDS) -> None:
+        """Pg only: bumps the page version when the questions changed elsewhere (another process answered one). At
+        most one store read per `min_interval` seconds; called from the background refresher, never per poll."""
+        if backend_for("questions") != "pg" or time.monotonic() - self._q_sig_at < min_interval:
+            return
+        self._q_sig_at = time.monotonic()
+        sig = self.stores.questions.signature()
+        if self._q_sig is not None and sig != self._q_sig:
+            self.cache.bump()
+        self._q_sig = sig
 
     def note_slow(self, body: dict, seconds: float) -> None:
         """A button that took longer than SLOW_ACTION_SECONDS: one line in logs/dashboard_slow.jsonl and the console
@@ -1252,17 +1284,7 @@ class DashboardState:
             pass
 
     def last_entry(self, job_key: str) -> dict | None:
-        if not self.log_path.exists():
-            return None
-        found = None
-        for line in self.log_path.read_text(encoding="utf-8").splitlines():
-            try:
-                e = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(e, dict) and e.get("job_key") == job_key:
-                found = e
-        return found
+        return self.stores.events.last_for(job_key)
 
     # -- actions --
     def handle(self, body: dict) -> dict:
@@ -1363,11 +1385,12 @@ class DashboardState:
             if not isinstance(v, str) or not v.strip():
                 raise ActionError(400, f"{name} is required")
         key = key.strip()
-        qt = q.need_tab(self.sh, "Questions")
         want = " ".join(question.split())
-        row = next((r for r in qt.rows if r["job_key"] == key and " ".join(r["question"].split()) == want), None)
-        if row is None or not self.cache.refresh_row("Questions", row["_row"], key):
-            self.cache.reload()
+        if backend_for("questions") == "sheet":
+            qt = q.need_tab(self.sh, "Questions")
+            row = next((r for r in qt.rows if r["job_key"] == key and " ".join(r["question"].split()) == want), None)
+            if row is None or not self.cache.refresh_row("Questions", row["_row"], key):
+                self.cache.reload()
         try:
             q.answer_question(self.sh, key, question, answer, False)
         except LookupError as exc:
@@ -1583,7 +1606,7 @@ class Handler(BaseHTTPRequestHandler):
                 st.cache.reload(full=True)
             elif st.cache.stale(CACHE_REFRESH_SECONDS * 3):
                 st.cache.reload()
-            d = collect(st.sh, work=st.root / "work")
+            d = collect(st.sh, work=st.root / "work", stores=st.stores)
             if path == "/section":
                 if params.get("name") not in LIVE_SECTIONS:
                     return self._json(404, {"error": "unknown section"})
@@ -1696,8 +1719,18 @@ def make_server(sh, port: int = DEFAULT_PORT, token: str | None = None, log_path
     return server
 
 
-def _refresher(cache: SheetCache, stop: threading.Event) -> None:
-    while not stop.wait(CACHE_REFRESH_SECONDS):
+def _refresher(cache: SheetCache, stop: threading.Event, state: DashboardState | None = None) -> None:
+    last = time.monotonic()
+    tick = QUESTIONS_CHECK_SECONDS if state is not None and backend_for("questions") == "pg" else CACHE_REFRESH_SECONDS
+    while not stop.wait(tick):
+        if state is not None:
+            try:
+                state.check_questions()
+            except Exception as exc:  # noqa: BLE001
+                print(f"questions check failed: {exc}", flush=True)
+        if time.monotonic() - last < CACHE_REFRESH_SECONDS - 0.5:
+            continue
+        last = time.monotonic()
         try:
             cache.reload()
         except Exception as exc:  # noqa: BLE001 - keep serving the last good copy
@@ -1711,7 +1744,7 @@ def serve(sh, port: int = DEFAULT_PORT, open_browser: bool = True) -> int:
     server = make_server(cache, port, token=os.environ.get(TOKEN_ENV) or None, strict_port=child)
     state = server.state  # type: ignore[attr-defined]
     stop = threading.Event()
-    threading.Thread(target=_refresher, args=(state.cache, stop), daemon=True).start()
+    threading.Thread(target=_refresher, args=(state.cache, stop, state), daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"dashboard at {url}" + ("" if child else " (Ctrl+C to stop)"), flush=True)
     if open_browser:

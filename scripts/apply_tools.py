@@ -47,6 +47,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from jobbot import jobqueue as q  # noqa: E402
+from jobbot.store import make_store  # noqa: E402
 from scripts.guard_helpers import (  # noqa: E402,F401 - re-exported: other modules and tests import these from here
     GO_MARKER,
     HOST_RE,
@@ -260,28 +261,9 @@ def site_label(site: str, ats: str = "") -> str:
     return "Workday" if str(ats).strip().lower() in ("workday", "") else str(ats).strip().capitalize()
 
 
-def _ledger(work: Path) -> Path:
-    return work / "apply" / ACCOUNTS_LEDGER
-
-
-def _read_ids(path: Path, key: str) -> set[str]:
-    out: set[str] = set()
-    if not path.is_file():
-        return out
-    for ln in path.read_text(encoding="utf-8").splitlines():
-        try:
-            rec = json.loads(ln)
-        except json.JSONDecodeError:
-            continue
-        val = (rec.get(key) or rec.get("tenant")) if isinstance(rec, dict) else None
-        if str(val or "").strip():
-            out.add(str(val).strip().lower())
-    return out
-
-
 def accounts(work: Path) -> set[str]:
     """Account site ids with a ledger entry (lowercase): accounts.jsonl plus the legacy workday_accounts.jsonl."""
-    return _read_ids(_ledger(work), "site") | _read_ids(work / "apply" / LEGACY_LEDGER, "tenant")
+    return make_store("accounts", work=work).sites()
 
 
 def workday_accounts(work: Path) -> set[str]:
@@ -382,10 +364,7 @@ def cmd_account(work: Path, site: str, created: bool, dry: bool) -> tuple[bool, 
         return True, "exists (already recorded)"
     if dry:
         return True, f"[dry-run] would record account site {site}"
-    path = _ledger(work)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"site": site, "created_at": q.iso(q.now())}) + "\n")
+    make_store("accounts", work=work).add(site)
     return True, f"recorded account site {site}"
 
 

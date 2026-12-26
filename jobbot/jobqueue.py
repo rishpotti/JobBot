@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from jobbot import config, filters, flags, visa
 from jobbot.sinks import sheet as sink
+from jobbot.store import MAX_ANSWER_CHARS, Question, Run, get_stores  # noqa: F401 - MAX_ANSWER_CHARS re-exported
 
 ROOT = Path(__file__).resolve().parent.parent
 BATCH = 200
@@ -1164,12 +1165,9 @@ def log_run(sh, mode: str, status: str, note: str, rows: int = 0, duration_s: in
     """Appends one Runs row for a non-scraper run (e.g. the rating loop)."""
     if status not in ("ok", "error"):
         raise ValueError("status must be ok or error")
-    row = {"run_at": iso(now()), "mode": mode, "slot": "", "sources": f"status={status}",
-           "filters": note if status == "ok" else "", "rows_written": rows,
-           "errors": note if status == "error" else "", "duration_s": duration_s}
-    if not dry_run:
-        sink.append_run(sh, row)
-    return row
+    rec = get_stores(sh=sh).runs.append(Run(mode=mode, status=status, note=note, run_at=iso(now()),
+                                            rows_written=rows, duration_s=duration_s), dry_run)
+    return {k: rec[k] for k in sink.RUNS_COLUMNS}
 
 
 # ── claim / finish / reclaim ─────────────────────────────────────────────────
@@ -1633,64 +1631,42 @@ def reserve_manual(sh, dry_run: bool, targets: dict | None = None) -> dict:
 # ── questions ────────────────────────────────────────────────────────────────
 
 def add_question(sh, job_key: str, question: str, field_type: str, options: str, dry_run: bool) -> bool:
-    q = need_tab(sh, "Questions")
-    if any(r["job_key"] == job_key and r["question"].strip() == question.strip() for r in q.rows):
-        return False
     jobs = open_tab(sh, "Jobs")
     row = next((r for r in (jobs.rows if jobs else []) if r["job_key"] == job_key), None)
     if jobs is not None and row is None:  # e.g. the folder name (safe_key) instead of the job key
         raise LookupError(f"job_key {job_key} not found in Jobs; use the packet's Job key exactly")
     company = row["company"] if row else ""
-    rec = {"asked_at": iso(now()), "job_key": job_key, "company": company, "question": question,
-           "field_type": field_type, "options": options, "answer": "", "copied_to_bank": "FALSE"}
-    append_rows(sh, "Questions", [rec], sink.QUESTIONS_COLUMNS, dry_run)
-    return True
-
-
-MAX_ANSWER_CHARS = 2000
+    return get_stores(sh=sh).questions.add(
+        Question(job_key=job_key, question=question, company=company, field_type=field_type, options=options,
+                 asked_at=iso(now())), dry_run)
 
 
 def answer_question(sh, job_key: str, question: str, answer: str, dry_run: bool) -> dict:
     """Writes the user's answer to an open Questions row (the dashboard's inline answer box). `bank_sync` then copies
     it to the answer bank and `requeue_answered` moves the job back to ready, as when the answer is typed in the Sheet.
     LookupError when no such question; ValueError when the answer is empty, too long, or already given."""
-    answer = str(answer or "").strip()
-    if not answer:
-        raise ValueError("the answer is empty")
-    if len(answer) > MAX_ANSWER_CHARS:
-        raise ValueError(f"the answer is longer than {MAX_ANSWER_CHARS} characters")
-    qt = need_tab(sh, "Questions")
-    want = " ".join(str(question or "").split())
-    row = next((r for r in qt.rows if str(r.get("job_key", "")).strip() == job_key
-                and " ".join(str(r.get("question", "")).split()) == want), None)
-    if row is None:
-        raise LookupError(f"no question {want[:60]!r} for {job_key}")
-    if str(row.get("answer", "")).strip():
-        raise ValueError("this question already has an answer (change it in the Sheet)")
-    qt.set(row, "answer", answer)
-    qt.flush(dry_run)
-    return {"job_key": job_key, "question": row["question"], "row": row["_row"]}
+    done = get_stores(sh=sh).questions.answer(job_key, question, answer, dry_run)
+    return {"job_key": job_key, "question": done.question}
 
 
 def bank_sync(sh, bank: Path, dry_run: bool) -> list[str]:
-    q = need_tab(sh, "Questions")
+    questions = get_stores(sh=sh).questions
     text = bank.read_text(encoding="utf-8") if bank.exists() else ""
     add, copied = [], []
-    for r in q.rows:
-        if not str(r.get("answer", "")).strip() or truthy(r.get("copied_to_bank")):
+    for r in questions.all():
+        if not r.answer.strip() or r.copied_to_bank:
             continue
-        if r["question"].strip() not in text:
-            opts = f"\nOptions: {r['options']}" if r.get("options") else ""
-            add.append(f"## {r['question'].strip()}\n\nType: {r.get('field_type', '')}{opts}\n\n"
-                       f"Answer: {r['answer'].strip()}\n")
-        q.set(r, "copied_to_bank", "TRUE")
-        copied.append(r["question"])
+        if r.question.strip() not in text:
+            opts = f"\nOptions: {r.options}" if r.options else ""
+            add.append(f"## {r.question.strip()}\n\nType: {r.field_type}{opts}\n\nAnswer: {r.answer.strip()}\n")
+        copied.append(r)
     if add and not dry_run:
         bank.parent.mkdir(parents=True, exist_ok=True)
         sep = "" if not text or text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
         bank.write_text(text + sep + "\n".join(add), encoding="utf-8")
-    q.flush(dry_run)
-    return copied
+    if copied:
+        questions.mark_copied(copied, dry_run)
+    return [r.question for r in copied]
 
 
 def _apply_result(job_key: str, work_dir: Path | None = None) -> dict:
@@ -1709,19 +1685,20 @@ def requeue_answered(sh, dry_run: bool, work_dir: Path | None = None) -> list[st
     """Puts needs_human rows back to ready once every question they raised has an answer. Only rows the applier
     stopped for unanswered questions qualify: its result.json says needs_human with questions_added. A row stopped
     for anything else (CAPTCHA, login wall, tool failure) has no questions_added and stays needs_human."""
-    qtab = open_tab(sh, "Questions")
-    if qtab is None:
+    try:
+        all_questions = get_stores(sh=sh).questions.all()
+    except SheetNotSetUp:
         return []
-    asked: dict[str, list[dict]] = {}
-    for r in qtab.rows:
-        asked.setdefault(str(r.get("job_key", "")).strip(), []).append(r)
+    asked: dict[str, list[Question]] = {}
+    for r in all_questions:
+        asked.setdefault(r.job_key.strip(), []).append(r)
     jobs = need_tab(sh, "Jobs")
     back = []
     for r in jobs.rows:
         key = str(r.get("job_key", "")).strip()
         if str(r.get("status", "")).strip().lower() != "needs_human" or not asked.get(key):
             continue
-        if not all(str(x.get("answer", "")).strip() for x in asked[key]):
+        if not all(x.answer.strip() for x in asked[key]):
             continue
         res = _apply_result(key, work_dir)
         if str(res.get("status", "")).strip().lower() != "needs_human" or not res.get("questions_added"):

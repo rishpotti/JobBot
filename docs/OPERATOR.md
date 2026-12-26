@@ -95,6 +95,22 @@ re-reads its row before writing. A sessions line shows apply/resume sessions sta
 scheduled run. Changing the dashboard: `scripts/dashboard.py` (HTML/CSS/JS are strings in that file; the JS cannot be
 syntax-checked without Node, so try changes in the browser against a fake Sheet) + `tests/test_dashboard.py`.
 
+**Postgres records (hosted-app plan, phase 1)**: Questions, Runs (rating/contact runs; the scraper's own runs stay
+in the Sheet until phase 2), the accounts ledger and the dashboard action log can live in Supabase Postgres. Every
+read and write goes through `jobbot/store/` (`get_stores` / `make_store`; backends `sheet` = the Sheet and local
+files, `pg`, `memory` for tests), chosen by `JOBBOT_STORE` (`sheet` by default) with per-entity overrides
+`JOBBOT_STORE_QUESTIONS|RUNS|ACCOUNTS|EVENTS`. Schema: `supabase/migrations/*.sql` (RLS on every table, a restrictive
+policy requiring MFA (aal2) for signed-in users, the `jobbot_agent` role sees only its owner's rows; `job_events` is
+append-only). Commands: `python -m scripts.db migrate | setup | setup-scraper | use {pg,sheet} [--entity E] | status`
+(all with `--dry-run`; they print no secret) and `python -m scripts.migrate {questions,runs,accounts,events,all}`
+(copies today's records, idempotent, counts + checksum per entity, never changes the source). Env (local `.env`,
+never read by Claude): `JOBBOT_PG_ADMIN_DSN` (postgres role, setup only), `JOBBOT_PG_DSN` (written by `setup`),
+`JOBBOT_SCRAPER_PG_DSN` (phase 2). Switch: user actions in the plan's phase-1 box, `scripts.db setup`,
+`scripts.migrate all` (dry run first), `scripts.db use pg`. Rollback: `scripts.db use sheet` (or per entity); records
+written to Postgres meanwhile are not copied back (questions/answers: re-enter in the Sheet). Rotate the agent
+password: run `scripts.db setup` again. Tests: `pg`-marked tests use `JOBBOT_TEST_PG_DSN` (CI service container) or a
+local `pgserver`, never Supabase; `tests/conftest.py` pins `JOBBOT_STORE=sheet` for every test.
+
 **Apply sessions** (interactive, need Chrome with the Claude extension connected and the user at hand or on Remote
 Control): `powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 3 [-Ats ashby] [-Job KEY[,KEY]] [-Dry]
 [-Unattended]`. It opens a new terminal running `claude "/apply-batch ..." --model sonnet --chrome --remote-control
