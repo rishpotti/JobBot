@@ -1,4 +1,4 @@
-"""scripts/migrate: copies questions, runs, accounts and events into a target store (memory here; one pg test)."""
+"""scripts/migrate: copies questions, runs, accounts, events (memory target) and Jobs/Archive (pg) into a store."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import json
 import pytest
 from pgutil import add_auth_user, agent_dsn
 
-from jobbot.sinks.sheet import QUESTIONS_COLUMNS, RUNS_COLUMNS
+from jobbot.sinks.sheet import JOBS_COLUMNS, QUESTIONS_COLUMNS, RUNS_COLUMNS
 from scripts import migrate
 
 
@@ -146,7 +146,7 @@ def test_pg_target(pg_db, files, monkeypatch, capsys):
     monkeypatch.setenv("JOBBOT_PG_DSN", agent_dsn(pg_db, owner))
     work, log = files
     assert migrate.main(["all"], sh=Sheet(QUESTIONS, RUNS), work=work, events_path=log) == 0
-    assert capsys.readouterr().out.count("checksum ok") == 4
+    assert capsys.readouterr().out.count("checksum ok") == 5
 
 
 def test_bad_run_at_and_event_time_skipped(capsys, files):
@@ -168,3 +168,95 @@ def test_load_env_runs_for_accounts(files, monkeypatch):
     monkeypatch.setattr(config, "load_env", lambda: calls.append(1))
     assert run("accounts", None, files) == 0
     assert calls
+
+
+# ---- jobs (pg) ---------------------------------------------------------------------------------------------------
+
+def jrow(key, **kw):
+    row = {"job_key": key, "company": f"Co {key}", "title": "Engineer", "url": f"https://x/{key}", "status": "new",
+           "description": f"desc {key} é", **kw}
+    return {c: row.get(c, "") for c in JOBS_COLUMNS}
+
+
+class JobsSheet:
+    def __init__(self, jobs=(), archive=()):
+        self.tabs = [WS("Jobs", JOBS_COLUMNS, jobs), WS("Archive", JOBS_COLUMNS, archive)]
+
+    def worksheets(self):
+        return self.tabs
+
+
+@pytest.fixture
+def pg_owner(pg_db, monkeypatch):
+    import psycopg
+
+    owner = add_auth_user(pg_db, "j@example.com")
+    monkeypatch.setenv("JOBBOT_PG_DSN", agent_dsn(pg_db, owner))
+    yield pg_db
+    from jobbot.store import pg
+
+    pg.close_all()
+    assert psycopg  # keep import used for clarity of the dependency
+
+
+def pg_rows(dsn):
+    import psycopg
+
+    with psycopg.connect(dsn) as conn:
+        return conn.execute("select p.job_key, u.archived_at, p.description, u.status from user_jobs u join postings p "
+                            "on p.id = u.posting_id order by u.seq").fetchall()
+
+
+@pytest.mark.pg
+def test_jobs_migration_scenario(pg_owner, capsys):
+    jobs = [jrow("a|1", status="ready"), jrow("b|2"), jrow("a|1", status="dup"), jrow("")]
+    archive = [jrow("c|3", status="applied"), jrow("b|2", status="old"), jrow("d|4")]
+    sh = JobsSheet(jobs, archive)
+    assert migrate.main(["jobs"], sh=sh) == 0
+    assert capsys.readouterr().out.strip() == (
+        "jobs: 3 in Jobs + 3 in Archive, 4 inserted, 0 updated, 0 already there, 2 duplicates, "
+        "4 in Postgres (2 active, 2 archived), checksum ok")
+    rows = pg_rows(pg_owner)
+    assert [(r[0], r[1] is not None, r[3]) for r in rows] == [
+        ("c|3", True, "applied"), ("d|4", True, "new"), ("a|1", False, "ready"), ("b|2", False, "new")]
+    assert len({r[1] for r in rows if r[1]}) == 1 and rows[0][2] == "desc c|3 é"
+    # re-run: a no-op; a changed Sheet value is left alone without --update
+    sh.tabs[0].values[1][JOBS_COLUMNS.index("status")] = "rated"
+    assert migrate.main(["jobs"], sh=sh) == 0
+    assert "0 inserted, 0 updated, 4 already there" in capsys.readouterr().out
+    assert pg_rows(pg_owner)[2][3] == "ready"
+    # --update overwrites it
+    sh.tabs[1].values[1][JOBS_COLUMNS.index("status")] = "ignored"
+    assert migrate.main(["jobs", "--update"], sh=sh) == 0
+    assert "0 inserted, 2 updated, 2 already there" in capsys.readouterr().out
+    assert [(r[0], r[3]) for r in pg_rows(pg_owner)][:3] == [("c|3", "ignored"), ("d|4", "new"), ("a|1", "rated")]
+    sh2 = JobsSheet([jrow("a|1", status="rated"), jrow("b|2")], [jrow("c|3", status="ignored"), jrow("e|5")])
+    assert migrate.main(["jobs", "--update", "--dry-run"], sh=sh2) == 0
+    assert "1 would be inserted" in capsys.readouterr().out and len(pg_rows(pg_owner)) == 4
+    assert migrate.main(["jobs", "--update"], sh=JobsSheet([jrow("a|1", status="rated")], [jrow("c|3")])) == 0
+    assert [r[1] is not None for r in pg_rows(pg_owner)][:3] == [True, True, False]  # untouched keys stay put
+
+
+@pytest.mark.pg
+def test_jobs_dry_run_and_mismatch(pg_owner, capsys, monkeypatch):
+    sh = JobsSheet([jrow("a|1")], [jrow("c|3")])
+    assert migrate.main(["jobs", "--dry-run"], sh=sh) == 0
+    assert "2 would be inserted" in capsys.readouterr().out and pg_rows(pg_owner) == []
+    real = migrate.pg_jobs_state
+    calls = []
+
+    def tampered():
+        state = real()
+        if calls:
+            for r in state.values():
+                r["h_chk"] = "0" * 64
+        calls.append(1)
+        return state
+
+    monkeypatch.setattr(migrate, "pg_jobs_state", tampered)
+    assert migrate.main(["jobs"], sh=sh) == 1
+    assert "MISMATCH" in capsys.readouterr().out
+
+
+def test_jobs_not_to_memory(capsys):
+    assert migrate.main(["jobs", "--to", "memory"], sh=JobsSheet()) == 2

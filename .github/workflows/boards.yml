@@ -47,6 +47,10 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           GOOGLE_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
           JOBS_SHEET_ID:        ${{ secrets.JOBS_SHEET_ID }}
+          JOBBOT_STORE_JOBS:    ${{ vars.JOBBOT_CLOUD_STORE || 'sheet' }}
+          JOBBOT_STORE_RUNS:    ${{ vars.JOBBOT_CLOUD_STORE || 'sheet' }}
+          JOBBOT_PG_DSN:        ${{ secrets.JOBBOT_SCRAPER_PG_DSN }}
+          JOBBOT_PG_CACHE_DIR:  ""
           PYTHONUNBUFFERED:     "1"
         run: python job_bot.py --mode boards,lists --slot ${{ steps.slot.outputs.slot }}
       - name: Morning digest
@@ -59,5 +63,9 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           GOOGLE_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
           JOBS_SHEET_ID:        ${{ secrets.JOBS_SHEET_ID }}
+          JOBBOT_STORE_JOBS:    ${{ vars.JOBBOT_CLOUD_STORE || 'sheet' }}
+          JOBBOT_STORE_RUNS:    ${{ vars.JOBBOT_CLOUD_STORE || 'sheet' }}
+          JOBBOT_PG_DSN:        ${{ secrets.JOBBOT_SCRAPER_PG_DSN }}
+          JOBBOT_PG_CACHE_DIR:  ""
           PYTHONUNBUFFERED:     "1"
         run: python job_bot.py --mode digest

@@ -2,8 +2,8 @@
 
     python -m scripts.db migrate [--dsn-env JOBBOT_PG_ADMIN_DSN] [--env-file PATH] [--dry-run]
     python -m scripts.db setup [--owner-email EMAIL] [--env-file PATH] [--dry-run]
-    python -m scripts.db setup-scraper [--env-file PATH] [--dry-run]
-    python -m scripts.db use {pg,sheet} [--entity questions|runs|accounts|events] [--env-file PATH] [--dry-run]
+    python -m scripts.db setup-scraper [--owner-email EMAIL] [--env-file PATH] [--dry-run]
+    python -m scripts.db use {pg,sheet} [--entity questions|runs|accounts|events|jobs] [--env-file PATH] [--dry-run]
     python -m scripts.db status [--env-file PATH]
 
 Never prints a password or connection string. The env file defaults to the repo's `.env`; values already in the
@@ -30,6 +30,7 @@ SCRAPER_ENV = "JOBBOT_SCRAPER_PG_DSN"
 ENTITIES = ("questions", "runs", "accounts", "events")  # same as jobbot.store.base.ENTITIES (tested)
 LOCK_KEY = 726_001_001  # pg_advisory_lock key for migrate
 COUNT_TABLES = ("questions", "runs", "ats_accounts", "job_events")
+JOBS_ENTITY = "jobs"  # JOBBOT_STORE_JOBS: never set by a global `use`, ignores JOBBOT_STORE
 
 _LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 
@@ -284,19 +285,26 @@ def cmd_setup(args) -> int:
 def cmd_setup_scraper(args) -> int:
     admin = _admin_dsn(args)
     pending = run_migrate(admin, args.dry_run)
-    if args.dry_run:
-        print(f"would apply {len(pending)} migration(s), set a new password for jobbot_scraper, write {SCRAPER_ENV} "
-              f"to {args.env_file.name}")
-        return 0
-    password = secrets.token_urlsafe(32)
-    _GENERATED.append(password)
     with connect(admin) as conn:
+        owner_id, owner_email = find_owner(conn, args.owner_email)
+        if args.dry_run:
+            print(f"would apply {len(pending)} migration(s), link jobbot_scraper to {owner_email or owner_id}, set a "
+                  f"new password, write {SCRAPER_ENV} to {args.env_file.name}")
+            return 0
+        password = secrets.token_urlsafe(32)
+        _GENERATED.append(password)
         _set_login(conn, "jobbot_scraper", password)
+        conn.execute("insert into jobbot_private.agent_owners (role_name, user_id) values ('jobbot_scraper', %s) "
+                     "on conflict (role_name) do update set user_id = excluded.user_id", (owner_id,))
     dsn = role_dsn(admin, "jobbot_scraper", password)
     set_env_var(args.env_file, SCRAPER_ENV, dsn)
+    print(f"applied {len(pending)} migration(s); jobbot_scraper linked to {owner_email or owner_id}")
     print(f"wrote {SCRAPER_ENV} to {args.env_file.name}")
+    seen = _check_login(dsn, "select jobbot_private.current_user_id()::text", password)
+    if seen != owner_id:
+        raise DbError("the scraper login does not resolve to its owner; check jobbot_private.agent_owners")
     _check_login(dsn, "select count(*) from public.postings", password)
-    print("checked: the scraper login connects and can read postings")
+    print("checked: the scraper login connects, sees its owner and can read postings")
     return 0
 
 
@@ -328,9 +336,15 @@ def effective_backends(env_file: Path) -> dict[str, str]:
     return {e: env_value(store_key(e), env_file) or default for e in ENTITIES}
 
 
+def jobs_backend(env_file: Path) -> str:
+    """The Jobs/Archive backend: JOBBOT_STORE_JOBS only (the global switch does not apply)."""
+    return env_value(store_key(JOBS_ENTITY), env_file) or "sheet"
+
+
 def cmd_status(args) -> int:
     for entity, backend in effective_backends(args.env_file).items():
         print(f"{entity}: {backend}")
+    print(f"jobs: {jobs_backend(args.env_file)}")
     for name in (AGENT_ENV, ADMIN_ENV, SCRAPER_ENV):
         print(f"{name}: {'set' if env_value(name, args.env_file) else 'not set'}")
     dsn = env_value(AGENT_ENV, args.env_file)
@@ -342,6 +356,12 @@ def cmd_status(args) -> int:
             print(f"migrations applied: {len(versions)}" + (f" (latest {versions[-1]})" if versions else ""))
             for table in COUNT_TABLES:
                 print(f"{table}: {conn.execute(f'select count(*) from public.{table}').fetchone()[0]} rows")
+            postings = conn.execute("select count(*) from public.postings").fetchone()[0]
+            active, archived = conn.execute("select count(*) filter (where archived_at is null), "
+                                            "count(*) filter (where archived_at is not null) "
+                                            "from public.user_jobs").fetchone()
+            print(f"postings: {postings} rows")
+            print(f"user_jobs: {active} active, {archived} archived")
     except Exception as e:
         print(f"cannot read the database as jobbot_agent: {scrub(f'{type(e).__name__}: {e}'.splitlines()[0], dsn)}")
         return 1
@@ -365,10 +385,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--dsn-env", default=ADMIN_ENV, help="name of the variable holding the admin DSN")
     sp = add("setup", cmd_setup, "migrate, then create the jobbot_agent login and write JOBBOT_PG_DSN")
     sp.add_argument("--owner-email", help="auth user the agent works for (default: the only user)")
-    add("setup-scraper", cmd_setup_scraper, "create the jobbot_scraper login and write JOBBOT_SCRAPER_PG_DSN")
+    sp = add("setup-scraper", cmd_setup_scraper,
+             "link jobbot_scraper to the owner, create its login and write JOBBOT_SCRAPER_PG_DSN")
+    sp.add_argument("--owner-email", help="auth user the scraper works for (default: the only user)")
     sp = add("use", cmd_use, "choose the backend (globally or per entity)")
     sp.add_argument("backend", choices=("pg", "sheet"))
-    sp.add_argument("--entity", choices=ENTITIES)
+    sp.add_argument("--entity", choices=(*ENTITIES, JOBS_ENTITY))
     add("status", cmd_status, "backends, which DSNs are set, migrations and row counts")
     return p
 

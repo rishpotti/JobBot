@@ -7,6 +7,8 @@ from pgutil import SHIM, add_auth_user, with_db
 
 from scripts import db
 
+N_MIGRATIONS = len(db.migration_files())
+
 
 def run(*argv: str) -> int:
     return db.main(list(argv))
@@ -80,12 +82,24 @@ def test_use_rules(envf, capsys):
     assert db.effective_backends(envf) == {"questions": "pg", "runs": "sheet", "accounts": "pg", "events": "sheet"}
 
 
+def test_use_jobs_is_its_own_switch(envf, capsys):
+    envf.write_text("JOBBOT_PG_DSN=postgresql://x\n")
+    assert run("use", "pg", "--env-file", str(envf)) == 0                       # global: never touches jobs
+    assert "JOBBOT_STORE_JOBS" not in db.read_env_file(envf) and db.jobs_backend(envf) == "sheet"
+    assert run("use", "pg", "--entity", "jobs", "--env-file", str(envf)) == 0
+    assert db.read_env_file(envf)["JOBBOT_STORE_JOBS"] == "pg" and db.jobs_backend(envf) == "pg"
+    assert run("use", "sheet", "--env-file", str(envf)) == 0
+    assert db.jobs_backend(envf) == "pg"                                        # a global `use` leaves it alone
+    assert run("status", "--env-file", str(envf)) == 1                          # unreachable DSN: reports, exit 1
+    assert "jobs: pg" in capsys.readouterr().out
+
+
 def test_status_without_dsn_prints_no_values(envf, capsys):
     envf.write_text("JOBBOT_PG_ADMIN_DSN=postgresql://postgres:SECRET@h/db\n")
     assert run("status", "--env-file", str(envf)) == 0
     out = capsys.readouterr().out
     assert "SECRET" not in out and "JOBBOT_PG_ADMIN_DSN: set" in out and "JOBBOT_PG_DSN: not set" in out
-    assert "questions: sheet" in out
+    assert "questions: sheet" in out and "jobs: sheet" in out
 
 
 def test_missing_admin_dsn_is_an_error(envf, capsys):
@@ -110,13 +124,13 @@ def test_migrate_fresh_database_then_noop(pg_template, envf, monkeypatch, capsys
             conn.execute(SHIM.read_text(encoding="utf-8"))
         monkeypatch.setenv("JOBBOT_PG_ADMIN_DSN", dsn)
         assert run("migrate", "--dry-run", "--env-file", str(envf)) == 0
-        assert "would apply 1 migration(s)" in capsys.readouterr().out
+        assert f"would apply {N_MIGRATIONS} migration(s)" in capsys.readouterr().out
         with psycopg.connect(dsn) as conn:  # dry run changed nothing
             assert conn.execute("select to_regclass('public.questions')").fetchone()[0] is None
         assert run("migrate", "--env-file", str(envf)) == 0
         assert run("migrate", "--env-file", str(envf)) == 0
         out = capsys.readouterr().out
-        assert "applied 1 migration(s)" in out and "0 migrations pending" in out
+        assert f"applied {N_MIGRATIONS} migration(s)" in out and "0 migrations pending" in out
         with psycopg.connect(dsn) as conn:
             assert [r[0] for r in conn.execute("select version from jobbot_private.schema_migrations")] == \
                 [f.stem for f in db.migration_files()]
@@ -151,10 +165,23 @@ def test_setup_writes_a_working_agent_dsn(pg_db, envf, monkeypatch, capsys):
     assert run("use", "pg", "--env-file", str(envf)) == 0
     assert run("status", "--env-file", str(envf)) == 0
     out = capsys.readouterr().out
-    assert "questions: pg" in out and "migrations applied: 1" in out and "job_events: 0 rows" in out
-    assert run("setup-scraper", "--env-file", str(envf)) == 0
+    assert "questions: pg" in out and f"migrations applied: {N_MIGRATIONS}" in out and "job_events: 0 rows" in out
+    assert "jobs: sheet" in out and "postings: 0 rows" in out and "user_jobs: 0 active, 0 archived" in out
+    assert run("setup-scraper", "--env-file", str(envf)) == 1                   # two users: must say which
+    assert run("setup-scraper", "--owner-email", "me@example.com", "--dry-run", "--env-file", str(envf)) == 0
+    assert "JOBBOT_SCRAPER_PG_DSN" not in db.read_env_file(envf)
+    assert run("setup-scraper", "--owner-email", "me@example.com", "--env-file", str(envf)) == 0
+    assert "jobbot_scraper linked to me@example.com" in capsys.readouterr().out
     with psycopg.connect(db.read_env_file(envf)["JOBBOT_SCRAPER_PG_DSN"]) as conn:
-        assert conn.execute("select current_user").fetchone()[0] == "jobbot_scraper"
+        assert conn.execute("select current_user, jobbot_private.current_user_id()::text").fetchone() == \
+            ("jobbot_scraper", owner)
+    with psycopg.connect(pg_db, autocommit=True) as conn:  # counts follow the rows (active vs archived)
+        conn.execute("insert into public.postings (job_key) values ('a'), ('b')")
+        conn.execute("insert into public.user_jobs (user_id, posting_id, archived_at) select %s, id, "
+                     "case job_key when 'b' then now() end from public.postings", (owner,))
+    assert run("status", "--env-file", str(envf)) == 0
+    out = capsys.readouterr().out
+    assert "postings: 2 rows" in out and "user_jobs: 1 active, 1 archived" in out
 
 
 

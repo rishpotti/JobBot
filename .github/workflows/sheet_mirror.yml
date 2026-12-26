@@ -1,0 +1,52 @@
+name: Sheet mirror
+
+# Read-only safety copy of the Jobs and Archive tabs from Postgres back into the Google Sheet.
+# Runs only once the repository variable JOBBOT_CLOUD_STORE is 'pg'.
+
+on:
+  schedule:
+    - cron: '30 8 * * *'    # nightly: Jobs
+    - cron: '30 9 * * 0'    # weekly (Sunday): Jobs and Archive
+  workflow_dispatch:
+    inputs:
+      tabs:
+        description: 'Tabs to mirror, comma separated'
+        default: 'Jobs,Archive'
+
+concurrency:
+  group: jobbot-writer
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: ${{ vars.JOBBOT_CLOUD_STORE == 'pg' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Pick tabs
+        id: tabs
+        run: |
+          case "${{ github.event.schedule }}" in
+            "30 8 * * *") TABS=Jobs ;;
+            "30 9 * * 0") TABS=Jobs,Archive ;;
+            *) TABS="${{ github.event.inputs.tabs || 'Jobs,Archive' }}" ;;
+          esac
+          echo "tabs=$TABS" >> "$GITHUB_OUTPUT"
+      - name: Mirror to the Google Sheet
+        env:
+          GOOGLE_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
+          JOBS_SHEET_ID:        ${{ secrets.JOBS_SHEET_ID }}
+          JOBBOT_STORE_JOBS:    ${{ vars.JOBBOT_CLOUD_STORE || 'sheet' }}
+          JOBBOT_STORE_RUNS:    ${{ vars.JOBBOT_CLOUD_STORE || 'sheet' }}
+          JOBBOT_PG_DSN:        ${{ secrets.JOBBOT_SCRAPER_PG_DSN }}
+          JOBBOT_PG_CACHE_DIR:  ""
+          PYTHONUNBUFFERED:     "1"
+        run: python -m scripts.sheet_mirror --tabs "${{ steps.tabs.outputs.tabs }}"

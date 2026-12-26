@@ -139,6 +139,9 @@ def existing_keys(sh) -> set[str]:
     return keys
 
 
+TITLE_KEY_COLUMNS = ("job_key", "company", "title", "status")
+
+
 def existing_title_keys(sh, matcher) -> dict[tuple, tuple[str, int, str, str]]:
     """(canonical company, normalized title) -> (tab, row number, job_key, status) over Jobs and Archive.
     Jobs rows win over Archive rows; within a tab the first row wins."""
@@ -149,7 +152,11 @@ def existing_title_keys(sh, matcher) -> dict[tuple, tuple[str, int, str, str]]:
         ws = _find(sh, title)
         if ws is None:
             continue
-        values = ws.get_all_values()
+        columns = getattr(ws, "columns", None)  # Postgres-backed tabs: just these columns, not the whole tab
+        if callable(columns):
+            values = [list(TITLE_KEY_COLUMNS), *columns(list(TITLE_KEY_COLUMNS))]
+        else:
+            values = ws.get_all_values()
         if not values:
             continue
         head = [str(h).strip() for h in values[0]]
@@ -193,14 +200,20 @@ def drop_known_roles(sh, jobs: list[dict], matcher, dry_run: bool = False) -> tu
         if tab == "Jobs" and loc_col and status.strip().lower() not in ("applied", "applying") and job.get("location"):
             pending.setdefault(row, (key, []))[1].append(str(job["location"]))
     if pending and not dry_run:
-        values = ws.get_all_values()
+        columns = getattr(ws, "columns", None)
+        if callable(columns):  # Postgres-backed tab: re-read only job_key + location (same row numbers as a full read)
+            values = [["job_key", "location"], *columns(["job_key", "location"])]
+            loc_at = 1
+        else:
+            values = ws.get_all_values()
+            loc_at = loc_col - 1
         keys = [str(r[0]) if r else "" for r in values]
         updates = []
         for row, (key, extra) in pending.items():
             if row - 1 >= len(values) or keys[row - 1] != key:
                 continue  # the row moved since it was read: leave it alone
             raw = values[row - 1]
-            old = str(raw[loc_col - 1]) if loc_col - 1 < len(raw) else ""
+            old = str(raw[loc_at]) if loc_at < len(raw) else ""
             new = dedup.merge_locations(old, *extra)
             if new != old:
                 updates.append({"range": _cell(row, loc_col), "values": [[new]]})

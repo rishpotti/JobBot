@@ -464,6 +464,8 @@ Summary of the review:
 6. **Claude execution:** local Claude Code by default (decided). The opt-in API executor (phase 4.4) is **deferred**:
    revisit it only after phases 1-4 are built.
 
+7. **Phase 2 approach (2026-12-26):** Jobs/Archive are served from Postgres behind the existing worksheet interface (Sheet-shaped text columns, a delta-sync local cache for egress), not a SQL port of `jobqueue.py`; typed columns and SQL functions for user-facing transitions move to phase 3 (spec: `docs/phases/phase2.md`).
+
 Build order from here: dashboard quick wins → phase 1 → phase 2 → phase 3 → phase 4 → revisit the API option.
 
 ---
