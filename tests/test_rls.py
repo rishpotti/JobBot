@@ -1,0 +1,138 @@
+"""Row Level Security on the real migration: owner, MFA level, signed-out, second user and the agent role."""
+
+from __future__ import annotations
+
+import psycopg
+import pytest
+from pgutil import add_auth_user, agent_dsn, as_user
+
+pytestmark = pytest.mark.pg
+
+POSTING = "(select id from public.postings where job_key = 'k1')"
+SEED = {  # one row per user in every user-owned table
+    "user_jobs": f"insert into public.user_jobs (user_id, posting_id) values (%(u)s, {POSTING})",
+    "job_events": "insert into public.job_events (user_id, job_key, action) values (%(u)s, 'k1', 'x')",
+    "questions": "insert into public.questions (user_id, job_key, question) values (%(u)s, 'k1', 'q?')",
+    "answer_bank": "insert into public.answer_bank (user_id, question_norm, question) values (%(u)s, 'q', 'q?')",
+    "outreach": "insert into public.outreach (user_id, name) values (%(u)s, 'n')",
+    "runs": "insert into public.runs (user_id, mode, status) values (%(u)s, 'm', 'ok')",
+    "ats_accounts": "insert into public.ats_accounts (user_id, site) values (%(u)s, 'acme')",
+    "commands": "insert into public.commands (user_id, kind) values (%(u)s, 'apply')",
+    "agents": "insert into public.agents (user_id, agent_id) values (%(u)s, 'laptop')",
+    "user_settings": "insert into public.user_settings (user_id) values (%(u)s)",
+}
+TABLES = [*SEED, "postings"]
+DENIED = (psycopg.errors.InsufficientPrivilege,)
+
+
+@pytest.fixture
+def world(pg_db):
+    a, b = add_auth_user(pg_db, "a@example.com"), add_auth_user(pg_db, "b@example.com")
+    with psycopg.connect(pg_db, autocommit=True) as conn:
+        conn.execute("insert into public.postings (job_key) values ('k1')")
+        for sql in SEED.values():
+            for u in (a, b):
+                conn.execute(sql, {"u": u})
+    return pg_db, a, b
+
+
+def count(conn, table: str) -> int:
+    return conn.execute(f"select count(*) from public.{table}").fetchone()[0]
+
+
+def owners(conn, table: str) -> set:
+    return {str(r[0]) for r in conn.execute(f"select user_id from public.{table}")}
+
+
+def test_owner_sees_only_own_rows(world):
+    dsn, a, _b = world
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        for t in SEED:
+            with as_user(conn, a):
+                assert (count(conn, t), owners(conn, t)) == (1, {a}), t
+        with as_user(conn, a):
+            assert count(conn, "postings") == 1
+
+
+def test_password_only_session_sees_and_writes_nothing(world):
+    dsn, a, _b = world
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        for t in TABLES:
+            with as_user(conn, a, aal="aal1"):
+                assert count(conn, t) == 0, t
+        with as_user(conn, a, aal="aal1"), pytest.raises(DENIED):
+            conn.execute("insert into public.ats_accounts (site) values ('x')")
+
+
+def test_signed_out_request_is_denied(world):
+    dsn, *_ = world
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        for t in TABLES:
+            with as_user(conn, None, role="anon"):
+                try:
+                    assert count(conn, t) == 0
+                except DENIED:
+                    pass
+
+
+def test_owner_cannot_write_as_another_user_or_touch_events(world):
+    dsn, a, b = world
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with as_user(conn, a), pytest.raises(DENIED):
+            conn.execute("insert into public.ats_accounts (user_id, site) values (%s, 'x')", (b,))
+        for sql in ("update public.job_events set action = 'y'", "delete from public.job_events"):
+            with as_user(conn, a), pytest.raises(DENIED):
+                conn.execute(sql)
+        with as_user(conn, a), pytest.raises(DENIED):
+            conn.execute("update public.postings set title = 't'")
+
+
+def test_agent_role_is_scoped_to_its_owner(world):
+    dsn, a, b = world
+    with psycopg.connect(agent_dsn(dsn, a), autocommit=True) as conn:
+        assert conn.execute("select jobbot_private.current_user_id()::text").fetchone()[0] == a
+        for t in SEED:
+            assert (count(conn, t), owners(conn, t)) == (1, {a}), t
+        assert count(conn, "postings") == 1
+        conn.execute("insert into public.ats_accounts (site) values ('new')")  # user_id from the default
+        assert owners(conn, "ats_accounts") == {a}
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("insert into public.ats_accounts (user_id, site) values (%s, 'x')", (b,))
+        for sql in ("update public.job_events set action = 'y'", "delete from public.job_events",
+                    "update public.postings set title = 't'", "select * from jobbot_private.agent_owners"):
+            with pytest.raises(DENIED):
+                conn.execute(sql)
+
+
+def sqlstate(conn, qid, answer) -> str | None:
+    try:
+        conn.execute("select * from public.answer_question(%s, %s)", (qid, answer))
+    except psycopg.Error as e:
+        return e.sqlstate
+    return None
+
+
+def test_answer_question(world):
+    dsn, a, b = world
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        qa = conn.execute("select id from public.questions where user_id = %s", (a,)).fetchone()[0]
+        qb = conn.execute("select id from public.questions where user_id = %s", (b,)).fetchone()[0]
+        with as_user(conn, a):
+            assert sqlstate(conn, qb, "x") == "P0002"  # another user's question: not found
+        for bad in ("   ", "x" * 2001):
+            with as_user(conn, a):
+                assert sqlstate(conn, qa, bad) == "22023"
+        with as_user(conn, a):
+            row = conn.execute("select answer, answered_at is not null from public.answer_question(%s, %s)",
+                               (qa, "  yes  ")).fetchone()
+            assert row == ("yes", True)
+            ev = conn.execute("select actor, detail->>'question_id' from public.job_events where action = 'answer'"
+                              ).fetchone()
+            assert ev == ("web", str(qa))
+            assert sqlstate(conn, qa, "again") == "55000"  # second answer
+        with as_user(conn, a, aal="aal1"):
+            assert sqlstate(conn, qa, "x") == "P0002"
+    with psycopg.connect(agent_dsn(dsn, b), autocommit=True) as conn:
+        assert sqlstate(conn, qa, "x") == "P0002"
+        assert sqlstate(conn, qb, "ok") is None
+        assert conn.execute("select actor from public.job_events where action = 'answer'").fetchone()[0] == "agent"

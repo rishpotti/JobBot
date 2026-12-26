@@ -11,6 +11,20 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,6 +35,8 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - name: pytest
         shell: bash
+        env:
+          JOBBOT_TEST_PG_DSN: postgresql://postgres:postgres@localhost:5432/postgres
         run: |
           set -o pipefail
           python -m pytest -q -rfE --tb=short -p no:cacheprovider 2>&1 | tee pytest.log
