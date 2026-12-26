@@ -1,20 +1,21 @@
 import { Route, Routes } from 'react-router-dom';
 import { EmptyState } from '../ui';
-
-// Wave 2 replaces each placeholder element with the screen from ../screens/** (same paths).
-function Placeholder({ name }: { name: string }) {
-  return <EmptyState title={name}>This screen is not built yet.</EmptyState>;
-}
+import { Applied } from '../screens/Applied';
+import { Health } from '../screens/Health';
+import { Inbox } from '../screens/Inbox';
+import { Jobs } from '../screens/Jobs';
+import { Settings } from '../screens/Settings';
+import { Today } from '../screens/Today';
 
 export function AppRoutes() {
   return (
     <Routes>
-      <Route path="/" element={<Placeholder name="Today" />} />
-      <Route path="/jobs" element={<Placeholder name="Jobs" />} />
-      <Route path="/inbox" element={<Placeholder name="Inbox" />} />
-      <Route path="/applied" element={<Placeholder name="Applied" />} />
-      <Route path="/health" element={<Placeholder name="Health" />} />
-      <Route path="/settings" element={<Placeholder name="Settings" />} />
+      <Route path="/" element={<Today />} />
+      <Route path="/jobs" element={<Jobs />} />
+      <Route path="/inbox" element={<Inbox />} />
+      <Route path="/applied" element={<Applied />} />
+      <Route path="/health" element={<Health />} />
+      <Route path="/settings" element={<Settings />} />
       <Route path="*" element={<EmptyState title="Not found">There is nothing at this address.</EmptyState>} />
     </Routes>
   );

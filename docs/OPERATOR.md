@@ -128,6 +128,22 @@ restart `scripts.dashboard serve`. (6) `/rate-jobs dry`, `/apply-batch dry`, `sc
 off`. Rollback: `scripts.sheet_mirror --force --tabs Jobs,Archive` (Postgres → Sheet), unset the Actions variable,
 `scripts.db use sheet --entity jobs`, restart the dashboard.
 
+**Web app (phase 3a, `web/`)**: React + TypeScript + Vite PWA that talks to Supabase directly (publishable key
+only; RLS + aal2 protect the data). Sign-in: email + password + TOTP (enrolled on first sign-in). Screens: Today, Jobs,
+Inbox (questions + blocked jobs), Applied, Health, Settings; job actions call SQL functions (`mark_applied`,
+`mark_not_interested`, `mark_manual_only`, `back_to_ready`, `undo_last`, migration `20261227000200_web.sql`) that
+mirror `jobqueue.py` exactly (parity tests in `tests/test_web_sql.py`) and log the same events as the dashboard, so
+Undo works across both; sections come from the `jobs_board` view (mirrors `dashboard.collect`; `top_fit_min` from
+`user_settings`, written by `python -m scripts.sync_settings`). Live updates via Supabase Realtime. Node.js LTS is
+needed locally (`C:\Program Files\nodejs`). Commands (in `web/`): `npm run dev` (dev server), `npm run demo` (fake
+backend, no Supabase), `npm test`, `npm run e2e` (Playwright, fake backend), `npm run build`, `npm run staging`
+(production build + preview on http://127.0.0.1:4173 with the production security headers, against the real
+Supabase). `python -m scripts.web_env` writes `web/.env.local` (VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY) from
+the repo `.env` (`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`). Types: `python -m scripts.gen_types` regenerates
+`web/src/data/db-types.ts` after a migration. Release: `python -m scripts.release_web` (on a clean, pushed main: lint,
+tests, build, then fast-forwards the `release` branch, which is Cloudflare Pages' production branch; pushes to main
+never spend a build). CI: `.github/workflows/web.yml` (web/** only).
+
 **Apply sessions** (interactive, need Chrome with the Claude extension connected and the user at hand or on Remote
 Control): `powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 3 [-Ats ashby] [-Job KEY[,KEY]] [-Dry]
 [-Unattended]`. It opens a new terminal running `claude "/apply-batch ..." --model sonnet --chrome --remote-control

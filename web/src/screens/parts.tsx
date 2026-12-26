@@ -1,0 +1,80 @@
+import type { ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import type { UseQueryResult } from '@tanstack/react-query';
+import type { JobRow } from '../data/api';
+import { errorMessage } from '../data/errors';
+import { useJobs } from '../data/queries';
+import { Badge, cn, ErrorState, Spinner, StatusPill } from '../ui';
+import { age } from './format';
+import { JobDrawer } from './JobDrawer';
+
+/** All jobs including archived, in one cache entry; screens filter client-side. */
+export function useAllJobs() {
+  return useJobs({ includeArchived: true });
+}
+
+export function Page({ title, children, actions }: { title: string; children: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="mx-auto flex max-w-5xl flex-col gap-4 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-xl font-semibold">{title}</h1>
+        {actions}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Loading / error states around a query; renders `children(data)` once there is data. */
+export function Loaded<T>({ q, children }: { q: UseQueryResult<T>; children: (data: T) => ReactNode }) {
+  if (q.data !== undefined) return <>{children(q.data)}</>;
+  if (q.isError) return <ErrorState message={errorMessage(q.error)} onRetry={() => void q.refetch()} />;
+  return <div className="p-6"><Spinner /></div>;
+}
+
+export function JobItem({ job, onOpen }: { job: JobRow; onOpen: () => void }) {
+  const posted = age(job.posted_at);
+  return (
+    <li>
+      <button type="button" data-row-key={job.job_key} onClick={onOpen}
+        className={cn('flex w-full cursor-pointer flex-col gap-1 rounded-lg border border-line bg-card p-3 text-left hover:border-link',
+          'md:min-h-11 md:flex-row md:items-center md:gap-3 md:rounded-none md:border-0 md:border-b md:bg-transparent md:px-3 md:py-1.5')}>
+        <span className="w-14 shrink-0 tabular-nums text-mut md:text-right">
+          {job.fit_score === null ? 'Fit –' : `Fit ${job.fit_score}`}
+        </span>
+        <span className="min-w-0 flex-1 md:flex md:gap-3">
+          <span className="block font-semibold md:w-48 md:shrink-0 md:truncate">{job.company}</span>
+          <span className="block min-w-0 md:flex-1 md:truncate">{job.title}</span>
+        </span>
+        <span className="flex flex-wrap items-center gap-2 text-mut md:shrink-0">
+          {job.hot && <Badge tone="hot">Hot</Badge>}
+          <span className="md:w-36 md:truncate">{job.location}</span>
+          <span className="md:w-12 md:text-right" title={job.posted_at}>{posted && `${posted} ago`}</span>
+          <StatusPill status={job.status} />
+          {job.archived && <Badge>Archived</Badge>}
+        </span>
+      </button>
+    </li>
+  );
+}
+
+export function JobList({ rows, label, onOpen }: { rows: JobRow[]; label: string; onOpen: (key: string) => void }) {
+  return (
+    <ul aria-label={label} className="flex flex-col gap-2 md:gap-0 md:overflow-hidden md:rounded-lg md:border md:border-line">
+      {rows.map((j) => <JobItem key={j.job_key} job={j} onOpen={() => onOpen(j.job_key)} />)}
+    </ul>
+  );
+}
+
+/** The drawer is addressed by `?job=<job_key>`, so any screen can open it and the back button closes it. */
+export function useDrawerParam() {
+  const [params, setParams] = useSearchParams();
+  const open = (key: string) => setParams((p) => { const n = new URLSearchParams(p); n.set('job', key); return n; });
+  const close = () => setParams((p) => { const n = new URLSearchParams(p); n.delete('job'); return n; }, { replace: true });
+  return { jobKey: params.get('job'), open, close };
+}
+
+export function DrawerHost({ jobs, jobKey, onClose }: { jobs: JobRow[] | undefined; jobKey: string | null; onClose: () => void }) {
+  const job = jobKey ? jobs?.find((j) => j.job_key === jobKey) : undefined;
+  return <JobDrawer job={job ?? null} loading={!!jobKey && !jobs} onClose={onClose} />;
+}
