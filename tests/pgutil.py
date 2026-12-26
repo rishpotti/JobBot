@@ -121,6 +121,15 @@ def agent_dsn(dsn: str, owner_id: str) -> str:
     return with_db(dsn, _dbname(dsn), user="jobbot_agent", password=AGENT_TEST_PASSWORD)
 
 
+def scraper_dsn(dsn: str, owner_id: str) -> str:
+    """Same as agent_dsn for jobbot_scraper (phase 2: the scraper writes its owner's Jobs rows and runs)."""
+    with _admin(dsn) as conn:
+        conn.execute(f"alter role jobbot_scraper with login password '{AGENT_TEST_PASSWORD}'")
+        conn.execute("insert into jobbot_private.agent_owners (role_name, user_id) values ('jobbot_scraper', %s) "
+                     "on conflict (role_name) do update set user_id = excluded.user_id", (owner_id,))
+    return with_db(dsn, _dbname(dsn), user="jobbot_scraper", password=AGENT_TEST_PASSWORD)
+
+
 def _dbname(dsn: str) -> str:
     from psycopg.conninfo import conninfo_to_dict
 

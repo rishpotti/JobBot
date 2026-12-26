@@ -19,3 +19,4 @@ def _sheet_store_backend(monkeypatch):
         monkeypatch.setenv(f"JOBBOT_STORE_{name}", "")
     monkeypatch.setenv("JOBBOT_PG_DSN", "")
     monkeypatch.setenv("JOBBOT_PG_ADMIN_DSN", "")
+    monkeypatch.setenv("JOBBOT_STORE_JOBS", "")  # phase 2: the Jobs/Archive backend (sheet unless a test says pg)

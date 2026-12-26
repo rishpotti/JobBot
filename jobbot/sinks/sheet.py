@@ -44,7 +44,21 @@ TABS: dict[str, list[str]] = {
 
 
 def open_sheet():
-    """Opens the spreadsheet named by JOBS_SHEET_ID with the service account."""
+    """The spreadsheet every script uses. With JOBBOT_STORE_JOBS=pg (phase 2) its Jobs and Archive tabs are served
+    from Postgres (jobbot.store.jobs_pg.HybridSheet) and the other tabs from the Google Sheet; otherwise it is the
+    Google Sheet itself."""
+    from jobbot.store.jobs_schema import jobs_backend
+
+    if jobs_backend() == "pg":
+        from jobbot.store.jobs_pg import HybridSheet
+
+        return HybridSheet(open_google_sheet)
+    return open_google_sheet()
+
+
+def open_google_sheet():
+    """Opens the Google spreadsheet named by JOBS_SHEET_ID with the service account (always the real Sheet: the
+    Jobs migration and the Sheet mirror use this directly)."""
     import gspread
     from gspread.http_client import BackOffHTTPClient
 
