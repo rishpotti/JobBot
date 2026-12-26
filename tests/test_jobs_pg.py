@@ -421,3 +421,22 @@ def test_fresh_process_never_downloads_other_descriptions(ws, env, monkeypatch):
     assert dropped == 1 and [r["job_key"] for r in recent] == ["new1"] and recent[0]["description"] == "NEWTEXT"
     assert "BIGTEXT" not in json.dumps(returned, default=str)
     assert not jobs.sync._loaded and not sh.worksheets()[0].sync._loaded
+
+
+def test_own_write_is_not_downloaded_again(ws, monkeypatch):
+    jobs, _ = ws
+    jobs.append_rows([row("w1", description="BIGTEXT" * 50, company="Acme", title="T")])
+    jobs.get_all_values()
+    fetched: list[str] = []
+    real_run = pg._run
+
+    def spy_run(sql, *a, **kw):
+        fetched.append(str(sql))
+        return real_run(sql, *a, **kw)
+
+    monkeypatch.setattr(pg, "_run", spy_run)
+    from scripts.sheet_mirror import col_letter
+
+    jobs.batch_update([{"range": f"{col_letter(jobs_pg.HEADER.index('status') + 1)}2", "values": [["mine"]]}])
+    jobs.get_all_values()
+    assert not any("p.id = any" in q for q in fetched)

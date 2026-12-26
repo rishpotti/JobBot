@@ -121,6 +121,8 @@ def test_guard_missing_tab_and_force(pg_db, monkeypatch, capsys):
     owner = add_auth_user(pg_db, "g@example.com")
     monkeypatch.setenv("JOBBOT_PG_DSN", agent_dsn(pg_db, owner))
     monkeypatch.setenv("JOBBOT_STORE_JOBS", "pg")
+    # empty to empty is a no-op, not an error
+    assert mirror.main(["--tabs", "Jobs"], sh=FakeSheet()) == 0
     # empty Postgres view vs a Sheet with data: refused, untouched
     sh = FakeSheet()
     sh.tabs["Jobs"].grid = {(r, 1): "old" for r in range(1, 6)}

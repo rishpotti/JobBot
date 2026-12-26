@@ -3,6 +3,27 @@
 Running notes on how the engineering loop (`docs/ENGINEERING_LOOP.md`) costs time or tokens, so the loop can be
 refined. Newest first. Each entry: what happened, what it cost, what to try instead.
 
+## Phase 2: Jobs and Archive in Postgres (2026-12-26, second run of the loop)
+
+Token use: B2 131k build + 160k resumed fix, C2 84k, A2 84k, D2 89k, review 106k (round 1) + 75k (round 2, fresh),
+small fixers 52k + round 2. About 0.85M tokens for ~2.4k lines; fewer findings than phase 1 (8 + 3, no security hole).
+
+- **Applied from phase 1 and it worked:** a shared long-lived test Postgres (no 13 s start-up per run); the spec
+  stated ordering, dry-run returns and role privileges (no failed rounds from spec gaps); wave 1 had no dependent
+  subproject (nobody idled); fixers replied with status and the lead updated ISSUES.md once; a fresh round-2 reviewer
+  (75k) instead of a resumed one (139k in phase 1).
+- **The design choice paid off:** emulating the gspread worksheet meant D2 (integration) changed no production code;
+  the parity test made the backend swap checkable in one scenario.
+- **Measure data sizes before designing.** One aggregate-only script (Jobs 9.3 MB, Archive 11.9 MB) changed the design
+  (delta sync cache) before any code was written; the reviewer still found the one path (writes in a fresh process)
+  where the cache fell back to a full download. Try: the spec states an egress budget per path and a test spies on
+  queries for each hot path.
+- **Resuming B2 for deep fixes cost 160k** (its transcript was the largest). Still the right call for five changes in
+  one 470-line core file, but splitting the core earlier (sync cache vs worksheet emulation) would have made both the
+  build and the fix cheaper.
+- **Agents' reported test counts are sometimes inconsistent** (e.g. "16 tests ... 9 + 5"); the lead's own full-suite
+  run is the number to trust.
+
 ## Phase 1: Supabase foundation (2026-12-26, first run of the loop)
 
 Token use (subagent totals reported by the harness): A 90k build + 97k fix, B 102k + 111k, C 63k + 67k, D 95k + 100k,

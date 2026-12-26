@@ -271,8 +271,9 @@ class SyncCache:
                 picked = sorted(((r[1], r[0]), pid, r[2]) for pid, r in self.rows.items() if r[1] is not None)
             return [(pid, list(vals)) for _, pid, vals in picked]
 
-    def patch(self, cells: dict[int, dict[str, str]]) -> None:
-        """Own writes show up in the snapshot at once (the next delta confirms them)."""
+    def patch(self, cells: dict[int, dict[str, str]], keys: dict[int, tuple[int, int]] | None = None) -> None:
+        """Own writes show up in the snapshot at once. keys (posting id -> (version, stamp) after the write) lets
+        the next delta see the row as unchanged instead of downloading it again."""
         with self.lock:
             for pid, changes in cells.items():
                 rec = self.rows.get(pid)
@@ -283,7 +284,8 @@ class SyncCache:
                     if name == "description" and rec[1] is not None:
                         continue  # archived rows never hold their description here
                     vals[HEADER.index(name)] = value
-                self.rows[pid] = [rec[0], rec[1], vals, rec[3], rec[4]]
+                version, stamp = (keys or {}).get(pid, (rec[3], rec[4]))
+                self.rows[pid] = [rec[0], rec[1], vals, version, stamp]
 
 
 _syncs: dict[str, SyncCache] = {}
@@ -403,7 +405,7 @@ class PgWorksheet:
                 raise ValueError(f"row {row} is beyond the {self.title} tab ({len(ids) + 1} rows read)")
             by_post.setdefault(ids[row - 2], {})[name] = value
 
-        def work(cur) -> None:
+        def work(cur) -> dict[int, tuple[int, int]]:
             for pid, changes in by_post.items():
                 for table, key, group in (("postings", "id", [c for c in changes if c in _POSTING]),
                                           ("user_jobs", "posting_id", [c for c in changes if c not in _POSTING])):
@@ -415,9 +417,11 @@ class PgWorksheet:
                     if cur.rowcount != 1:
                         raise RuntimeError(f"{self.title} row for posting {pid} is gone or not writable "
                                            f"({table}: {cur.rowcount} rows); nothing written")
+            cur.execute(f"select p.id, u.version, {_STAMP} {_FROM} where p.id = any(%s)", (list(by_post),))
+            return {int(i): (int(v), int(st)) for i, v, st in cur.fetchall()}
 
-        _transaction(work)
-        self.sync.patch(by_post)
+        keys = _transaction(work)
+        self.sync.patch(by_post, keys)
 
     def _pad(self, row) -> list[str]:
         vals = [_text(v) for v in row]

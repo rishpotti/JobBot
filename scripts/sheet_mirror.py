@@ -101,7 +101,7 @@ def mirror(sh, tabs: list[str], max_rows: int = CHUNK_ROWS, max_bytes: int = CHU
             continue
         rows = tab_rows(tab)
         current = max(len(ws.col_values(1)) - 1, 0)
-        if not force and (not rows or len(rows) < 0.8 * current):
+        if not force and (current > 0 or rows) and (not rows or len(rows) < 0.8 * current):
             errors.append(f"refusing to overwrite tab {tab!r}: Postgres has {len(rows)} rows but the Sheet has "
                           f"{current} (use --force)")
             continue

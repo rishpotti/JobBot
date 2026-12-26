@@ -30,12 +30,15 @@ jobs:
           pip install -r requirements.txt
       - name: Pick slot
         id: slot
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_SLOT: ${{ github.event.inputs.slot || 'all' }}
         run: |
-          case "${{ github.event.schedule }}" in
+          case "$SCHEDULE" in
             "0 11 * * *") SLOT=1 ;;
             "0 17 * * *") SLOT=2 ;;
             "0 23 * * *") SLOT=3 ;;
-            *) SLOT="${{ github.event.inputs.slot || 'all' }}" ;;
+            *) SLOT="$INPUT_SLOT" ;;
           esac
           echo "slot=$SLOT" >> "$GITHUB_OUTPUT"
       - name: Scrape job boards
@@ -52,7 +55,8 @@ jobs:
           JOBBOT_PG_DSN:        ${{ secrets.JOBBOT_SCRAPER_PG_DSN }}
           JOBBOT_PG_CACHE_DIR:  ""
           PYTHONUNBUFFERED:     "1"
-        run: python job_bot.py --mode boards,lists --slot ${{ steps.slot.outputs.slot }}
+          SLOT:                 ${{ steps.slot.outputs.slot }}
+        run: python job_bot.py --mode boards,lists --slot "$SLOT"
       - name: Morning digest
         if: ${{ always() && steps.slot.outputs.slot == '1' }}
         env:
