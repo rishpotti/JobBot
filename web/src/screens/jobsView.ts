@@ -4,6 +4,9 @@ export type SectionFilter = Section | 'all';
 export type SortKey = 'priority' | 'fit' | 'posted';
 
 export const BELOW_TOP = 50;
+/** What the All view downloads: the working sections (not the below line or other), best priority first, capped. */
+export const ALL_SECTIONS: Section[] = ['hot', 'top_fit', 'ready', 'manual', 'needs', 'applied', 'new'];
+export const ALL_LIMIT = 300;
 
 export const SECTION_CHIPS: { id: SectionFilter; label: string }[] = [
   { id: 'all', label: 'All' },

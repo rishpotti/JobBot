@@ -3,17 +3,17 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { BackendContext } from '../data/backend';
+import { ToastProvider } from '../ui/Toast';
 import { FAKE_PASSWORD, FAKE_TOTP_CODE, FakeApi, FakeAuth, type FakeAuthOptions } from '../data/fake';
 import { AuthGate } from './AuthGate';
-import { AuthProvider } from './AuthProvider';
+import { AuthProvider, useAuth } from './AuthProvider';
 
-function mount(opts: FakeAuthOptions = {}) {
-  const auth = new FakeAuth(opts);
+function mount(opts: FakeAuthOptions = {}, auth: FakeAuth = new FakeAuth(opts)) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <BackendContext.Provider value={{ data: new FakeApi(), auth }}>
       <QueryClientProvider client={client}>
-        <AuthProvider><AuthGate><p>SECRET APP</p></AuthGate></AuthProvider>
+        <ToastProvider><AuthProvider><AuthGate><p>SECRET APP</p></AuthGate></AuthProvider></ToastProvider>
       </QueryClientProvider>
     </BackendContext.Provider>,
   );
@@ -71,7 +71,7 @@ describe('AuthGate', () => {
     const client = new QueryClient();
     render(
       <BackendContext.Provider value={{ data: new FakeApi(), auth }}>
-        <QueryClientProvider client={client}><AuthProvider><AuthGate><p>SECRET APP</p></AuthGate></AuthProvider></QueryClientProvider>
+        <QueryClientProvider client={client}><ToastProvider><AuthProvider><AuthGate><p>SECRET APP</p></AuthGate></AuthProvider></ToastProvider></QueryClientProvider>
       </BackendContext.Provider>,
     );
     expect(await screen.findByRole('alert')).toHaveTextContent('network down');
@@ -79,5 +79,35 @@ describe('AuthGate', () => {
     auth.sessionError = null;
     await userEvent.click(screen.getByRole('button', { name: /try again/i }));
     expect(await screen.findByText('SECRET APP')).toBeInTheDocument();
+  });
+});
+
+class FlakyAuth extends FakeAuth {
+  async signOut(scope: 'local' | 'global'): Promise<void> {
+    if (scope === 'global') throw new Error('network down');
+    return super.signOut(scope);
+  }
+}
+
+function SignOutEverywhere() {
+  const { signOut } = useAuth();
+  return <button onClick={() => void signOut('global')}>everywhere</button>;
+}
+
+describe('sign out failures', () => {
+  it('a failed global sign-out still ends this session and says other devices may not be signed out', async () => {
+    const auth = new FlakyAuth({ signedIn: true });
+    const client = new QueryClient();
+    render(
+      <BackendContext.Provider value={{ data: new FakeApi(), auth }}>
+        <QueryClientProvider client={client}>
+          <ToastProvider><AuthProvider><AuthGate><SignOutEverywhere /></AuthGate></AuthProvider></ToastProvider>
+        </QueryClientProvider>
+      </BackendContext.Provider>,
+    );
+    await userEvent.click(await screen.findByText('everywhere'));
+    expect(await screen.findByText(/may not have reached your other devices/)).toBeInTheDocument();
+    await screen.findByRole('heading', { name: /sign in/i });
+    expect(await auth.session()).toBeNull();
   });
 });

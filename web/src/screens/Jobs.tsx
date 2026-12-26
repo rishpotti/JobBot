@@ -1,13 +1,14 @@
 import { useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import type { JobsQuery } from '../data/api';
+import { useJobCounts, useJobs } from '../data/queries';
 import { Button, Checkbox, EmptyState, Kbd, cn } from '../ui';
 import { INPUT } from '../auth/AuthLayout';
-import { BELOW_TOP, SECTION_CHIPS, SORTS, countBySection, parseSection, parseSort, viewJobs } from './jobsView';
-import { DrawerHost, JobList, Loaded, Page, useAllJobs, useDrawerParam } from './parts';
+import { ALL_LIMIT, ALL_SECTIONS, BELOW_TOP, SECTION_CHIPS, SORTS, parseSection, parseSort, viewJobs } from './jobsView';
+import { DrawerHost, JobList, Loaded, Page, useDrawerParam } from './parts';
 import { useTriageKeys } from './useTriageKeys';
 
 export function Jobs() {
-  const q = useAllJobs();
   const [params, setParams] = useSearchParams();
   const drawer = useDrawerParam();
   const search = useRef<HTMLInputElement>(null);
@@ -23,9 +24,16 @@ export function Jobs() {
     return n;
   }, { replace: true });
 
+  // Only what the list shows is downloaded: the chosen section (or the main sections for All), lean columns, active
+  // rows unless "Show archived"; the below line is cut to its best BELOW_TOP on the server unless "Show all".
+  const query: JobsQuery = section === 'all' ? { sections: ALL_SECTIONS, includeArchived: archived, limit: ALL_LIMIT }
+    : section === 'below' ? { sections: ['below'], includeArchived: archived, ...(showAll ? {} : { limit: BELOW_TOP, orderBy: 'fit' as const }) }
+      : { sections: [section], includeArchived: archived };
+  const q = useJobs(query);
+  const counts = useJobCounts().data;
   const all = q.data;
-  const counts = useMemo(() => countBySection((all ?? []).filter((j) => archived || !j.archived)), [all, archived]);
   const view = useMemo(() => viewJobs(all ?? [], { section, q: text, sort, archived, showAll }), [all, section, text, sort, archived, showAll]);
+  const total = section === 'below' ? counts?.below ?? view.total : section === 'all' ? ALL_SECTIONS.reduce((n, s) => n + (counts?.[s] ?? 0), 0) : view.total;
   useTriageKeys(view.rows, () => search.current?.focus());
 
   return (
@@ -48,7 +56,7 @@ export function Jobs() {
             onClick={() => setParams((p) => { const n = new URLSearchParams(p); n.delete('all'); if (c.id === 'all') n.delete('section'); else n.set('section', c.id); return n; }, { replace: true })}
             className={cn('min-h-11 cursor-pointer rounded-full border px-3 md:min-h-8',
               section === c.id ? 'border-acc bg-card text-fg' : 'border-line text-mut hover:text-fg')}>
-            {c.label} <span className="tabular-nums">{counts[c.id]}</span>
+            {c.label} <span className="tabular-nums">{c.id === 'all' ? ALL_SECTIONS.reduce((n, s) => n + (counts?.[s] ?? 0), 0) : counts?.[c.id] ?? '–'}</span>
           </button>
         ))}
       </div>
@@ -58,10 +66,13 @@ export function Jobs() {
         </EmptyState>
       ) : (
         <>
+          {section === 'all' && total > ALL_LIMIT && (
+            <p className="text-mut">Showing the top {ALL_LIMIT} by priority of {total}. Pick a section to see the rest.</p>
+          )}
           <JobList rows={view.rows} label="Jobs" onOpen={drawer.open} />
-          {section === 'below' && view.total > BELOW_TOP && (
+          {section === 'below' && total > BELOW_TOP && (
             <Button onClick={() => set('all', showAll ? null : '1')}>
-              {showAll ? `Show only the top ${BELOW_TOP}` : `Showing the top ${BELOW_TOP} of ${view.total}. Show all`}
+              {showAll ? `Show only the top ${BELOW_TOP}` : `Showing the top ${BELOW_TOP} of ${total}. Show all`}
             </Button>
           )}
           <p className="hidden text-mut md:block">
@@ -70,7 +81,7 @@ export function Jobs() {
           </p>
         </>
       )}</Loaded>
-      <DrawerHost jobs={all} jobKey={drawer.jobKey} onClose={drawer.close} />
+      <DrawerHost jobKey={drawer.jobKey} onClose={drawer.close} />
     </Page>
   );
 }

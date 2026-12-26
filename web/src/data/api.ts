@@ -12,14 +12,36 @@ export interface QuestionRow { id: number; job_key: string; company: string; que
   options: string; answer: string; asked_at: string; answered_at: string | null; copied_to_bank: boolean }
 export interface RunRow { id: number; run_at: string; mode: string; slot: string; status: 'ok' | 'error';
   note: string; rows_written: number; errors: string; duration_s: number }
+/** Additive to the contract (egress): list queries are lean; the full row is fetched when the drawer opens. */
+export interface JobsQuery { sections?: Section[]; includeArchived?: boolean; archivedOnly?: boolean; limit?: number;
+  orderBy?: 'priority' | 'fit' }
+export const LEAN_FIELDS = ['posting_id', 'job_key', 'company', 'title', 'location', 'url', 'ats', 'status', 'section',
+  'fit_score', 'priority', 'hot', 'archived', 'posted_at', 'applied_at', 'outcome', 'needs_human_reason',
+  'version'] as const satisfies readonly (keyof JobRow)[];
+export const EMPTY_JOB: JobRow = { posting_id: 0, job_key: '', company: '', title: '', location: '', region: '', url: '',
+  ats: '', source: '', posted_at: '', scraped_at: '', salary_min: '', salary_max: '', salary_currency: '', status: '',
+  fit_score: null, pay_score: null, priority: null, fit_notes: '', must_haves: '', nice_to_haves: '', missing_reqs: '',
+  tailor_decision: '', coverage: '', resume_file: '', cover_letter_file: '', apply_notes: '', needs_human_reason: '',
+  confirmation: '', outcome: '', outcome_date: '', my_notes: '', applied_at: null, hot: false, archived: false,
+  section: 'other', version: 0, updated_at: '' };
+/** A row as the lean list query returns it: the other columns hold their empty values. */
+export function toLean(row: JobRow): JobRow {
+  const out: Record<string, unknown> = { ...EMPTY_JOB };
+  for (const k of LEAN_FIELDS) out[k] = row[k];
+  return out as unknown as JobRow;
+}
+export type ChangeInfo = { postingId?: number; version?: number };
 export interface DataApi {
-  listJobs(opts?: { sections?: Section[]; includeArchived?: boolean }): Promise<JobRow[]>;
+  listJobs(opts?: JobsQuery): Promise<JobRow[]>;                    // lean rows (LEAN_FIELDS)
+  jobsByPostingIds(ids: number[]): Promise<JobRow[]>;               // lean rows, archived included
+  getJob(jobKey: string): Promise<JobRow | null>;                   // the one full row (drawer, after an action)
+  countJobs(): Promise<Record<Section, number>>;                    // active rows per section
   jobDescription(postingId: number): Promise<string>;
   act(jobKey: string, action: JobAction): Promise<string>;          // resolves to the new status
   listQuestions(opts?: { openOnly?: boolean }): Promise<QuestionRow[]>;
   answerQuestion(id: number, answer: string): Promise<QuestionRow>;
   listRuns(limit?: number): Promise<RunRow[]>;
-  subscribe(onChange: (table: 'user_jobs' | 'questions' | 'runs') => void): () => void;  // returns unsubscribe
+  subscribe(onChange: (table: 'user_jobs' | 'questions' | 'runs', info?: ChangeInfo) => void): () => void;  // returns unsubscribe
 }
 export interface AuthApi {
   session(): Promise<{ email: string; aal: 'aal1' | 'aal2'; hasTotp: boolean } | null>;

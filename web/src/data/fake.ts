@@ -1,4 +1,4 @@
-import type { AuthApi, DataApi, JobAction, JobRow, QuestionRow, RunRow, Section } from './api';
+import { LEAN_FIELDS, toLean, type AuthApi, type ChangeInfo, type DataApi, type JobAction, type JobRow, type JobsQuery, type QuestionRow, type RunRow, type Section } from './api';
 import { ApiError } from './errors';
 import { makeSeed, sectionOf, type Seed } from './seed';
 
@@ -19,6 +19,9 @@ const segs = (s: string) => s.split('|').map((x) => x.trim()).filter(Boolean);
 const join = (...p: string[]) => p.filter(Boolean).join(' | ');
 const dropTags = (s: string, ...prefixes: string[]) => segs(s).filter((x) => !prefixes.some((p) => x.startsWith(p)));
 
+/** One recorded backend call: what a test counts to check the egress budget (bytes = JSON size of the result). */
+export interface Call { method: string; rows: number; bytes: number }
+
 export interface FakeApiOptions { seed?: Seed; latencyMs?: number }
 
 export class FakeApi implements DataApi {
@@ -27,8 +30,9 @@ export class FakeApi implements DataApi {
   private runs: RunRow[];
   private descriptions: Record<number, string>;
   private events = new Map<string, Event[]>();
-  private listeners = new Set<(t: Table) => void>();
+  private listeners = new Set<(t: Table, info?: ChangeInfo) => void>();
   private latencyMs: number;
+  readonly calls: Call[] = [];
   /** Test hook: make the next call to `act` / `answerQuestion` fail with this error. */
   failNext: ApiError | null = null;
 
@@ -45,21 +49,58 @@ export class FakeApi implements DataApi {
     await new Promise((r) => setTimeout(r, this.latencyMs));
   }
 
-  private emit(t: Table) {
-    for (const l of [...this.listeners]) l(t);
+  private emit(t: Table, info?: ChangeInfo) {
+    for (const l of [...this.listeners]) l(t, info);
   }
 
-  async listJobs(opts: { sections?: Section[]; includeArchived?: boolean } = {}): Promise<JobRow[]> {
+  /** Bytes are what the real backend would send: lean list calls carry only the lean columns. */
+  private rec<T>(method: string, result: T, leanRows = false): T {
+    const wire = leanRows ? (result as JobRow[]).map((r) => Object.fromEntries(LEAN_FIELDS.map((k) => [k, r[k]]))) : result;
+    this.calls.push({ method, rows: Array.isArray(result) ? result.length : 1, bytes: JSON.stringify(wire).length });
+    return result;
+  }
+
+  /** Test hook: a change made elsewhere (the scraper, a rating run, another device), announced like Realtime does. */
+  external(jobKey: string, patch: Partial<JobRow> = {}) {
+    const row = this.jobs.find((j) => j.job_key === jobKey)!;
+    Object.assign(row, patch);
+    row.section = sectionOf(row.status, row.fit_score, row.hot);
+    row.version += 1;
+    this.emit('user_jobs', { postingId: row.posting_id, version: row.version });
+  }
+
+  async listJobs(opts: JobsQuery = {}): Promise<JobRow[]> {
     await this.tick();
-    return this.jobs
-      .filter((j) => (opts.includeArchived || !j.archived) && (!opts.sections?.length || opts.sections.includes(j.section)))
-      .sort((a, b) => (b.priority ?? -Infinity) - (a.priority ?? -Infinity) || a.posting_id - b.posting_id)
-      .map((j) => ({ ...j }));
+    const fit = opts.orderBy === 'fit';
+    let rows = this.jobs
+      .filter((j) => (j.archived ? opts.includeArchived || opts.archivedOnly : !opts.archivedOnly)
+        && (!opts.sections?.length || opts.sections.includes(j.section)))
+      .sort((a, b) => ((fit ? b.fit_score : b.priority) ?? -Infinity) - ((fit ? a.fit_score : a.priority) ?? -Infinity) || a.posting_id - b.posting_id);
+    if (opts.limit) rows = rows.slice(0, opts.limit);
+    return this.rec('listJobs', rows.map(toLean), true);
+  }
+
+  async jobsByPostingIds(ids: number[]): Promise<JobRow[]> {
+    await this.tick();
+    return this.rec('jobsByPostingIds', this.jobs.filter((j) => ids.includes(j.posting_id)).map(toLean), true);
+  }
+
+  async getJob(jobKey: string): Promise<JobRow | null> {
+    await this.tick();
+    const row = this.jobs.find((j) => j.job_key === jobKey);
+    return this.rec('getJob', row ? { ...row } : null);
+  }
+
+  async countJobs(): Promise<Record<Section, number>> {
+    await this.tick();
+    const out = { hot: 0, top_fit: 0, ready: 0, manual: 0, needs: 0, applied: 0, below: 0, new: 0, other: 0 } as Record<Section, number>;
+    for (const j of this.jobs) if (!j.archived) out[j.section] += 1;
+    return this.rec('countJobs', out);
   }
 
   async jobDescription(postingId: number): Promise<string> {
     await this.tick();
-    return this.descriptions[postingId] ?? '';
+    return this.rec('jobDescription', this.descriptions[postingId] ?? '');
   }
 
   async act(jobKey: string, action: JobAction): Promise<string> {
@@ -117,14 +158,14 @@ export class FakeApi implements DataApi {
     row.section = sectionOf(row.status, row.fit_score, row.hot);
     row.version += 1;
     row.updated_at = stamp();
-    this.emit('user_jobs');
-    return row.status;
+    this.emit('user_jobs', { postingId: row.posting_id, version: row.version });
+    return this.rec('act', row.status);
   }
 
   async listQuestions(opts: { openOnly?: boolean } = {}): Promise<QuestionRow[]> {
     await this.tick();
-    return this.questions.filter((q) => !opts.openOnly || q.answered_at === null).map((q) => ({ ...q }))
-      .sort((a, b) => b.asked_at.localeCompare(a.asked_at));
+    return this.rec('listQuestions', this.questions.filter((q) => !opts.openOnly || q.answered_at === null).map((q) => ({ ...q }))
+      .sort((a, b) => b.asked_at.localeCompare(a.asked_at)));
   }
 
   async answerQuestion(id: number, answer: string): Promise<QuestionRow> {
@@ -147,7 +188,7 @@ export class FakeApi implements DataApi {
     return [...this.runs].sort((a, b) => b.run_at.localeCompare(a.run_at)).slice(0, limit).map((r) => ({ ...r }));
   }
 
-  subscribe(onChange: (table: Table) => void): () => void {
+  subscribe(onChange: (table: Table, info?: ChangeInfo) => void): () => void {
     this.listeners.add(onChange);
     return () => void this.listeners.delete(onChange);
   }

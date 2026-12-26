@@ -58,6 +58,11 @@ def release(repo: Path, dry_run: bool = False, npm=run_npm) -> int:
         )
     old = remote_sha(repo, RELEASE)
     if old:
+        fetched = git(repo, "fetch", REMOTE, RELEASE, check=False)
+        if fetched.returncode != 0 and "couldn't find remote ref" not in (fetched.stderr or ""):
+            raise ReleaseError(f"git fetch {REMOTE} {RELEASE} failed: {(fetched.stderr or '').strip()}")
+        if git(repo, "cat-file", "-e", f"{old}^{{commit}}", check=False).returncode != 0:
+            raise ReleaseError(f"{RELEASE} ({old[:9]}) is unknown locally; run git fetch {REMOTE} and retry")
         if git(repo, "merge-base", "--is-ancestor", old, head, check=False).returncode != 0:
             raise ReleaseError(f"{RELEASE} is not an ancestor of {MAIN}: not a fast-forward, refusing")
         rng = f"{old}..{head}"

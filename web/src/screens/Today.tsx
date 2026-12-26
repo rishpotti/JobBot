@@ -1,16 +1,17 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuestions } from '../data/queries';
+import { useJobCounts, useJobs, useQuestions } from '../data/queries';
 import { Card, EmptyState } from '../ui';
 import { SECTION_CHIPS, sortJobs } from './jobsView';
-import { DrawerHost, JobList, Loaded, Page, useAllJobs, useDrawerParam } from './parts';
+import { DrawerHost, JobList, Loaded, Page, useDrawerParam } from './parts';
 import { useTriageKeys } from './useTriageKeys';
 
 const TILES = ['hot', 'top_fit', 'ready', 'manual', 'needs', 'applied', 'below', 'new'] as const;
 const SHOWN = 8;
 
 export function Today() {
-  const q = useAllJobs();
+  const q = useJobs({ sections: ['hot', 'top_fit', 'needs'] });
+  const counts = useJobCounts();
   const open = useQuestions({ openOnly: true });
   const drawer = useDrawerParam();
   const live = useMemo(() => (q.data ?? []).filter((j) => !j.archived), [q.data]);
@@ -30,7 +31,7 @@ export function Today() {
           <section aria-label="Counts" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {TILES.map((id) => (
               <Link key={id} to={`/jobs?section=${id}`} className="rounded-lg border border-line bg-card p-3 no-underline hover:border-link">
-                <span className="block text-2xl font-semibold tabular-nums text-fg">{live.filter((j) => j.section === id).length}</span>
+                <span className="block text-2xl font-semibold tabular-nums text-fg">{counts.data?.[id] ?? '–'}</span>
                 <span className="text-mut">{SECTION_CHIPS.find((c) => c.id === id)?.label}</span>
               </Link>
             ))}
@@ -67,7 +68,7 @@ export function Today() {
           </section>
         </>
       )}</Loaded>
-      <DrawerHost jobs={q.data} jobKey={drawer.jobKey} onClose={drawer.close} />
+      <DrawerHost jobKey={drawer.jobKey} onClose={drawer.close} />
     </Page>
   );
 }

@@ -20,7 +20,7 @@ describe('FakeApi jobs', () => {
     const api = new FakeApi();
     const [ready] = await api.listJobs({ sections: ['ready'] });
     expect(await api.act(ready!.job_key, 'manual')).toBe('manual');
-    const m = (await api.listJobs()).find((j) => j.job_key === ready!.job_key)!;
+    const m = (await api.getJob(ready!.job_key))!;
     expect(m.apply_notes).toContain('manual:user');
     expect(await api.act(ready!.job_key, 'ready')).toBe('ready');
     expect(await code(api.act('nope', 'applied'))).toBe('P0002');
@@ -31,16 +31,16 @@ describe('FakeApi jobs', () => {
 
   it('refuses back-to-ready for a referral row', async () => {
     const api = new FakeApi();
-    const tyrell = (await api.listJobs()).find((j) => j.apply_notes.startsWith('referral:'))!;
+    const tyrell = (await api.listJobs({ sections: ['manual', 'hot', 'top_fit'] })).find((j) => j.company === 'Tyrell')!;
     expect(await code(api.act(tyrell.job_key, 'ready'))).toBe('55000');
   });
 
   it('undo restores the prior values, only while the status still matches', async () => {
     const api = new FakeApi();
-    const before = (await api.listJobs({ sections: ['needs'] }))[0]!;
+    const before = (await api.getJob((await api.listJobs({ sections: ['needs'] }))[0]!.job_key))!;
     await api.act(before.job_key, 'skip');
     expect(await api.act(before.job_key, 'undo')).toBe('needs_human');
-    const after = (await api.listJobs()).find((j) => j.job_key === before.job_key)!;
+    const after = (await api.getJob(before.job_key))!;
     expect(after).toMatchObject({ status: before.status, fit_notes: before.fit_notes, section: before.section });
     expect(await code(api.act(before.job_key, 'undo'))).toBe('55000');
   });
@@ -51,7 +51,7 @@ describe('FakeApi jobs', () => {
     const off = api.subscribe(seen);
     const [row] = await api.listJobs({ sections: ['ready'] });
     await api.act(row!.job_key, 'skip');
-    expect(seen).toHaveBeenCalledWith('user_jobs');
+    expect(seen).toHaveBeenCalledWith('user_jobs', expect.objectContaining({ postingId: row!.posting_id }));
     off();
     await api.act(row!.job_key, 'undo');
     expect(seen).toHaveBeenCalledTimes(1);

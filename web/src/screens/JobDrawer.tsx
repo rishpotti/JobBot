@@ -33,7 +33,7 @@ function Description({ postingId }: { postingId: number }) {
 
 /** Everything about one job. All posting-derived text renders as text only. */
 export function JobDrawer({ job, loading, onClose }: { job: JobRow | null; loading: boolean; onClose: () => void }) {
-  const { act, undoLast, pending } = useJobActions();
+  const { act, canUndo, pending } = useJobActions();
   const [shown, setShown] = useState<number | null>(null);
   const open = loading || !!job;
   return (
@@ -53,7 +53,7 @@ export function JobDrawer({ job, loading, onClose }: { job: JobRow | null; loadi
                 variant={action === 'applied' ? 'primary' : 'secondary'}
                 onClick={() => void act(job.job_key, action, job.company)}>{label}</Button>
             ))}
-            <Button variant="ghost" onClick={() => void undoLast()}>Undo</Button>
+            <Button variant="ghost" disabled={pending || !canUndo(job.job_key)} onClick={() => void act(job.job_key, 'undo')}>Undo</Button>
           </div>
           <dl className="grid gap-3">
             <Field name="Needs you">{job.needs_human_reason}</Field>

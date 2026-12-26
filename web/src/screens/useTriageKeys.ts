@@ -50,8 +50,11 @@ export function useTriageKeys(rows: JobRow[], onSearch?: () => void) {
       } else if (row && k in KEY_ACTION) {
         e.preventDefault();
         const next = list[idx + 1] ?? list[idx - 1] ?? null;
-        pending.current = { key: row.job_key, next: next ? next.job_key : null };
-        void cb.current.act(row.job_key, KEY_ACTION[k] as JobAction, row.company);
+        const mine = { key: row.job_key, next: next ? next.job_key : null };
+        pending.current = mine;
+        // Once the action has settled (it failed and rolled back, or the row stayed), the hand-off no longer applies.
+        const settled = () => { if (pending.current === mine) pending.current = null; };
+        void Promise.resolve(cb.current.act(row.job_key, KEY_ACTION[k] as JobAction, row.company)).then(settled, settled);
       } else if (row && k === 'o') {
         const url = safeHttpUrl(row.url);
         if (url) { e.preventDefault(); window.open(url, '_blank', 'noopener,noreferrer'); }

@@ -83,11 +83,11 @@ export function makeSeed(now: number = Date.now()): Seed {
       field_type: 'text', options: '', answer: 'Two weeks after an offer.', asked_at: iso(8, now), answered_at: iso(7, now), copied_to_bank: true },
   ];
   const runs: RunRow[] = [
-    { id: 5, run_at: iso(0.1, now), mode: 'scrape', slot: 'morning', status: 'ok', note: '', rows_written: 31, errors: '', duration_s: 212 },
+    { id: 5, run_at: iso(0.1, now), mode: 'ats', slot: 'morning', status: 'ok', note: '', rows_written: 31, errors: '', duration_s: 212 },
     { id: 4, run_at: iso(0.3, now), mode: 'rate', slot: 'morning', status: 'ok', note: 'rated 24', rows_written: 24, errors: '', duration_s: 640 },
-    { id: 3, run_at: iso(1.1, now), mode: 'scrape', slot: 'evening', status: 'error', note: '', rows_written: 0, errors: 'source timeout: greenhouse', duration_s: 95 },
+    { id: 3, run_at: iso(1.1, now), mode: 'boards,lists', slot: 'evening', status: 'error', note: '', rows_written: 0, errors: 'source timeout: greenhouse', duration_s: 95 },
     { id: 2, run_at: iso(1.4, now), mode: 'contacts', slot: 'morning', status: 'ok', note: '', rows_written: 4, errors: '', duration_s: 180 },
-    { id: 1, run_at: iso(2.1, now), mode: 'scrape', slot: 'morning', status: 'ok', note: '', rows_written: 28, errors: '', duration_s: 205 },
+    { id: 1, run_at: iso(2.1, now), mode: 'ats', slot: 'morning', status: 'ok', note: '', rows_written: 28, errors: '', duration_s: 205 },
   ];
   return { jobs, descriptions, questions, runs };
 }

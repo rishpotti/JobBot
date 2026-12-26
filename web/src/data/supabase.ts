@@ -1,15 +1,23 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { AuthApi, DataApi, JobAction, JobRow, QuestionRow, RunRow, Section } from './api';
+import { EMPTY_JOB, LEAN_FIELDS, type AuthApi, type ChangeInfo, type DataApi, type JobAction, type JobRow, type JobsQuery,
+  type QuestionRow, type RunRow, type Section } from './api';
+import type { FunctionName, JobsBoardRow, QuestionsRow, RunsRow } from './db-types';
 import { ApiError } from './errors';
 
-const RPC: Record<Exclude<JobAction, never>, string> = {
+// Typed against the generated db-types.ts: a renamed or dropped column or function fails `tsc`.
+const RPC: Record<JobAction, FunctionName> = {
   applied: 'mark_applied',
   skip: 'mark_not_interested',
   manual: 'mark_manual_only',
   ready: 'back_to_ready',
   undo: 'undo_last',
 };
+const LEAN = LEAN_FIELDS satisfies readonly (keyof JobsBoardRow)[];
+const LEAN_SELECT = LEAN.join(',');
+const RUN_FIELDS = ['id', 'run_at', 'mode', 'slot', 'status', 'note', 'rows_written', 'errors', 'duration_s'] as const satisfies readonly (keyof RunsRow)[];
+const SECTIONS: Section[] = ['hot', 'top_fit', 'ready', 'manual', 'needs', 'applied', 'below', 'new', 'other'];
 const PAGE = 1000;
+const ID_CHUNK = 200;
 
 /** The browser only ever gets the publishable key; row access is enforced by RLS and aal2 in the database. */
 export function createSupabaseClient(url: string, publishableKey: string): SupabaseClient {
@@ -23,29 +31,79 @@ function fail(e: { message: string; code?: string }): never {
   throw new ApiError(e.message, e.code ?? '');
 }
 
-function toQuestion(r: Record<string, unknown>): QuestionRow {
+const lean = (r: unknown): JobRow => ({ ...EMPTY_JOB, ...(r as Partial<JobRow>) });
+
+function toQuestion(r: QuestionsRow): QuestionRow {
   const { user_id: _user, ...rest } = r;
-  return rest as unknown as QuestionRow;
+  return rest;
 }
+
+let channelSeq = 0;
 
 export class SupabaseApi implements DataApi {
   constructor(private readonly sb: SupabaseClient) {}
 
-  async listJobs(opts: { sections?: Section[]; includeArchived?: boolean } = {}): Promise<JobRow[]> {
-    const out: JobRow[] = [];
-    for (let from = 0; ; from += PAGE) {
-      let q = this.sb.from('jobs_board').select('*');
+  /** Lean columns, active rows unless asked. With `limit`: one request, best first. Without: keyset pages by
+   *  posting_id (stable while rows change), checked against an exact count so a short page cannot pass as the end. */
+  async listJobs(opts: JobsQuery = {}): Promise<JobRow[]> {
+    const base = (count: boolean) => {
+      let q = this.sb.from('jobs_board').select(LEAN_SELECT, count ? { count: 'exact' } : undefined);
       if (opts.sections?.length) q = q.in('section', opts.sections);
-      if (!opts.includeArchived) q = q.eq('archived', false);
-      const { data, error } = await q
-        .order('priority', { ascending: false, nullsFirst: false })
-        .order('posting_id')
-        .range(from, from + PAGE - 1);
+      if (opts.archivedOnly) q = q.eq('archived', true);
+      else if (!opts.includeArchived) q = q.eq('archived', false);
+      return q;
+    };
+    if (opts.limit) {
+      const order = opts.orderBy === 'fit' ? 'fit_score' : 'priority';
+      const { data, error } = await base(false).order(order, { ascending: false, nullsFirst: false }).order('posting_id').limit(opts.limit);
       if (error) fail(error);
-      const rows = (data ?? []) as unknown as JobRow[];
-      out.push(...rows);
-      if (rows.length < PAGE) return out;
+      return ((data ?? []) as unknown[]).map(lean);
     }
+    const out: JobRow[] = [];
+    let total: number | null = null;
+    for (let after = 0; ; ) {
+      const { data, error, count } = await base(total === null).gt('posting_id', after).order('posting_id').limit(PAGE);
+      if (error) fail(error);
+      const rows = ((data ?? []) as unknown[]).map(lean);
+      if (total === null) total = count ?? null;
+      out.push(...rows);
+      const last = rows[rows.length - 1];
+      if (!last) break;
+      after = last.posting_id;
+      if (total !== null && out.length >= total) break;
+      if (total === null && rows.length < PAGE) break;
+    }
+    if (total !== null && out.length !== total) {
+      throw new ApiError(`Incomplete list: got ${out.length} of ${total} rows (a page came back short)`, 'short_page');
+    }
+    return out;
+  }
+
+  async jobsByPostingIds(ids: number[]): Promise<JobRow[]> {
+    const out: JobRow[] = [];
+    for (let i = 0; i < ids.length; i += ID_CHUNK) {
+      const { data, error } = await this.sb.from('jobs_board').select(LEAN_SELECT).in('posting_id', ids.slice(i, i + ID_CHUNK));
+      if (error) fail(error);
+      out.push(...((data ?? []) as unknown[]).map(lean));
+    }
+    return out;
+  }
+
+  async getJob(jobKey: string): Promise<JobRow | null> {
+    const { data, error } = await this.sb.from('jobs_board').select('*').eq('job_key', jobKey)
+      .order('archived').limit(1).maybeSingle();
+    if (error) fail(error);
+    return data ? lean(data) : null;
+  }
+
+  async countJobs(): Promise<Record<Section, number>> {
+    const counts = await Promise.all(SECTIONS.map(async (s) => {
+      const { count, error } = await this.sb.from('jobs_board').select('posting_id', { count: 'exact', head: true })
+        .eq('section', s).eq('archived', false);
+      if (error) fail(error);
+      return [s, count ?? 0] as const;
+    }));
+    return Object.fromEntries(counts) as Record<Section, number>;
   }
 
   async jobDescription(postingId: number): Promise<string> {
@@ -65,54 +123,65 @@ export class SupabaseApi implements DataApi {
     if (opts.openOnly) q = q.is('answered_at', null);
     const { data, error } = await q.order('asked_at', { ascending: false });
     if (error) fail(error);
-    return ((data ?? []) as Record<string, unknown>[]).map(toQuestion);
+    return ((data ?? []) as QuestionsRow[]).map(toQuestion);
   }
 
   async answerQuestion(id: number, answer: string): Promise<QuestionRow> {
     const { data, error } = await this.sb.rpc('answer_question', { p_id: id, p_answer: answer });
     if (error) fail(error);
-    return toQuestion(data as Record<string, unknown>);
+    return toQuestion(data as QuestionsRow);
   }
 
   async listRuns(limit = 50): Promise<RunRow[]> {
-    const { data, error } = await this.sb
-      .from('runs')
-      .select('id, run_at, mode, slot, status, note, rows_written, errors, duration_s')
-      .order('run_at', { ascending: false })
-      .limit(limit);
+    const { data, error } = await this.sb.from('runs').select(RUN_FIELDS.join(', '))
+      .order('run_at', { ascending: false }).limit(limit);
     if (error) fail(error);
     return (data ?? []) as unknown as RunRow[];
   }
 
-  subscribe(onChange: (table: 'user_jobs' | 'questions' | 'runs') => void): () => void {
-    let ch = this.sb.channel('jobbot-changes');
+  /** One channel per call (unique topic) so a remount never meets a half-closed channel; the returned function
+   *  removes it (supabase-js resolves that asynchronously, which is why the topic must not be reused). */
+  subscribe(onChange: (table: 'user_jobs' | 'questions' | 'runs', info?: ChangeInfo) => void): () => void {
+    let ch = this.sb.channel(`jobbot-changes-${++channelSeq}`);
     for (const table of ['user_jobs', 'questions', 'runs'] as const) {
-      ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, () => onChange(table));
+      ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, (payload) => {
+        const rec = ((payload as { new?: Record<string, unknown> }).new?.posting_id !== undefined
+          ? (payload as { new: Record<string, unknown> }).new : (payload as { old?: Record<string, unknown> }).old) ?? {};
+        const id = Number(rec.posting_id);
+        const v = Number(rec.version);
+        onChange(table, table === 'user_jobs' && Number.isFinite(id)
+          ? { postingId: id, ...(Number.isFinite(v) && (payload as { new?: unknown }).new ? { version: v } : {}) } : undefined);
+      });
     }
     ch.subscribe();
-    return () => {
-      void this.sb.removeChannel(ch);
-    };
+    return () => { void this.sb.removeChannel(ch); };
+  }
+}
+
+/** `aal` claim of the access token, read locally (no network). */
+export function jwtAal(token: string | undefined): 'aal1' | 'aal2' {
+  try {
+    const part = token?.split('.')[1] ?? '';
+    const json = atob(part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '='));
+    return (JSON.parse(json) as { aal?: string }).aal === 'aal2' ? 'aal2' : 'aal1';
+  } catch {
+    return 'aal1';
   }
 }
 
 export class SupabaseAuth implements AuthApi {
   constructor(private readonly sb: SupabaseClient) {}
 
+  /** Local reads only for a verified session (aal2 implies a TOTP factor), so the installed app opens offline. */
   async session() {
     const { data, error } = await this.sb.auth.getSession();
     if (error) fail(error);
     const s = data.session;
     if (!s) return null;
-    const [{ data: lvl }, { data: factors }] = await Promise.all([
-      this.sb.auth.mfa.getAuthenticatorAssuranceLevel(),
-      this.sb.auth.mfa.listFactors(),
-    ]);
-    return {
-      email: s.user.email ?? '',
-      aal: lvl?.currentLevel === 'aal2' ? ('aal2' as const) : ('aal1' as const),
-      hasTotp: (factors?.totp ?? []).length > 0,
-    };
+    const aal = jwtAal(s.access_token);
+    if (aal === 'aal2') return { email: s.user.email ?? '', aal, hasTotp: true };
+    const { data: factors } = await this.sb.auth.mfa.listFactors();
+    return { email: s.user.email ?? '', aal, hasTotp: (factors?.totp ?? []).length > 0 };
   }
 
   async signIn(email: string, password: string): Promise<void> {
@@ -149,7 +218,7 @@ export class SupabaseAuth implements AuthApi {
   }
 
   onChange(cb: () => void): () => void {
-    const { data } = this.sb.auth.onAuthStateChange(() => void setTimeout(cb, 0)) // never call supabase inside its own callback;
+    const { data } = this.sb.auth.onAuthStateChange(() => void setTimeout(cb, 0)); // never call supabase inside its own callback
     return () => data.subscription.unsubscribe();
   }
 }

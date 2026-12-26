@@ -1,0 +1,161 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { describe, expect, it } from 'vitest';
+import { LEAN_FIELDS } from './api';
+import { ApiError } from './errors';
+import { jwtAal, SupabaseApi, SupabaseAuth } from './supabase';
+
+type Op = [string, unknown[]];
+type Result = { data?: unknown; error?: { message: string; code?: string } | null; count?: number | null };
+
+/** A chainable stand-in for the PostgREST builder: records every call, answers from a queue per table. */
+function stub(queues: Record<string, Result[]> = {}) {
+  const log: { table: string; ops: Op[] }[] = [];
+  const rpcs: [string, unknown][] = [];
+  const channels: { topic: string; tables: string[]; callbacks: Record<string, (p: unknown) => void>; subscribed: boolean }[] = [];
+  const removed: string[] = [];
+  const sb = {
+    from(table: string) {
+      const entry = { table, ops: [] as Op[] };
+      log.push(entry);
+      const b: unknown = new Proxy({}, {
+        get: (_t, name: string) => {
+          if (name === 'then') return (res: (v: Result) => unknown) => res(queues[table]?.shift() ?? { data: [], error: null });
+          return (...args: unknown[]) => { entry.ops.push([name, args]); return b; };
+        },
+      });
+      return b;
+    },
+    rpc(name: string, args: unknown) { rpcs.push([name, args]); return Promise.resolve(queues.rpc?.shift() ?? { data: 'ok', error: null }); },
+    channel(topic: string) {
+      const ch = { topic, tables: [] as string[], callbacks: {} as Record<string, (p: unknown) => void>, subscribed: false };
+      channels.push(ch);
+      const api = {
+        on(_t: string, filter: { table: string }, cb: (p: unknown) => void) { ch.tables.push(filter.table); ch.callbacks[filter.table] = cb; return api; },
+        subscribe() { ch.subscribed = true; return api; },
+      };
+      return api;
+    },
+    removeChannel(c: unknown) { removed.push(channels.find((x) => (c as { on?: unknown }).on !== undefined && x)?.topic ?? ''); return Promise.resolve('ok'); },
+  };
+  return { sb: sb as unknown as SupabaseClient, log, rpcs, channels, removed };
+}
+const ops = (e: { ops: Op[] }, name: string) => e.ops.filter(([n]) => n === name).map(([, a]) => a);
+const rows = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ posting_id: from + i, job_key: `k${from + i}` }));
+
+describe('SupabaseApi', () => {
+  it('lists lean columns only, active rows, section filter, one request with a limit', async () => {
+    const s = stub({ jobs_board: [{ data: rows(1, 3), error: null }] });
+    const out = await new SupabaseApi(s.sb).listJobs({ sections: ['hot', 'needs'], limit: 300 });
+    expect(out.map((r) => r.posting_id)).toEqual([1, 2, 3]);
+    expect(out[0]!.fit_notes).toBe(''); // filled with the empty value, never fetched
+    const e = s.log[0]!;
+    expect(ops(e, 'select')[0]![0]).toBe(LEAN_FIELDS.join(','));
+    expect(ops(e, 'select')[0]![0]).not.toMatch(/fit_notes|must_haves|apply_notes|my_notes/);
+    expect(ops(e, 'in')).toEqual([['section', ['hot', 'needs']]]);
+    expect(ops(e, 'eq')).toEqual([['archived', false]]);
+    expect(ops(e, 'limit')).toEqual([[300]]);
+    expect(s.log).toHaveLength(1);
+  });
+
+  it('pages by posting_id keyset and checks the total', async () => {
+    const s = stub({ jobs_board: [{ data: rows(1, 1000), count: 1200, error: null }, { data: rows(1001, 200), error: null }] });
+    const out = await new SupabaseApi(s.sb).listJobs({ includeArchived: true });
+    expect(out).toHaveLength(1200);
+    expect(s.log).toHaveLength(2);
+    expect(ops(s.log[1]!, 'gt')).toEqual([['posting_id', 1000]]);
+    expect(ops(s.log[0]!, 'eq')).toEqual([]); // archived included
+  });
+
+  it('fails clearly when a short page is not the last', async () => {
+    const s = stub({ jobs_board: [{ data: rows(1, 600), count: 1500, error: null }, { data: [], error: null }] });
+    await expect(new SupabaseApi(s.sb).listJobs()).rejects.toMatchObject({ code: 'short_page' });
+  });
+
+  it('maps every action to its RPC and surfaces the SQLSTATE', async () => {
+    const s = stub({ rpc: [{ data: 'applied' }, { data: 'skip' }, { data: 'manual' }, { data: 'ready' }, { data: 'ready' }, { error: { message: 'nope', code: '55000' } }] });
+    const api = new SupabaseApi(s.sb);
+    for (const a of ['applied', 'skip', 'manual', 'ready', 'undo'] as const) await api.act('k', a);
+    expect(s.rpcs.map(([n]) => n)).toEqual(['mark_applied', 'mark_not_interested', 'mark_manual_only', 'back_to_ready', 'undo_last']);
+    expect(s.rpcs[0]![1]).toEqual({ p_job_key: 'k' });
+    await expect(api.act('k', 'applied')).rejects.toEqual(expect.objectContaining({ code: '55000' }));
+  });
+
+  it('fetches one full row, rows by id and head counts', async () => {
+    const s = stub({ jobs_board: [{ data: { posting_id: 5, job_key: 'k5', fit_notes: 'x' } }] });
+    const api = new SupabaseApi(s.sb);
+    expect((await api.getJob('k5'))!.fit_notes).toBe('x');
+    expect(ops(s.log[0]!, 'select')[0]).toEqual(['*']);
+    await api.jobsByPostingIds([1, 2]);
+    expect(ops(s.log[1]!, 'in')).toEqual([['posting_id', [1, 2]]]);
+    const c = await api.countJobs();
+    expect(Object.keys(c)).toHaveLength(9);
+    expect(s.log.slice(2).every((e) => ops(e, 'select')[0]![1] && (ops(e, 'select')[0]![1] as { head: boolean }).head)).toBe(true);
+  });
+
+  it('uses a unique channel per subscribe, listens to the three tables, and removes it on unsubscribe', () => {
+    const s = stub();
+    const api = new SupabaseApi(s.sb);
+    const seen: unknown[] = [];
+    const off1 = api.subscribe((t, i) => seen.push([t, i]));
+    const off2 = api.subscribe(() => {});
+    expect(new Set(s.channels.map((c) => c.topic)).size).toBe(2);
+    expect(s.channels[0]!.tables).toEqual(['user_jobs', 'questions', 'runs']);
+    expect(s.channels.every((c) => c.subscribed)).toBe(true);
+    s.channels[0]!.callbacks.user_jobs!({ new: { posting_id: 7, version: 3 } });
+    s.channels[0]!.callbacks.user_jobs!({ old: { posting_id: 8 } });
+    s.channels[0]!.callbacks.runs!({ new: { id: 1 } });
+    expect(seen).toEqual([['user_jobs', { postingId: 7, version: 3 }], ['user_jobs', { postingId: 8 }], ['runs', undefined]]);
+    off1(); off2();
+    expect(s.removed).toHaveLength(2);
+  });
+});
+
+function authStub(opts: { token?: string; factors?: { totp: { id: string }[]; all: { id: string; factor_type: string; status: string }[] } }) {
+  const calls: string[] = [];
+  const sb = {
+    auth: {
+      getSession: async () => ({ data: { session: opts.token === undefined ? null : { access_token: opts.token, user: { email: 'me@x.io' } } }, error: null }),
+      signOut: async () => ({ error: null }),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+      mfa: {
+        listFactors: async () => { calls.push('listFactors'); return { data: opts.factors ?? { totp: [], all: [] }, error: null }; },
+        unenroll: async (a: { factorId: string }) => { calls.push(`unenroll:${a.factorId}`); return { error: null }; },
+        enroll: async () => { calls.push('enroll'); return { data: { id: 'f2', totp: { qr_code: 'data:image/svg+xml;utf-8,<svg/>', secret: 'S' } }, error: null }; },
+        challengeAndVerify: async (a: { factorId: string; code: string }) => { calls.push(`verify:${a.factorId}:${a.code}`); return { error: null }; },
+      },
+    },
+  };
+  return { sb: sb as unknown as SupabaseClient, calls };
+}
+const jwt = (aal: string) => `h.${btoa(JSON.stringify({ aal })).replace(/=/g, '')}.s`;
+
+describe('SupabaseAuth', () => {
+  it('reads aal from the token and makes no network call for a verified session', async () => {
+    expect(jwtAal(jwt('aal2'))).toBe('aal2');
+    expect(jwtAal('garbage')).toBe('aal1');
+    const a = authStub({ token: jwt('aal2') });
+    expect(await new SupabaseAuth(a.sb).session()).toEqual({ email: 'me@x.io', aal: 'aal2', hasTotp: true });
+    expect(a.calls).toEqual([]);
+  });
+
+  it('looks up factors only for an unverified session; null without a session', async () => {
+    const a = authStub({ token: jwt('aal1'), factors: { totp: [{ id: 'f1' }], all: [] } });
+    expect(await new SupabaseAuth(a.sb).session()).toEqual({ email: 'me@x.io', aal: 'aal1', hasTotp: true });
+    expect(a.calls).toEqual(['listFactors']);
+    expect(await new SupabaseAuth(authStub({}).sb).session()).toBeNull();
+  });
+
+  it('verifies against the verified factor when no id is given, and refuses when there is none', async () => {
+    const a = authStub({ factors: { totp: [{ id: 'f1' }], all: [] } });
+    await new SupabaseAuth(a.sb).verifyTotp('', '123456');
+    expect(a.calls).toContain('verify:f1:123456');
+    await expect(new SupabaseAuth(authStub({}).sb).verifyTotp('', '1')).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('clears abandoned unverified factors before enrolling', async () => {
+    const a = authStub({ factors: { totp: [], all: [{ id: 'old', factor_type: 'totp', status: 'unverified' }, { id: 'ok', factor_type: 'totp', status: 'verified' }] } });
+    const e = await new SupabaseAuth(a.sb).enrollTotp();
+    expect(a.calls).toEqual(['listFactors', 'unenroll:old', 'enroll']);
+    expect(e).toEqual({ factorId: 'f2', qrSvg: 'data:image/svg+xml;utf-8,<svg/>', secret: 'S' });
+  });
+});

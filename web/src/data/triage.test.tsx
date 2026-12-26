@@ -1,18 +1,19 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ToastProvider } from '../ui/Toast';
 import { BackendContext } from './backend';
 import { FakeApi, FakeAuth } from './fake';
-import { useTriage } from './triage';
+import { resetUndoState, useTriage } from './triage';
 
 function Harness({ jobKey }: { jobKey: string }) {
-  const { run } = useTriage();
-  return <><button onClick={() => void run(jobKey, 'skip', 'Acme')}>skip</button><button onClick={() => void run(jobKey, 'applied')}>apply</button></>;
+  const { run, canUndo } = useTriage();
+  return <><output aria-label="undoable">{[jobKey, 'other-job'].filter(canUndo).join(',')}</output><button onClick={() => void run(jobKey, 'skip', 'Acme')}>skip</button><button onClick={() => void run(jobKey, 'applied')}>apply</button></>;
 }
 
 describe('useTriage', () => {
+  beforeEach(() => resetUndoState());
   it('toasts with Undo that restores the row, and toasts the error when refused', async () => {
     const data = new FakeApi();
     const key = (await data.listJobs({ sections: ['ready'] }))[0]!.job_key;
@@ -23,6 +24,8 @@ describe('useTriage', () => {
     );
     await userEvent.click(screen.getByText('skip'));
     expect(await screen.findByText('Acme: Marked not interested')).toBeInTheDocument();
+    expect(screen.getByLabelText('undoable')).toHaveTextContent(key); // only the job acted on, not any other
+    expect(screen.getByLabelText('undoable')).not.toHaveTextContent('other-job');
     await userEvent.click(screen.getByText('apply')); // skip -> applied is not allowed
     expect(await screen.findByRole('alert')).toHaveTextContent(/only ready, manual/);
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));

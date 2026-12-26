@@ -120,3 +120,19 @@ def test_main_returns_1_on_error(repo, capsys):
     work, _ = repo
     g(work, "checkout", "-b", "feature")
     assert release_web.main(["--repo", str(work), "--dry-run"]) == 1
+
+
+def test_fetches_release_pushed_from_another_clone(repo, tmp_path):
+    work, origin = repo
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", str(origin), str(other)], check=True, capture_output=True)
+    g(other, "config", "user.email", "a@b.c")
+    g(other, "config", "user.name", "x")
+    base = g(work, "rev-parse", "HEAD")
+    g(other, "push", "origin", "HEAD:refs/heads/release")
+    (work / "web" / "y.txt").write_text("y")
+    g(work, "add", "-A")
+    g(work, "commit", "-m", "next")
+    g(work, "push", "origin", "main")
+    assert release_web.release(work, npm=Npm()) == 0
+    assert remote(origin, "release") == g(work, "rev-parse", "HEAD") != base

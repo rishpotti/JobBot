@@ -1,17 +1,12 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { UseQueryResult } from '@tanstack/react-query';
 import type { JobRow } from '../data/api';
 import { errorMessage } from '../data/errors';
-import { useJobs } from '../data/queries';
+import { useJob } from '../data/queries';
 import { Badge, cn, ErrorState, Spinner, StatusPill } from '../ui';
 import { age } from './format';
 import { JobDrawer } from './JobDrawer';
-
-/** All jobs including archived, in one cache entry; screens filter client-side. */
-export function useAllJobs() {
-  return useJobs({ includeArchived: true });
-}
 
 export function Page({ title, children, actions }: { title: string; children: ReactNode; actions?: ReactNode }) {
   return (
@@ -74,7 +69,10 @@ export function useDrawerParam() {
   return { jobKey: params.get('job'), open, close };
 }
 
-export function DrawerHost({ jobs, jobKey, onClose }: { jobs: JobRow[] | undefined; jobKey: string | null; onClose: () => void }) {
-  const job = jobKey ? jobs?.find((j) => j.job_key === jobKey) : undefined;
-  return <JobDrawer job={job ?? null} loading={!!jobKey && !jobs} onClose={onClose} />;
+/** Opens the drawer for `?job=`: the one full row is fetched when it opens (lists carry only the lean columns). */
+export function DrawerHost({ jobKey, onClose }: { jobKey: string | null; onClose: () => void }) {
+  const q = useJob(jobKey);
+  const missing = !!jobKey && q.isSuccess && q.data === null;
+  useEffect(() => { if (missing) onClose(); }, [missing, onClose]);
+  return <JobDrawer job={q.data ?? null} loading={!!jobKey && (q.isPending || q.isError)} onClose={onClose} />;
 }

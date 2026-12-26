@@ -21,19 +21,19 @@ function setup(latencyMs = 0) {
 describe('useAct', () => {
   it('updates the row at once, then settles on the server value', async () => {
     const { wrapper } = setup(300);
-    const { result } = renderHook(() => ({ jobs: useJobs(), act: useAct() }), { wrapper });
+    const { result } = renderHook(() => ({ jobs: useJobs({ includeArchived: true }), act: useAct() }), { wrapper });
     await waitFor(() => expect(result.current.jobs.data).toBeDefined());
     const target = result.current.jobs.data!.find((j) => j.section === 'ready')!;
     act(() => result.current.act.mutate({ jobKey: target.job_key, action: 'skip' }));
     await waitFor(() => expect(result.current.jobs.data!.find((j) => j.job_key === target.job_key)!.status).toBe('skip'));
     expect(result.current.act.isPending).toBe(true); // visible before the server answered
     await waitFor(() => expect(result.current.act.isSuccess).toBe(true));
-    await waitFor(() => expect(result.current.jobs.data!.find((j) => j.job_key === target.job_key)!.fit_notes).toContain('not interested'));
+    await waitFor(() => expect(result.current.jobs.data!.find((j) => j.job_key === target.job_key)!.status).toBe('skip'));
   });
 
   it('rolls back when the server refuses', async () => {
     const { data, wrapper } = setup(300);
-    const { result } = renderHook(() => ({ jobs: useJobs(), act: useAct() }), { wrapper });
+    const { result } = renderHook(() => ({ jobs: useJobs({ includeArchived: true }), act: useAct() }), { wrapper });
     await waitFor(() => expect(result.current.jobs.data).toBeDefined());
     const target = result.current.jobs.data!.find((j) => j.section === 'ready')!;
     data.failNext = new ApiError('row is changed', '55000');

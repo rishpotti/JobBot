@@ -2,6 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useQueryClient } from '@tanstack/react-query';
 import type { AuthApi } from '../data/api';
 import { useBackend } from '../data/backend';
+import { errorMessage } from '../data/errors';
+import { useToast } from '../ui/Toast';
 
 export type SessionInfo = { email: string; aal: 'aal1' | 'aal2'; hasTotp: boolean } | null;
 export type AuthState =
@@ -23,6 +25,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
   const [state, setState] = useState<AuthState>({ status: 'loading' });
   const last = useRef('');
+  const toast = useToast();
 
   const refresh = useCallback(async () => {
     let next: AuthState;
@@ -44,9 +47,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [auth, refresh]);
 
   const signOut = useCallback(async (scope: 'local' | 'global') => {
-    await auth.signOut(scope);
+    try {
+      await auth.signOut(scope);
+    } catch (e) {
+      if (scope === 'global') {
+        // The server could not be reached: still end this device's session.
+        try {
+          await auth.signOut('local');
+          toast.show({ tone: 'error', durationMs: 12_000,
+            message: `Signed out here, but signing out everywhere may not have reached your other devices (${errorMessage(e)}). Try again when online.` });
+        } catch (e2) {
+          toast.show({ tone: 'error', message: `Sign out failed: ${errorMessage(e2)}` });
+        }
+      } else {
+        toast.show({ tone: 'error', message: `Sign out failed: ${errorMessage(e)}` });
+      }
+    }
     await refresh();
-  }, [auth, refresh]);
+  }, [auth, refresh, toast]);
 
   const value = useMemo(() => ({ state, auth, refresh, signOut }), [state, auth, refresh, signOut]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

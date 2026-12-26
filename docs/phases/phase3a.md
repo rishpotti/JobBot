@@ -90,6 +90,9 @@ export interface AuthApi {
 }
 ```
 
+Amended in review round 1 (egress, P3A-R1-02/03): `DataApi` also has `jobsByPostingIds`, `getJob`, `countJobs` and a
+`JobsQuery` (lean list columns, active rows by default), and `subscribe` passes the changed ids; see `web/src/data/api.ts`.
+
 Two implementations: `SupabaseApi`/`SupabaseAuth` (supabase-js v2; `act` calls the five RPCs; `subscribe` uses one
 Realtime channel with `postgres_changes` on the three tables) and `FakeApi`/`FakeAuth` (in-memory, seeded with
 realistic sample rows, same semantics incl. errors; used by unit tests, Playwright and `npm run demo`). The app picks

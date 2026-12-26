@@ -5,18 +5,23 @@ import { Loaded, Page } from './parts';
 
 const STALE_H = 36;
 
+/** The scraper logs comma lists of ats/boards/lists/digest (digest is not a scrape); rating logs rate..., contacts contacts.... */
+export function isScrapeMode(mode: string): boolean {
+  return mode.split(',').some((m) => ['ats', 'boards', 'lists'].includes(m.trim()));
+}
+
 export function Health() {
   const q = useRuns(50);
   return (
     <Page title="Health">
       <Loaded q={q}>{(runs) => {
-        const lastScrape = runs.find((r) => r.mode === 'scrape');
+        const lastScrape = runs.find((r) => isScrapeMode(r.mode));
         const hours = lastScrape ? (nowMs() - Date.parse(lastScrape.run_at)) / 3_600_000 : Infinity;
         const errors = runs.filter((r) => r.status === 'error');
         return (
           <>
             <Card>
-              <p className="text-mut">Last scraper run</p>
+              <p className="text-mut">Last scraper run{lastScrape ? ` (${lastScrape.mode})` : ''}</p>
               {lastScrape ? (
                 <p className="text-lg font-semibold">
                   {age(lastScrape.run_at)} ago{' '}

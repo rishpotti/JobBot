@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import type { QuestionRow } from '../data/api';
 import { errorMessage } from '../data/errors';
-import { useAnswer, useQuestions } from '../data/queries';
+import { useAnswer, useJobs, useQuestions } from '../data/queries';
 import { INPUT } from '../auth/AuthLayout';
 import { Button, Card, EmptyState, useToast } from '../ui';
 import { useJobActions } from './actions';
 import { age } from './format';
-import { DrawerHost, Loaded, Page, useAllJobs, useDrawerParam } from './parts';
+import { DrawerHost, Loaded, Page, useDrawerParam } from './parts';
 
 function QuestionCard({ q }: { q: QuestionRow }) {
   const [text, setText] = useState('');
@@ -46,7 +46,7 @@ function QuestionCard({ q }: { q: QuestionRow }) {
 
 export function Inbox() {
   const qs = useQuestions({ openOnly: true });
-  const jobs = useAllJobs();
+  const jobs = useJobs({ sections: ['needs'] });
   const drawer = useDrawerParam();
   const { act } = useJobActions();
   const blocked = (jobs.data ?? []).filter((j) => j.section === 'needs' && !j.archived);
@@ -83,7 +83,7 @@ export function Inbox() {
           )}
         </Loaded>
       </section>
-      <DrawerHost jobs={jobs.data} jobKey={drawer.jobKey} onClose={drawer.close} />
+      <DrawerHost jobKey={drawer.jobKey} onClose={drawer.close} />
     </Page>
   );
 }

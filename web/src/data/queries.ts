@@ -1,11 +1,27 @@
 import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import type { JobAction, JobRow, QuestionRow, Section } from './api';
+import { toLean, type DataApi, type JobAction, type JobRow, type JobsQuery, type QuestionRow, type Section } from './api';
 import { useBackend } from './backend';
+
+const MIN = 60_000;
+/** Realtime events are collected for this long, then the changed rows are fetched in one request. */
+export const REALTIME_DEBOUNCE_MS = 1000;
+/** A burst with more changed rows than this refetches the lean lists once instead of fetching by id. */
+export const BURST_THRESHOLD = 200;
+const COUNTS_DELAY_MS = 15_000;
+
+type NormQuery = { sections: Section[] | null; includeArchived: boolean; archivedOnly: boolean; limit: number | null; orderBy: string | null };
+const norm = (q: JobsQuery = {}): NormQuery => ({
+  sections: q.sections?.length ? q.sections : null, includeArchived: !!q.includeArchived, archivedOnly: !!q.archivedOnly,
+  limit: q.limit ?? null, orderBy: q.orderBy ?? null,
+});
 
 export const keys = {
   jobs: ['jobs'] as const,
-  jobsList: (sections?: Section[], includeArchived?: boolean) => ['jobs', { sections: sections ?? null, includeArchived: !!includeArchived }] as const,
+  jobsList: (q?: JobsQuery) => ['jobs', norm(q)] as const,
+  job: (jobKey: string) => ['job', jobKey] as const,
+  jobAny: ['job'] as const,
+  counts: ['job-counts'] as const,
   description: (id: number) => ['description', id] as const,
   questions: ['questions'] as const,
   questionsList: (openOnly?: boolean) => ['questions', { openOnly: !!openOnly }] as const,
@@ -13,9 +29,30 @@ export const keys = {
   runsList: (limit?: number) => ['runs', { limit: limit ?? 50 }] as const,
 };
 
-export function useJobs(opts: { sections?: Section[]; includeArchived?: boolean } = {}) {
+/** Lists change only through Realtime and our own actions, so they are not refetched on focus or soon after. */
+const LIST_OPTS = { staleTime: 5 * MIN, refetchOnWindowFocus: false } as const;
+
+export function useJobs(opts: JobsQuery = {}) {
   const { data } = useBackend();
-  return useQuery({ queryKey: keys.jobsList(opts.sections, opts.includeArchived), queryFn: () => data.listJobs(opts) });
+  return useQuery({ queryKey: keys.jobsList(opts), queryFn: () => data.listJobs(opts), ...LIST_OPTS });
+}
+
+/** Active rows per section (head counts: no row data). */
+export function useJobCounts() {
+  const { data } = useBackend();
+  return useQuery({ queryKey: keys.counts, queryFn: () => data.countJobs(), ...LIST_OPTS });
+}
+
+/** The one full row (every column), for the drawer. */
+export function useJob(jobKey: string | null) {
+  const { data } = useBackend();
+  return useQuery({
+    queryKey: keys.job(jobKey ?? ''),
+    queryFn: () => data.getJob(jobKey as string),
+    enabled: !!jobKey,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
 }
 
 export function useJobDescription(postingId: number | null) {
@@ -38,6 +75,81 @@ export function useRuns(limit?: number) {
   return useQuery({ queryKey: keys.runsList(limit), queryFn: () => data.listRuns(limit) });
 }
 
+// ── cache patching: one changed row touches only the lists it belongs to ─────────────────────────────────────────
+
+function belongs(row: JobRow, q: NormQuery): boolean {
+  if (q.sections && !q.sections.includes(row.section)) return false;
+  return row.archived ? q.includeArchived || q.archivedOnly : !q.archivedOnly;
+}
+
+type ListEntry = [readonly unknown[], JobRow[] | undefined];
+const lists = (qc: QueryClient) => qc.getQueriesData<JobRow[]>({ queryKey: keys.jobs }) as ListEntry[];
+
+/** Replace/insert `rows` in every cached list they belong to, drop them from lists they no longer belong to, and
+ *  drop `gone` posting ids everywhere. Lean rows only: other columns stay as the list had them. */
+export function patchJobs(qc: QueryClient, rows: JobRow[], gone: number[] = []) {
+  const seen = seenVersions(qc);
+  for (const r of rows) seen.set(r.posting_id, Math.max(seen.get(r.posting_id) ?? -1, r.version));
+  const byId = new Map(rows.map((r) => [r.posting_id, r]));
+  const goneSet = new Set(gone);
+  for (const [key, list] of lists(qc)) {
+    if (!list) continue;
+    const q = key[1] as NormQuery;
+    const pending = new Map(byId);
+    const out: JobRow[] = [];
+    let changed = false;
+    for (const r of list) {
+      const nr = pending.get(r.posting_id);
+      if (goneSet.has(r.posting_id)) { changed = true; continue; }
+      if (!nr) { out.push(r); continue; }
+      pending.delete(r.posting_id);
+      changed = true;
+      if (belongs(nr, q)) out.push(nr);
+    }
+    for (const nr of pending.values()) if (belongs(nr, q)) { out.push(nr); changed = true; }
+    if (changed) qc.setQueryData(key, out);
+  }
+}
+
+// Highest version seen per row, also for rows that left every cached list (so our own action's echo is recognised).
+const seenByClient = new WeakMap<QueryClient, Map<number, number>>();
+function seenVersions(qc: QueryClient): Map<number, number> {
+  let m = seenByClient.get(qc);
+  if (!m) { m = new Map(); seenByClient.set(qc, m); }
+  return m;
+}
+
+function cachedVersion(qc: QueryClient, postingId: number): number {
+  const seen = seenVersions(qc).get(postingId) ?? -1;
+  for (const [, list] of lists(qc)) {
+    const r = list?.find((x) => x.posting_id === postingId);
+    if (r) return Math.max(r.version, seen);
+  }
+  return seen;
+}
+
+let countsTimer: ReturnType<typeof setTimeout> | undefined;
+/** Section counts change with every action; refresh them at most once per COUNTS_DELAY_MS (head requests, tiny). */
+function countsSoon(qc: QueryClient, delay = COUNTS_DELAY_MS) {
+  if (countsTimer) clearTimeout(countsTimer);
+  countsTimer = setTimeout(() => void qc.invalidateQueries({ queryKey: keys.counts }), delay);
+}
+
+/** After our own action: fetch just that row in full, patch the lists, refresh the open drawer's copy. */
+async function refreshRow(qc: QueryClient, data: DataApi, jobKey: string) {
+  try {
+    const full = await data.getJob(jobKey);
+    if (!full) return;
+    qc.setQueryData(keys.job(jobKey), full);
+    patchJobs(qc, [toLean(full)]);
+  } catch {
+    void qc.invalidateQueries({ queryKey: keys.jobs });
+  }
+  countsSoon(qc);
+}
+
+// ── optimistic action ────────────────────────────────────────────────────────────────────────────────────────────
+
 /** Status/section a row shows right after an action, before the server answers (undo has no local guess). */
 export function optimisticPatch(row: JobRow, action: JobAction): Partial<JobRow> | null {
   switch (action) {
@@ -49,13 +161,34 @@ export function optimisticPatch(row: JobRow, action: JobAction): Partial<JobRow>
   }
 }
 
-type Snapshot = [readonly unknown[], unknown][];
+interface Held { key: readonly unknown[]; index: number; row: JobRow }
 
-function rollback(qc: QueryClient, snap: Snapshot | undefined) {
-  for (const [key, value] of snap ?? []) qc.setQueryData(key, value);
+function findRows(qc: QueryClient, jobKey: string): Held[] {
+  const out: Held[] = [];
+  for (const [key, list] of lists(qc)) {
+    const index = list?.findIndex((r) => r.job_key === jobKey) ?? -1;
+    if (list && index >= 0) out.push({ key, index, row: list[index] as JobRow });
+  }
+  return out;
 }
 
-/** Runs an action with an optimistic update (rows keep their position until the refetch) and rolls back on error. */
+/** Put back only this one row: where it was before, and out of lists it only joined optimistically. */
+function restoreRow(qc: QueryClient, postingId: number, held: Held[]) {
+  const heldKeys = new Set(held.map((h) => JSON.stringify(h.key)));
+  for (const [key, list] of lists(qc)) {
+    if (!list) continue;
+    const h = held.find((x) => JSON.stringify(x.key) === JSON.stringify(key));
+    const rest = list.filter((r) => r.posting_id !== postingId);
+    if (h) {
+      const at = Math.min(h.index, rest.length);
+      qc.setQueryData(key, [...rest.slice(0, at), h.row, ...rest.slice(at)]);
+    } else if (!heldKeys.has(JSON.stringify(key)) && rest.length !== list.length) {
+      qc.setQueryData(key, rest);
+    }
+  }
+}
+
+/** Optimistic update of the one row, then the RPC; a refusal restores that row only, success refreshes that row only. */
 export function useAct() {
   const { data } = useBackend();
   const qc = useQueryClient();
@@ -63,18 +196,14 @@ export function useAct() {
     mutationFn: ({ jobKey, action }: { jobKey: string; action: JobAction }) => data.act(jobKey, action),
     onMutate: async ({ jobKey, action }) => {
       await qc.cancelQueries({ queryKey: keys.jobs });
-      const snap: Snapshot = qc.getQueriesData<JobRow[]>({ queryKey: keys.jobs });
-      for (const [key, rows] of snap as [readonly unknown[], JobRow[] | undefined][]) {
-        if (!rows) continue;
-        qc.setQueryData<JobRow[]>(key, rows.map((r) => {
-          const patch = r.job_key === jobKey ? optimisticPatch(r, action) : null;
-          return patch ? { ...r, ...patch } : r;
-        }));
-      }
-      return { snap };
+      const held = findRows(qc, jobKey);
+      const first = held[0]?.row;
+      const patch = first ? optimisticPatch(first, action) : null;
+      if (first && patch) patchJobs(qc, [{ ...first, ...patch }]);
+      return { held, postingId: first?.posting_id ?? null };
     },
-    onError: (_e, _v, ctx) => rollback(qc, ctx?.snap),
-    onSettled: () => qc.invalidateQueries({ queryKey: keys.jobs }),
+    onError: (_e, _v, ctx) => { if (ctx && ctx.postingId !== null) restoreRow(qc, ctx.postingId, ctx.held); },
+    onSuccess: (_status, { jobKey }) => { void refreshRow(qc, data, jobKey); },
   });
 }
 
@@ -86,9 +215,9 @@ export function useAnswer() {
     mutationFn: ({ id, answer }: { id: number; answer: string }) => data.answerQuestion(id, answer),
     onMutate: async ({ id, answer }) => {
       await qc.cancelQueries({ queryKey: keys.questions });
-      const snap: Snapshot = qc.getQueriesData<QuestionRow[]>({ queryKey: keys.questions });
+      const snap = qc.getQueriesData<QuestionRow[]>({ queryKey: keys.questions });
       const now = new Date().toISOString();
-      for (const [key, rows] of snap as [readonly unknown[], QuestionRow[] | undefined][]) {
+      for (const [key, rows] of snap) {
         if (!rows) continue;
         const open = (key[1] as { openOnly?: boolean } | undefined)?.openOnly;
         qc.setQueryData<QuestionRow[]>(key, open
@@ -97,17 +226,70 @@ export function useAnswer() {
       }
       return { snap };
     },
-    onError: (_e, _v, ctx) => rollback(qc, ctx?.snap),
+    onError: (_e, _v, ctx) => { for (const [key, value] of ctx?.snap ?? []) qc.setQueryData(key, value); },
     onSettled: () => qc.invalidateQueries({ queryKey: keys.questions }),
   });
 }
 
-/** One Realtime subscription for the signed-in app: a change event invalidates the matching queries. */
-export function useRealtimeInvalidation() {
+// ── Realtime ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** One subscription for the signed-in app. Row events are collected (REALTIME_DEBOUNCE_MS), then only the changed rows
+ *  are fetched (lean) and patched into the cache; a burst above BURST_THRESHOLD refetches the lean lists once. */
+export function useRealtimeSync() {
   const { data } = useBackend();
   const qc = useQueryClient();
   useEffect(() => {
-    const byTable = { user_jobs: keys.jobs, questions: keys.questions, runs: keys.runs } as const;
-    return data.subscribe((table) => void qc.invalidateQueries({ queryKey: byTable[table] }));
+    const pending = new Map<number, number | undefined>();
+    let overflow = false;
+    let jobsTimer: ReturnType<typeof setTimeout> | undefined;
+    const small = new Map<string, ReturnType<typeof setTimeout>>();
+    let alive = true;
+
+    const flush = async () => {
+      jobsTimer = undefined;
+      const entries = [...pending];
+      pending.clear();
+      const over = overflow || entries.length > BURST_THRESHOLD;
+      overflow = false;
+      if (over) {
+        void qc.invalidateQueries({ queryKey: keys.jobs });
+        void qc.invalidateQueries({ queryKey: keys.jobAny, refetchType: 'active' });
+        countsSoon(qc, 0);
+        return;
+      }
+      const ids = entries.filter(([id, v]) => v === undefined || cachedVersion(qc, id) < v).map(([id]) => id);
+      if (ids.length) {
+        try {
+          const rows = await data.jobsByPostingIds(ids);
+          if (!alive) return;
+          const found = new Set(rows.map((r) => r.posting_id));
+          patchJobs(qc, rows, ids.filter((id) => !found.has(id)));
+          void qc.invalidateQueries({ queryKey: keys.jobAny, refetchType: 'active' });
+        } catch {
+          void qc.invalidateQueries({ queryKey: keys.jobs });
+        }
+      }
+      countsSoon(qc);
+    };
+
+    const off = data.subscribe((table, info) => {
+      if (table === 'user_jobs') {
+        if (info?.postingId === undefined) overflow = true;
+        else pending.set(info.postingId, info.version);
+        if (!jobsTimer) jobsTimer = setTimeout(() => void flush(), REALTIME_DEBOUNCE_MS);
+        return;
+      }
+      if (small.has(table)) return;
+      small.set(table, setTimeout(() => {
+        small.delete(table);
+        void qc.invalidateQueries({ queryKey: table === 'questions' ? keys.questions : keys.runs });
+      }, REALTIME_DEBOUNCE_MS));
+    });
+    return () => {
+      alive = false;
+      off();
+      clearTimeout(jobsTimer);
+      for (const t of small.values()) clearTimeout(t);
+    };
   }, [data, qc]);
 }

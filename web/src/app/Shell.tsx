@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { SignOutButton } from '../auth/AuthLayout';
 import { useAuth } from '../auth/AuthProvider';
-import { useQuestions, useRealtimeInvalidation } from '../data/queries';
+import { useQuestions, useRealtimeSync } from '../data/queries';
 import { Button, cn, Count, Dialog } from '../ui';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NAV } from './nav';
@@ -15,7 +15,7 @@ export function Shell() {
   const online = useOnline();
   const [account, setAccount] = useState(false);
   const open = useQuestions({ openOnly: true });
-  useRealtimeInvalidation();
+  useRealtimeSync();
   const email = state.status === 'ready' ? state.session?.email ?? '' : '';
   const inbox = open.data?.length ?? 0;
 

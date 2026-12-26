@@ -1,12 +1,13 @@
 import { useMemo } from 'react';
+import { useJobs } from '../data/queries';
 import { Badge, EmptyState } from '../ui';
 import { dateOnly, nowMs, weekStart } from './format';
-import { DrawerHost, Loaded, Page, useAllJobs, useDrawerParam } from './parts';
+import { DrawerHost, Loaded, Page, useDrawerParam } from './parts';
 
 const WEEKS = 8;
 
 export function Applied() {
-  const q = useAllJobs();
+  const q = useJobs({ sections: ['applied'], includeArchived: true });
   const drawer = useDrawerParam();
   const rows = useMemo(() => (q.data ?? [])
     .filter((j) => j.section === 'applied' || j.status === 'applied')
@@ -56,7 +57,7 @@ export function Applied() {
           )}
         </>
       )}</Loaded>
-      <DrawerHost jobs={q.data} jobKey={drawer.jobKey} onClose={drawer.close} />
+      <DrawerHost jobKey={drawer.jobKey} onClose={drawer.close} />
     </Page>
   );
 }
