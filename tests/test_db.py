@@ -170,3 +170,10 @@ def test_migrate_refuses_a_changed_applied_file(pg_db, envf, monkeypatch, capsys
         conn.execute("update jobbot_private.schema_migrations set checksum = 'stale'")
     assert run("migrate", "--env-file", str(envf)) == 1
     assert "was changed after it was applied" in capsys.readouterr().err
+
+
+def test_file_checksum_ignores_line_endings(tmp_path):
+    a, b = tmp_path / "a.sql", tmp_path / "b.sql"
+    a.write_bytes(b"select 1;\r\nselect 2;\r\n")
+    b.write_bytes(b"select 1;\nselect 2;\n")
+    assert db.file_checksum(a) == db.file_checksum(b)

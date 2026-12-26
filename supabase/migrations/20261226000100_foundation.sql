@@ -1,5 +1,5 @@
 -- Foundation: private schema, roles, every table of plan section 3.1, deny-by-default RLS, answer_question().
--- Plain SQL: runs on Supabase and on plain Postgres 16 + supabase/tests/shim.sql. Does not touch `pending_jobs`.
+-- Plain SQL: runs on Supabase and on plain Postgres 16 + supabase/tests/shim.sql. Its schema-wide revokes also cover `pending_jobs`, which the scraper reaches with the service key, so nothing changes for it.
 -- Phase-2 leftover: postings.search_vector (generated tsvector) and its gin index are added with the Jobs cutover.
 
 -- ── private schema, roles ───────────────────────────────────────────────────────────────────────────────────────

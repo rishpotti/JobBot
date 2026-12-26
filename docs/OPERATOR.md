@@ -106,7 +106,7 @@ append-only). Commands: `python -m scripts.db migrate | setup | setup-scraper | 
 (copies today's records, idempotent, counts + checksum per entity, never changes the source). Env (local `.env`,
 never read by Claude): `JOBBOT_PG_ADMIN_DSN` (postgres role, setup only), `JOBBOT_PG_DSN` (written by `setup`),
 `JOBBOT_SCRAPER_PG_DSN` (phase 2). Switch: user actions in the plan's phase-1 box, `scripts.db setup`,
-`scripts.migrate all` (dry run first), `scripts.db use pg`. Rollback: `scripts.db use sheet` (or per entity); records
+`scripts.migrate all` (dry run first), `scripts.db use pg`, then restart `scripts.dashboard serve` once by hand (its supervisor passes the environment it started with to every restarted child, so a `.env` change is not seen until then; scheduled runs start fresh and pick it up). Rollback: `scripts.db use sheet` (or per entity); records
 written to Postgres meanwhile are not copied back (questions/answers: re-enter in the Sheet). Rotate the agent
 password: run `scripts.db setup` again. Tests: `pg`-marked tests use `JOBBOT_TEST_PG_DSN` (CI service container) or a
 local `pgserver`, never Supabase; `tests/conftest.py` pins `JOBBOT_STORE=sheet` for every test.

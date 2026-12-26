@@ -48,7 +48,7 @@ def test_question_flow_add_answer_bank_requeue(mem, served, tmp_path):  # noqa: 
     (done,) = mem.questions.all()
     assert done.answer == "Yes" and done.copied_to_bank
     assert cell(sh, "needs_human", "status") == "ready"
-    assert [e["action"] for e in mem.events.recent()] == ["bank_sync"]  # not "answer": the store logs that itself
+    assert [e["action"] for e in mem.events.recent()] == ["answer"]  # not both on pg: the dashboard logs it itself
     assert mem.events.last_for("needs_human")["copied"] == 1
     assert q.requeue_answered(sh, False, tmp_path / "work" / "apply") == []  # nothing left to requeue
     assert post(call, {"action": "answer", "job_key": "needs_human", "question": "Willing to relocate?",

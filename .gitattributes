@@ -1,2 +1,3 @@
 *.pdf binary
 *.pkl binary
+*.sql text eol=lf

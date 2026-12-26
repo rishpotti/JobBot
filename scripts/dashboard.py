@@ -1408,10 +1408,10 @@ class DashboardState:
             raise ActionError(409, str(exc)) from exc
         copied = q.bank_sync(self.sh, self.bank_path(), False)
         back = q.requeue_answered(self.sh, False, self.root / "work" / "apply")
-        if backend_for("questions") == "sheet":
+        if not (backend_for("questions") == "pg" and backend_for("events") == "pg"):
             self.log({"action": "answer", "job_key": key, "question": want[:200], "copied": len(copied),
                       "back_to_ready": back})
-        elif copied or back:  # the database function already logged the answer itself
+        elif copied or back:  # questions and events both on pg: the database function already logged the answer
             self.log({"action": "bank_sync", "job_key": key, "copied": len(copied), "back_to_ready": back})
         return {"ok": True, "job_key": key, "back_to_ready": back}
 
