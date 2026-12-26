@@ -111,6 +111,23 @@ written to Postgres meanwhile are not copied back (questions/answers: re-enter i
 password: run `scripts.db setup` again. Tests: `pg`-marked tests use `JOBBOT_TEST_PG_DSN` (CI service container) or a
 local `pgserver`, never Supabase; `tests/conftest.py` pins `JOBBOT_STORE=sheet` for every test.
 
+**Jobs and Archive in Postgres (phase 2)**: with `JOBBOT_STORE_JOBS=pg` (separate from `JOBBOT_STORE`),
+`sinks.sheet.open_sheet()` returns a `HybridSheet` (`jobbot/store/jobs_pg.py`): the Jobs and Archive tabs come from
+`public.postings` + `public.user_jobs` behind the same gspread worksheet calls (cell-for-cell the Sheet's strings;
+Archive = `archived_at` set; rows are never deleted), the other tabs from the Google Sheet. Reads go through a sync
+cache (`work/.pgcache/`, delta by `updated_at`; `JOBBOT_PG_CACHE_DIR=""` disables the disk part) to keep Supabase egress
+low; the Archive view serves empty descriptions. `open_google_sheet()` always opens the real Sheet. In GitHub Actions
+the repository variable `JOBBOT_CLOUD_STORE=pg` switches the scraper's Jobs and Runs to Postgres with the
+`JOBBOT_SCRAPER_PG_DSN` secret (role `jobbot_scraper`: postings, its owner's user_jobs and runs only).
+`python -m scripts.sheet_mirror [--tabs Jobs,Archive]` rewrites the Sheet's tabs from Postgres (nightly
+`sheet_mirror.yml`; refuses unless Jobs are on pg or `--force`).
+Cutover runbook: (1) `scripts.pause on`; nobody uses the dashboard. (2) `scripts.migrate jobs --dry-run`, then
+`scripts.migrate jobs` (counts + checksum). (3) The user sets the Actions variable `JOBBOT_CLOUD_STORE=pg`. (4)
+`scripts.migrate jobs` again (rows the scraper added to the Sheet meanwhile). (5) `scripts.db use pg --entity jobs`;
+restart `scripts.dashboard serve`. (6) `/rate-jobs dry`, `/apply-batch dry`, `scripts.db status`. (7) `scripts.pause
+off`. Rollback: `scripts.sheet_mirror --force --tabs Jobs,Archive` (Postgres → Sheet), unset the Actions variable,
+`scripts.db use sheet --entity jobs`, restart the dashboard.
+
 **Apply sessions** (interactive, need Chrome with the Claude extension connected and the user at hand or on Remote
 Control): `powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 3 [-Ats ashby] [-Job KEY[,KEY]] [-Dry]
 [-Unattended]`. It opens a new terminal running `claude "/apply-batch ..." --model sonnet --chrome --remote-control
