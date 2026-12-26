@@ -1647,6 +1647,31 @@ def add_question(sh, job_key: str, question: str, field_type: str, options: str,
     return True
 
 
+MAX_ANSWER_CHARS = 2000
+
+
+def answer_question(sh, job_key: str, question: str, answer: str, dry_run: bool) -> dict:
+    """Writes the user's answer to an open Questions row (the dashboard's inline answer box). `bank_sync` then copies
+    it to the answer bank and `requeue_answered` moves the job back to ready, as when the answer is typed in the Sheet.
+    LookupError when no such question; ValueError when the answer is empty, too long, or already given."""
+    answer = str(answer or "").strip()
+    if not answer:
+        raise ValueError("the answer is empty")
+    if len(answer) > MAX_ANSWER_CHARS:
+        raise ValueError(f"the answer is longer than {MAX_ANSWER_CHARS} characters")
+    qt = need_tab(sh, "Questions")
+    want = " ".join(str(question or "").split())
+    row = next((r for r in qt.rows if str(r.get("job_key", "")).strip() == job_key
+                and " ".join(str(r.get("question", "")).split()) == want), None)
+    if row is None:
+        raise LookupError(f"no question {want[:60]!r} for {job_key}")
+    if str(row.get("answer", "")).strip():
+        raise ValueError("this question already has an answer (change it in the Sheet)")
+    qt.set(row, "answer", answer)
+    qt.flush(dry_run)
+    return {"job_key": job_key, "question": row["question"], "row": row["_row"]}
+
+
 def bank_sync(sh, bank: Path, dry_run: bool) -> list[str]:
     q = need_tab(sh, "Questions")
     text = bank.read_text(encoding="utf-8") if bank.exists() else ""

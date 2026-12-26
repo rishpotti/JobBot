@@ -19,7 +19,7 @@ These are the tailoring steps of `/rate-jobs` (steps 4-7), for just KEYS. They s
    `python -m scripts.sheet export-tailor-backlog --max 100 --job-key KEYS FORCE DRY` (KEYS separated by spaces). It
    exports only the listed rows that are untailored or have an outdated resume (older than resume_master.yaml,
    supplement.yaml or variants.yaml); with FORCE also listed ready/manual rows whose resume is current (the
-   dashboard's Re-tailor button). Listed rows skip the `min_fit_tailor` floor. A listed row that is `rated` and never tailored
+   dashboard's Build / rebuild resumes button). Listed rows skip the `min_fit_tailor` floor. A listed row that is `rated` and never tailored
    (a dashboard pick) ends as `manual` after step 6, whatever its fit, so apply sessions skip it. If it exports 0 rows, print "nothing to re-tailor" and end with `RETAILOR: ok 0`.
 2. `python -m scripts.rating_tools tailor-plan --only KEYS DRY` (renders the base variants once per day, runs the
    coverage match, writes `work/leftovers.jsonl`).

@@ -68,7 +68,7 @@ def test_sections_and_counts():
     c = dash.section_counts(d)
     assert c == {"hot": 1, "top_fit": 0, "ready": 2, "referral_manual": 2, "needs_you": 2, "applied": 2,
                  "applied_this_week": 1, "expired": 1, "rated_below_line": 1, "outreach": 2,
-                 "rated_backlog_new": 1}
+                 "rated_backlog_new": 1, "ready_other": 1, "manual_other": 2}
     assert [r["job_key"] for r in d["ready"]] == ["1", "2"]  # hot first despite lower priority
     page = dash.render(d)
     assert "ask for referral" in page and "apply manually" in page
@@ -113,7 +113,8 @@ def test_top_fit_section():
     assert dash.section_counts(d)["top_fit"] == 2
     assert [r["job_key"] for r in d["ready"]] == ["1", "4", "2"]  # still in Ready, like hot rows
     page = dash.render(d)
-    assert "Top fit" in page and page.index("Hot: apply now") < page.index("Top fit:") < page.index("<summary>Ready<")
+    assert "Top fit" in page and page.index("Hot: apply now") < page.index("Top fit:") < page.index("Other ready (")
+    assert [r["job_key"] for r in d["ready_other"]] == ["4"]  # the Ready section leaves out Hot and Top fit rows
     assert "data-token" not in page and 'name="token"' not in page and "<button" not in page  # static: read-only
     d8 = dash.collect(sh, TODAY, top_fit_min=8)
     assert [r["job_key"] for r in d8["top_fit"]] == ["4", "3", "2"]
@@ -235,7 +236,8 @@ def test_get_page_has_token_and_buttons(served):
     page = payload.decode()
     assert status == 200 and 'content="tok123"' in page
     assert 'data-act="applied"' in page and "Start apply session" in page and 'data-key="ready"' in page
-    assert 'id="clearSel"' in page and "unpick('pick',keys)" in page and "unpick('rpick',keys)" in page
+    assert 'id="clearSel"' in page and 'id="resumeSel"' in page and "unpick(keys)" in page
+    assert 'id="toasts"' in page and "function patchBody" in page and "keydown" in page
     assert call("GET", host="evil.example")[0] == 403
     assert call("GET", host=f"localhost:{port}")[0] == 200
     assert call("GET", "/other")[0] == 404
@@ -441,9 +443,9 @@ def test_manual_only_rejected_on_other_statuses(served):
 def test_page_has_pick_boxes_and_manual_button(served):
     _, call, _, _ = served
     page = call("GET")[1].decode()
-    assert 'class="pick" value="ready"' in page and "Apply to selected" in page
+    assert 'class="sel" value="ready" data-apply="1"' in page and "Apply to selected" in page
     assert 'data-act="manual"' in page
-    assert 'class="pick" value="manual"' not in page  # only ready rows can be picked
+    assert 'value="manual" data-apply' not in page  # a referral company's manual row cannot be applied to
 
 
 def test_apply_selected_validates_and_launches(served, monkeypatch, tmp_path):
@@ -587,10 +589,10 @@ def test_live_page_limits_long_tables_and_serves_sections(served, monkeypatch):
     call("GET", "/?reload=1")
     page = call("GET")[1].decode()
     total = dash.LIVE_ROWS + 6  # plus the fixture's ready row
-    assert f'data-section="ready">Show all {total}</button>' in page
-    assert "Reload from the Sheet now" in page and "Sheet data from" in page
-    status, body = call("GET", "/section?name=ready")
-    assert status == 200 and body.decode().count('class="pick"') == total and "showall" not in body.decode()
+    assert f'data-section="ready_other">Show all {total}</button>' in page
+    assert 'id="refresh"' in page and "Sheet data from" in page
+    status, body = call("GET", "/section?name=ready_other")
+    assert status == 200 and body.decode().count('data-apply="1"') == total and "showall" not in body.decode()
     assert call("GET", "/section?name=nope")[0] == 404
     static = dash.render(dash.collect(sh, TODAY))
     assert "showall" not in static  # the static file keeps every row
@@ -665,10 +667,10 @@ def test_tailor_checkbox_only_on_untailored_rated_rows_in_live_page(served):
     sh, call, _, _ = served
     sh.add("Jobs", **job("done", status="rated", fit_score="7", resume_file="resumes/x.pdf"))
     page = call("GET")[1].decode()
-    assert 'class="tpick" value="rated"' in page and "Tailor selected" in page
-    assert 'class="tpick" value="done"' not in page and 'class="tpick" value="ready"' not in page
+    assert 'class="sel" value="rated" data-resume="new"' in page and "Build / rebuild resumes" in page
+    assert 'value="done" data-resume' not in page and 'value="ready" data-apply="1" data-resume' not in page
     static = dash.render(dash.collect(seeded(), TODAY))
-    assert "tpick" not in static and "Tailor selected" not in static
+    assert 'class="sel"' not in static and "Build / rebuild" not in static
 
 
 def test_tailor_selected_validates_and_launches(served, monkeypatch, tmp_path):
@@ -685,7 +687,8 @@ def test_tailor_selected_validates_and_launches(served, monkeypatch, tmp_path):
     assert post(call, {"action": "tailor", "job_keys": ["rated", "ready"]})[0] == 409  # ready: has a resume path
     assert post(call, {"action": "tailor", "job_keys": ["done"]})[0] == 409  # already tailored
     assert not calls
-    assert post(call, {"action": "tailor", "job_keys": ["rated", "rated"], "dry": True}) == (200, {"started": True})
+    assert post(call, {"action": "tailor", "job_keys": ["rated", "rated"], "dry": True}) == (
+        200, {"started": True, "new": 1, "rebuild": 0})
     script = str(tmp_path / "scripts" / "tailor_session.ps1")
     assert calls[0][0][0][-1] == f"& '{script}' -Job 'rated' -ClaudePath 'C:/bin/claude.exe' -Dry"
     log = [json.loads(x) for x in (tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -725,11 +728,9 @@ def test_retailor_checkbox_only_on_ready_or_manual_rows_with_a_resume(served):
     sh.add("Jobs", **job("man", status="manual", fit_score="8", resume_file="resumes/m.pdf"))
     sh.add("Jobs", **job("bare", status="manual", fit_score="8", resume_file=""))
     page = call("GET")[1].decode()
-    assert 'class="rpick" value="rdy"' in page and 'class="rpick" value="man"' in page
-    assert 'class="rpick" value="bare"' not in page and 'class="rpick" value="rated"' not in page
-    assert "Re-tailor selected" in page
-    static = dash.render(dash.collect(seeded(), TODAY))
-    assert "rpick" not in static and "Re-tailor selected" not in static
+    assert 'value="rdy" data-apply="1" data-resume="rebuild"' in page
+    assert 'value="man" data-apply="1" data-resume="rebuild"' in page
+    assert 'value="bare" data-apply="1" title' in page and 'value="rated" data-resume="rebuild"' not in page
 
 
 def test_retailor_selected_validates_and_launches_with_force(served, monkeypatch, tmp_path):
@@ -745,7 +746,7 @@ def test_retailor_selected_validates_and_launches_with_force(served, monkeypatch
     assert post(call, {"action": "retailor", "job_keys": ["x'; calc"]})[0] == 400
     assert not calls
     assert post(call, {"action": "retailor", "job_keys": ["rdy", "url:https://x.com/jobs/1"]}) == (
-        200, {"started": True})
+        200, {"started": True, "new": 0, "rebuild": 2})
     script = str(tmp_path / "scripts" / "tailor_session.ps1")
     assert calls[0][0][0][-1] == (f"& '{script}' -Job 'rdy,url:https://x.com/jobs/1' "
                                   "-ClaudePath 'C:/bin/claude.exe' -Force")
@@ -758,7 +759,7 @@ def test_apply_selected_takes_manual_rows_but_not_referral_ones(served, monkeypa
     sh.add("Jobs", **job("mine", status="manual", apply_notes="manual:user", resume_file="resumes/m.pdf"))
     sh.add("Jobs", **job("ref", status="manual", apply_notes="referral:2026-06-10"))
     page = call("GET")[1].decode()
-    assert 'class="pick" value="mine"' in page and 'class="pick" value="ref"' not in page
+    assert 'value="mine" data-apply="1"' in page and 'value="ref" data-apply' not in page
     calls = []
     monkeypatch.setattr(dash.subprocess, "Popen", lambda *a, **k: calls.append((a, k)))
     monkeypatch.setattr(dash, "_is_windows", lambda: True)
@@ -772,8 +773,11 @@ def test_apply_selected_takes_manual_rows_but_not_referral_ones(served, monkeypa
 def test_indeed_link_rows_get_no_tick_and_are_refused(served, monkeypatch):
     sh, call, _, _ = served
     sh.add("Jobs", **job("ind", status="manual", url="https://www.indeed.com/viewjob?jk=1", resume_file="r.pdf"))
+    sh.add("Jobs", **job("ind2", url="https://www.indeed.com/viewjob?jk=2"))  # ready, no resume: nothing to start
     page = call("GET")[1].decode()
-    assert 'class="pick" value="ind"' not in page and "no company link" in page
+    assert 'value="ind" data-apply' not in page and "still need the company link" in page
+    assert 'value="ind" data-resume="rebuild"' in page  # its resume can still be rebuilt
+    assert "disabled title=\"The link is still the Indeed listing" in page
     monkeypatch.setattr(dash, "_is_windows", lambda: True)
     code, body = post(call, {"action": "apply", "job_keys": ["ind"]})
     assert code == 409 and "Indeed listing" in body["error"]
@@ -892,3 +896,93 @@ def test_a_client_hanging_up_is_not_reported(capsys, tmp_path):
         assert capsys.readouterr().err == ""
     finally:
         server.server_close()
+
+
+# ── quick wins (design review, phase 0) ──────────────────────────────────────
+
+def test_notes_drop_machine_tokens_and_priority_reads_out_of_100():
+    assert dash.clean_note("good fit | variant=as | pay_est=120k-150k | DQ: none") == "good fit | DQ: none"
+    assert dash.clean_note("") == ""
+    assert dash._fmt_pri("0.8234") == "82" and dash._fmt_pri("") == ""
+    sh = FakeSheet()
+    sh.add("Jobs", **job("1", priority="0.71", fit_notes="strong match | variant=ds"))
+    page = dash.render(dash.collect(sh, TODAY))
+    assert ">71<" in page and "variant=ds" not in page and 'class="clamp">strong match<' in page
+
+
+def test_tiles_link_to_sections_and_accounts_start_collapsed(tmp_path):
+    page = dash.render(dash.collect(seeded(), TODAY))
+    for sec in ("hot", "top_fit", "ready", "manual", "needs", "applied"):
+        assert f'data-sec="sec-{sec}"' in page and f'<details id="sec-{sec}"' in page
+    assert "Rated backlog" not in page and "1 new rows waiting to be rated" in page
+    html_ = dash.render({**dash.collect(seeded(), TODAY),
+                         "accounts_needed": [{"site": "acme", "company": "Acme", "jobs": 2}]})
+    assert '<details id="sec-accounts"><summary>Accounts needed: 1 sites' in html_
+    assert html_.index('id="sec-needs"') < html_.index('id="sec-accounts"') < html_.index('id="sec-applied"')
+
+
+def test_build_rebuild_resumes_sends_one_session_for_a_mix(served, monkeypatch, tmp_path):
+    sh, call, _, _ = served
+    sh.add("Jobs", **job("rdy", status="ready", fit_score="8", resume_file="resumes/r.pdf"))
+    calls = []
+    monkeypatch.setattr(dash.subprocess, "Popen", lambda *a, **k: calls.append((a, k)))
+    monkeypatch.setattr(dash, "_is_windows", lambda: True)
+    monkeypatch.setattr(dash.shutil, "which", lambda name: f"C:/bin/{name}.exe")
+    assert post(call, {"action": "resumes", "job_keys": ["rated", "applied"]})[0] == 409
+    assert post(call, {"action": "resumes", "job_keys": ["ready"]})[0] == 409  # ready with no resume: nothing to do
+    assert not calls
+    assert post(call, {"action": "resumes", "job_keys": ["rated", "rdy"]}) == (
+        200, {"started": True, "new": 1, "rebuild": 1})
+    script = str(tmp_path / "scripts" / "tailor_session.ps1")
+    assert calls[0][0][0][-1] == f"& '{script}' -Job 'rated,rdy' -ClaudePath 'C:/bin/claude.exe' -Force"
+    log = [json.loads(x) for x in (tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert log[-1]["action"] == "resumes" and log[-1]["new"] == ["rated"] and log[-1]["rebuild"] == ["rdy"]
+    assert post(call, {"action": "resumes", "job_keys": ["rated"]})[0] == 200  # Popen fake has no poll: not running
+
+
+def test_answer_a_question_inline_writes_bank_and_requeues(served, tmp_path):
+    sh, call, _, server = served
+    server.state._bank_path = tmp_path / "answer_bank.md"
+    sh.add("Questions", asked_at="2026-06-09T10:00:00Z", job_key="needs_human", company="Coneeds_human",
+           question="Are you  willing to relocate?", field_type="select", options="Yes | No", answer="",
+           copied_to_bank="FALSE")
+    from scripts.rating_tools import safe_key
+
+    apply_dir = tmp_path / "work" / "apply" / safe_key("needs_human")
+    apply_dir.mkdir(parents=True)
+    (apply_dir / "result.json").write_text(json.dumps({"status": "needs_human", "questions_added": 1}),
+                                           encoding="utf-8")
+    call("GET", "/?reload=1")
+    page = call("GET")[1].decode()
+    assert '<form class="answer" data-key="needs_human"' in page and '<option value="Yes">' in page
+    assert post(call, {"action": "answer", "job_key": "needs_human", "question": "x", "answer": "Yes"})[0] == 404
+    assert post(call, {"action": "answer", "job_key": "needs_human", "question": "Are you willing to relocate?",
+                       "answer": " "})[0] == 400
+    code, body = post(call, {"action": "answer", "job_key": "needs_human",
+                             "question": "Are you willing to relocate?", "answer": "Yes"})
+    assert code == 200 and body["back_to_ready"] == ["needs_human"]
+    qws = next(w for w in sh.tabs if w.title == "Questions")
+    hdr = qws.rows[0]
+    assert qws.rows[-1][hdr.index("answer")] == "Yes" and qws.rows[-1][hdr.index("copied_to_bank")] == "TRUE"
+    assert "Answer: Yes" in (tmp_path / "answer_bank.md").read_text(encoding="utf-8")
+    assert cell(sh, "needs_human", "status") == "ready"
+    assert post(call, {"action": "answer", "job_key": "needs_human", "question": "Are you willing to relocate?",
+                       "answer": "No"})[0] == 409  # already answered
+
+
+def test_sessions_strip_and_version_signature(served, monkeypatch):
+    _, call, _, server = served
+
+    class Proc:
+        code = None
+
+        def poll(self):
+            return self.code
+
+    proc = Proc()
+    server.state.apply_proc = proc
+    assert "Apply session: running" in call("GET")[1].decode()
+    sig = json.loads(call("GET", "/version")[1])["s"]
+    proc.code = 0
+    assert json.loads(call("GET", "/version")[1])["s"] != sig  # the page redraws when the session ends
+    assert "Apply session: finished" in call("GET")[1].decode()
