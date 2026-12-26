@@ -28,6 +28,7 @@ matters.`
 
 ## Fixed or historical (reconstructed from git history and session notes)
 
+- [dashboard] [bug] [fixed, found by CI 2026-12-26] The live cache skipped its first Archive read when the machine had been up for less than 30 minutes (`_archive_at` started at 0.0 and `time.monotonic()` counts from boot), so "Applied total" missed archived applications after a reboot until the next re-read. Passed locally (long uptime), failed on a freshly booted CI runner. Introduced in fbcf9cf.
 - [dashboard] [bug] [fixed fbcf9cf] A browser that hung up during the first Sheet read printed a
   ConnectionAbortedError traceback at start-up. The child server listened before its first Sheet reload; the
   supervisor's 2 s probe gave up. Now the reload happens before binding, and client hang-ups are not reported.

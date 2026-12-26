@@ -1080,7 +1080,7 @@ class SheetCache:
         self.loaded_at: datetime | None = None
         self._wss_at = 0.0  # time.monotonic() of the last tab-list read
         self._archive: list[str] = []  # applied_at of the applied rows in the Archive tab
-        self._archive_at = 0.0
+        self._archive_at: float | None = None  # None: never read (monotonic time starts at boot, not at 0)
         self.version = 0  # bumped whenever the cached values change (reload, a write, a re-read row): the page redraws
 
     def _fetch(self, wss) -> dict[str, list[list[str]]]:
@@ -1115,7 +1115,7 @@ class SheetCache:
         finally:
             with self.lock:
                 self._reloading = False
-        if full or time.monotonic() - self._archive_at >= ARCHIVE_REFRESH_SECONDS:
+        if full or self._archive_at is None or time.monotonic() - self._archive_at >= ARCHIVE_REFRESH_SECONDS:
             self._archive = archived_applied_dates_from(wss)
             self._archive_at = time.monotonic()
         with self.lock:

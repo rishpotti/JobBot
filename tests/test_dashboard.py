@@ -986,3 +986,14 @@ def test_sessions_strip_and_version_signature(served, monkeypatch):
     proc.code = 0
     assert json.loads(call("GET", "/version")[1])["s"] != sig  # the page redraws when the session ends
     assert "Apply session: finished" in call("GET")[1].decode()
+
+
+def test_first_reload_reads_the_archive_even_right_after_boot(monkeypatch):
+    """time.monotonic() counts from boot: on a machine up for less than ARCHIVE_REFRESH_SECONDS the first reload must
+    still read the Archive (CI runners are freshly booted)."""
+    monkeypatch.setattr(dash.time, "monotonic", lambda: 5.0)
+    sh = FakeSheet()
+    sh.add("Archive", **job("old", status="applied", applied_at="2026-05-01T10:00:00Z"))
+    cache = dash.SheetCache(sh)
+    cache.reload()
+    assert cache.archived_applied_at() == ["2026-05-01T10:00:00Z"]
