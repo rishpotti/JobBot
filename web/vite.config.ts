@@ -1,0 +1,84 @@
+/// <reference types="vitest/config" />
+import { writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { VitePWA } from 'vite-plugin-pwa';
+import { headersFile, securityHeaders, supabaseOrigins } from './headers.ts';
+
+export default defineConfig(({ command, mode }) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const fake = env.VITE_FAKE_BACKEND === '1' || mode === 'demo';
+  const url = env.VITE_SUPABASE_URL ?? '';
+  const isTest = mode === 'test' || !!process.env.VITEST;
+
+  if (command === 'build' && !fake && !isTest) {
+    if (!url) {
+      throw new Error(
+        'VITE_SUPABASE_URL is missing. Run `python -m scripts.web_env` (writes web/.env.local) or set it in the ' +
+          'environment. For a build against the in-memory demo backend set VITE_FAKE_BACKEND=1.',
+      );
+    }
+    if (!supabaseOrigins(url)) throw new Error('VITE_SUPABASE_URL is not a valid http(s) URL.');
+    if (!env.VITE_SUPABASE_PUBLISHABLE_KEY) throw new Error('VITE_SUPABASE_PUBLISHABLE_KEY is missing.');
+  }
+
+  const headersPlugin: Plugin = {
+    name: 'jobbot-headers',
+    configurePreviewServer(server) {
+      const h = securityHeaders(url);
+      server.middlewares.use((_req, res, next) => {
+        for (const [k, v] of Object.entries(h)) res.setHeader(k, v);
+        next();
+      });
+    },
+    closeBundle() {
+      if (command !== 'build') return;
+      writeFileSync(resolve(process.cwd(), 'dist', '_headers'), headersFile(url));
+    },
+  };
+
+  return {
+    plugins: [
+      react(),
+      tailwindcss(),
+      VitePWA({
+        registerType: 'autoUpdate',
+        injectRegister: 'script',
+        filename: 'sw.js',
+        manifest: {
+          name: 'JobBot',
+          short_name: 'JobBot',
+          description: 'Triage jobs, answer questions, watch the pipeline.',
+          start_url: '/',
+          scope: '/',
+          display: 'standalone',
+          background_color: '#0f0808',
+          theme_color: '#0f0808',
+          icons: [
+            { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+            { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+            { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          ],
+        },
+        // App shell only: precache built assets; no runtime caching, so Supabase responses are never stored.
+        workbox: {
+          globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest}'],
+          navigateFallback: '/index.html',
+          runtimeCaching: [],
+          cleanupOutdatedCaches: true,
+        },
+      }),
+      headersPlugin,
+    ],
+    define: { 'import.meta.env.VITE_FAKE_BACKEND': JSON.stringify(fake ? '1' : '') },
+    build: { sourcemap: false, target: 'es2022', chunkSizeWarningLimit: 700 },
+    test: {
+      environment: 'jsdom',
+      setupFiles: ['./src/test/setup.ts'],
+      include: ['src/**/*.test.{ts,tsx}'],
+      globals: false,
+    },
+  };
+});

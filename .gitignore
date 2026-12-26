@@ -17,3 +17,10 @@ logs/
 # Claude Code agent worktrees
 .claude/worktrees/
 .profile_resume_stamp.json
+
+# Web app (web/)
+web/node_modules
+web/dist
+web/.env.local
+web/test-results
+web/playwright-report
