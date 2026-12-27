@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BackendContext } from './backend';
 import { FakeApi, FakeAuth } from './fake';
 import { useAgent, useAnswerApproval, useApprovals, useCancelCommand, useCommands, useQueueCommand, useRealtimeSync } from './queries';
@@ -19,12 +19,12 @@ function setup() {
 const count = (d: FakeApi, m: string) => d.calls.filter((c) => c.method === m).length;
 
 describe('realtime patches small rows from the payload', () => {
-  it('a command, an approval and the agent row change the cache with no refetch', async () => {
+  it('a command and an approval change the cache with no refetch', async () => {
     const { data, wrapper } = setup();
     const { result } = renderHook(() => ({
-      commands: useCommands(), pending: useApprovals({ pendingOnly: true }), all: useApprovals(), agent: useAgent(), sync: useRealtimeSync(),
+      commands: useCommands(), pending: useApprovals({ pendingOnly: true }), all: useApprovals(), sync: useRealtimeSync(),
     }), { wrapper });
-    await waitFor(() => expect(result.current.commands.data && result.current.pending.data && result.current.all.data && result.current.agent.data).toBeTruthy());
+    await waitFor(() => expect(result.current.commands.data && result.current.pending.data && result.current.all.data ).toBeTruthy());
     const before = data.calls.length;
 
     const running = result.current.commands.data!.find((c) => c.status === 'running')!;
@@ -36,10 +36,27 @@ describe('realtime patches small rows from the payload', () => {
     await waitFor(() => expect(result.current.pending.data!.map((x) => x.title)).toContain('Continue?'));
     expect(result.current.all.data!.map((x) => x.title)).toContain('Continue?');
 
-    act(() => data.setAgentOnline(false));
-    await waitFor(() => expect(result.current.agent.data!.online).toBe(false));
-
     expect(data.calls.length).toBe(before); // nothing was fetched: the payloads were enough
+  });
+
+  it('the agent row is polled every 30 s while a screen using it is mounted, not pushed over realtime', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { data, wrapper } = setup();
+      const { result, unmount } = renderHook(() => ({ agent: useAgent(), sync: useRealtimeSync() }), { wrapper });
+      await vi.waitFor(() => expect(result.current.agent.data).toBeDefined());
+      expect(count(data, 'agentStatus')).toBe(1);
+      act(() => data.setAgentOnline(false));                     // no realtime event for the agents table any more
+      expect(result.current.agent.data!.online).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      await vi.waitFor(() => expect(result.current.agent.data!.online).toBe(false));
+      expect(count(data, 'agentStatus')).toBe(2);
+      unmount();
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(count(data, 'agentStatus')).toBe(2);              // unmounted: no polling
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('answering an approval drops it from the pending list and marks it answered in the full list', async () => {

@@ -116,14 +116,14 @@ describe('SupabaseApi', () => {
     expect(c.needs).toBe(0);
   });
 
-  it('uses a unique channel per subscribe, listens to the six tables, and removes it on unsubscribe', () => {
+  it('uses a unique channel per subscribe, listens to the five tables (not the agent heartbeat), and removes it on unsubscribe', () => {
     const s = stub();
     const api = new SupabaseApi(s.sb);
     const seen: unknown[] = [];
     const off1 = api.subscribe((t, i) => seen.push([t, i]));
     const off2 = api.subscribe(() => {});
     expect(new Set(s.channels.map((c) => c.topic)).size).toBe(2);
-    expect(s.channels[0]!.tables).toEqual(['user_jobs', 'questions', 'runs', 'commands', 'approvals', 'agents']);
+    expect(s.channels[0]!.tables).toEqual(['user_jobs', 'questions', 'runs', 'commands', 'approvals']);
     expect(s.channels.every((c) => c.subscribed)).toBe(true);
     s.channels[0]!.callbacks.user_jobs!({ new: { posting_id: 7, version: 3 } });
     s.channels[0]!.callbacks.user_jobs!({ old: { posting_id: 8 } });
@@ -140,12 +140,10 @@ describe('SupabaseApi', () => {
     const cb = s.channels[0]!.callbacks;
     cb.commands!({ eventType: 'INSERT', new: { id: 3, kind: 'apply' } });
     cb.approvals!({ eventType: 'UPDATE', new: { id: 4, status: 'answered' } });
-    cb.agents!({ eventType: 'UPDATE', new: { host: 'H' } });
     cb.commands!({ eventType: 'DELETE', old: { id: 3 } });
     expect(seen).toEqual([
       ['commands', { event: 'INSERT', row: { id: 3, kind: 'apply' } }],
       ['approvals', { event: 'UPDATE', row: { id: 4, status: 'answered' } }],
-      ['agents', { event: 'UPDATE', row: { host: 'H' } }],
       ['commands', { event: 'DELETE', row: { id: 3 } }],
     ]);
   });
@@ -213,6 +211,18 @@ describe('SupabaseApi: laptop agent', () => {
     expect(ops(s.log[0]!, 'eq')).toEqual([]);
     expect(ops(s.log[1]!, 'eq')).toEqual([['status', 'pending']]);
     expect(String(ops(s.log[0]!, 'select')[0]![0])).not.toMatch(/\*|content|\bscreenshot\b/);
+    expect(String(ops(s.log[0]!, 'select')[0]![0]).split(', ')).not.toContain('body');   // lists carry no body
+  });
+
+  it('getApproval reads one row by id with its body (null when there is none)', async () => {
+    const s = stub({ approvals: [{ data: { ...approval, body: 'CHECKS ok' }, error: null }, { data: null, error: null }] });
+    const api = new SupabaseApi(s.sb);
+    expect(await api.getApproval(9)).toMatchObject({ id: 9, body: 'CHECKS ok' });
+    expect(await api.getApproval(10)).toBeNull();
+    expect(ops(s.log[0]!, 'eq')).toEqual([['id', 9]]);
+    expect(ops(s.log[0]!, 'maybeSingle')).toHaveLength(1);
+    expect(String(ops(s.log[0]!, 'select')[0]![0]).split(', ')).toContain('body');
+    expect(String(ops(s.log[0]!, 'select')[0]![0])).not.toMatch(/\*|\bscreenshot\b/);
   });
 
   it('screenshot and document content come from RPCs; documents are listed without the content column', async () => {

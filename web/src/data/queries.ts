@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClie
 import { toLean, type AgentStatus, type ApprovalRow, type CommandKind, type CommandRow, type DataApi, type JobAction, type JobRow, type JobsQuery,
   type QuestionRow, type Section } from './api';
 import { useBackend } from './backend';
-import { COMMANDS_LIMIT, isOnline, toAgent, toApproval, toCommand } from './remote';
+import { COMMANDS_LIMIT, isOnline, toApproval, toCommand } from './remote';
 
 const MIN = 60_000;
 /** Realtime events are collected for this long, then the changed rows are fetched in one request. */
@@ -35,6 +35,8 @@ export const keys = {
   commands: ['commands'] as const,
   approvals: ['approvals'] as const,
   approvalsList: (pendingOnly?: boolean) => ['approvals', { pendingOnly: !!pendingOnly }] as const,
+  approval: (id: number) => ['approval-one', id] as const,
+  approvalAny: ['approval-one'] as const,
   screenshot: (id: number) => ['approval-screenshot', id] as const,
   agent: ['agent'] as const,
   documents: (jobKey: string) => ['documents', jobKey] as const,
@@ -100,17 +102,25 @@ export function useApprovals(opts: { pendingOnly?: boolean } = {}) {
   return useQuery({ queryKey: keys.approvalsList(opts.pendingOnly), queryFn: () => data.listApprovals(opts), ...LIST_OPTS });
 }
 
-/** The newest agent row; `online` is recomputed from `last_seen_at` as time passes, so a dead agent turns offline
- *  without a refetch (a live one keeps patching `last_seen_at` through its heartbeat). */
+/** One approval with its body (the detail page; lists carry no body). Any age works, unlike the newest-30 list. */
+export function useApproval(id: number) {
+  const { data } = useBackend();
+  return useQuery({ queryKey: keys.approval(id), queryFn: () => data.getApproval(id), enabled: Number.isFinite(id), ...LIST_OPTS });
+}
+
+export const AGENT_POLL_MS = 30_000;
+
+/** The newest agent row, polled every 30 s and on window focus while a screen using it is mounted (Activity, Settings):
+ *  the heartbeat is not published over Realtime. `online` is recomputed from `last_seen_at` as time passes. */
 export function useAgent() {
   const { data } = useBackend();
   const now = useNow(15_000);
   return useQuery({
-    queryKey: keys.agent, queryFn: () => data.agentStatus(), ...LIST_OPTS,
+    queryKey: keys.agent, queryFn: () => data.agentStatus(),
+    staleTime: AGENT_POLL_MS, refetchInterval: AGENT_POLL_MS, refetchOnWindowFocus: true,
     select: (a: AgentStatus): AgentStatus => ({ ...a, online: isOnline(a.last_seen_at, now) }),
   });
 }
-
 /** The "filled form" screenshot (a data URL, up to 1.5 MB): fetched once per approval, kept a few minutes. */
 export function useApprovalScreenshot(id: number, enabled: boolean) {
   const { data } = useBackend();
@@ -144,18 +154,10 @@ export function patchApproval(qc: QueryClient, row: ApprovalRow) {
     if (!list) continue;
     const pendingOnly = (key[1] as { pendingOnly?: boolean } | undefined)?.pendingOnly;
     const rest = list.filter((a) => a.id !== row.id);
-    qc.setQueryData(key, pendingOnly && row.status !== 'pending' ? rest : [...rest, row].sort(byIdDesc).slice(0, COMMANDS_LIMIT));
+    qc.setQueryData(key, pendingOnly && row.status !== 'pending' ? rest : [...rest, { ...row, body: '' }].sort(byIdDesc).slice(0, COMMANDS_LIMIT));
   }
-}
-
-function patchAgent(qc: QueryClient, raw: Record<string, unknown>) {
-  const next = toAgent(raw);
-  qc.setQueryData<AgentStatus>(keys.agent, (prev) => {
-    if (!prev) return next;
-    // Several machines can have a row: the newest heartbeat wins.
-    if (prev.host && next.host !== prev.host && Date.parse(next.last_seen_at ?? '') < Date.parse(prev.last_seen_at ?? '')) return prev;
-    return next;
-  });
+  // The detail page's one-row cache keeps the body: a row without one (a lean list row) must not erase it.
+  qc.setQueryData<ApprovalRow | null>(keys.approval(row.id), (prev) => (prev === undefined ? undefined : { ...row, body: row.body || prev?.body || '' }));
 }
 
 /** Queue a command: the row goes into the cache at once; the caller shows the toast (see useQueue). */
@@ -399,6 +401,7 @@ export function useRealtimeSync() {
       void qc.invalidateQueries({ queryKey: keys.runs });
       void qc.invalidateQueries({ queryKey: keys.commands });
       void qc.invalidateQueries({ queryKey: keys.approvals });
+      void qc.invalidateQueries({ queryKey: keys.approvalAny });
       void qc.invalidateQueries({ queryKey: keys.agent });
       countsSoon(qc, 0);
     };
@@ -418,10 +421,10 @@ export function useRealtimeSync() {
         if (!jobsTimer) jobsTimer = setTimeout(() => void flush(), REALTIME_DEBOUNCE_MS);
         return;
       }
-      if (table === 'commands' || table === 'approvals' || table === 'agents') {
+      if (table === 'commands' || table === 'approvals') {
         // Small rows carried in the payload: patch the cache, no request.
         const row = info?.row;
-        if (!row) { void qc.invalidateQueries({ queryKey: table === 'agents' ? keys.agent : table === 'commands' ? keys.commands : keys.approvals }); return; }
+        if (!row) { void qc.invalidateQueries({ queryKey: table === 'commands' ? keys.commands : keys.approvals }); return; }
         if (info.event === 'DELETE') {
           const id = Number(row.id);
           if (table === 'commands') qc.setQueryData<CommandRow[]>(keys.commands, (l) => l?.filter((c) => c.id !== id));
@@ -429,8 +432,7 @@ export function useRealtimeSync() {
           return;
         }
         if (table === 'commands') patchCommand(qc, toCommand(row));
-        else if (table === 'approvals') patchApproval(qc, toApproval(row));
-        else patchAgent(qc, row);
+        else patchApproval(qc, toApproval(row));
         return;
       }
       if (small.has(table)) return;

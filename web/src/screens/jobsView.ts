@@ -81,6 +81,15 @@ export function canAct(status: string, action: JobAction): boolean {
   return (!from || from.includes(st)) && !(NOT_FROM[action] ?? []).includes(st);
 }
 
+/** Same rules as scripts/dashboard.py: Tailor builds a resume for a rated row that has none... */
+export function tailorable(j: Pick<JobRow, 'status' | 'resume_file'>): boolean {
+  return j.status.trim().toLowerCase() === 'rated' && !j.resume_file.trim();
+}
+/** ...Re-tailor rebuilds the resume of a ready or manual row that has one. */
+export function retailorable(j: Pick<JobRow, 'status' | 'resume_file'>): boolean {
+  return ['ready', 'manual'].includes(j.status.trim().toLowerCase()) && !!j.resume_file.trim();
+}
+
 export function parseSection(v: string | null): SectionFilter {
   return SECTION_CHIPS.some((c) => c.id === v) ? (v as SectionFilter) : 'all';
 }

@@ -3,7 +3,7 @@ import { EMPTY_JOB, LEAN_FIELDS, type AgentStatus, type ApprovalRow, type AuthAp
   type DataApi, type DocumentRow, type JobAction, type JobRow, type JobsQuery, type QuestionRow, type RunRow, type Section, type Table } from './api';
 import type { FunctionName, JobsBoardRow, QuestionsRow, RunsRow } from './db-types';
 import { ApiError } from './errors';
-import { AGENT_FIELDS, APPROVAL_FIELDS, COMMAND_FIELDS, COMMANDS_LIMIT, DOCUMENT_FIELDS, toAgent, toApproval, toCommand, toDocument } from './remote';
+import { AGENT_FIELDS, APPROVAL_FIELDS, APPROVAL_LIST_FIELDS, COMMAND_FIELDS, COMMANDS_LIMIT, DOCUMENT_FIELDS, toAgent, toApproval, toCommand, toDocument } from './remote';
 
 // Typed against the generated db-types.ts: a renamed or dropped column or function fails `tsc`.
 const RPC: Record<JobAction, FunctionName> = {
@@ -179,11 +179,17 @@ export class SupabaseApi implements DataApi {
   }
 
   async listApprovals(opts: { pendingOnly?: boolean } = {}): Promise<ApprovalRow[]> {
-    let q = this.sb.from('approvals').select(APPROVAL_FIELDS.join(', '));
+    let q = this.sb.from('approvals').select(APPROVAL_LIST_FIELDS.join(', '));
     if (opts.pendingOnly) q = q.eq('status', 'pending');
     const { data, error } = await q.order('id', { ascending: false }).limit(COMMANDS_LIMIT);
     if (error) fail(error);
     return ((data ?? []) as unknown as Record<string, unknown>[]).map(toApproval);
+  }
+
+  async getApproval(id: number): Promise<ApprovalRow | null> {
+    const { data, error } = await this.sb.from('approvals').select(APPROVAL_FIELDS.join(', ')).eq('id', id).maybeSingle();
+    if (error) fail(error);
+    return data ? toApproval(data as unknown as Record<string, unknown>) : null;
   }
 
   async approvalScreenshot(id: number): Promise<string | null> {
@@ -215,10 +221,10 @@ export class SupabaseApi implements DataApi {
    *  removes it (supabase-js resolves that asynchronously, which is why the topic must not be reused). */
   subscribe(onChange: (table: Table, info?: ChangeInfo) => void, onResync?: () => void): () => void {
     let ch = this.sb.channel(`jobbot-changes-${++channelSeq}`);
-    for (const table of ['user_jobs', 'questions', 'runs', 'commands', 'approvals', 'agents'] as const) {
+    for (const table of ['user_jobs', 'questions', 'runs', 'commands', 'approvals'] as const) {
       ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, (payload) => {
         const p = payload as { new?: Record<string, unknown>; old?: Record<string, unknown>; eventType?: ChangeInfo['event'] };
-        if (table === 'commands' || table === 'approvals' || table === 'agents') {
+        if (table === 'commands' || table === 'approvals') {
           // Small rows: the payload is the new row (a delete carries only the old key). No bytea ever travels here.
           const row = p.eventType === 'DELETE' ? p.old : p.new;
           onChange(table, row ? { event: p.eventType, row } : undefined);

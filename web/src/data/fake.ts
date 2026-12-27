@@ -212,7 +212,6 @@ export class FakeApi implements DataApi {
   /** Test hook: the laptop goes offline / comes back (the heartbeat stops / resumes). */
   setAgentOnline(online: boolean) {
     this.agent = { ...this.agent, online, last_seen_at: new Date(Date.now() - (online ? 0 : 10 * 60_000)).toISOString() };
-    this.emit('agents', { event: 'UPDATE', row: { ...this.agent } });
   }
 
   /** Test hook: a command changes state elsewhere (the agent starts, finishes or fails it). */
@@ -292,7 +291,14 @@ export class FakeApi implements DataApi {
     await this.tick();
     this.expireDue();
     return this.rec('listApprovals', this.approvals.filter((a) => !opts.pendingOnly || a.status === 'pending')
-      .sort((a, b) => b.id - a.id).slice(0, COMMANDS_LIMIT).map((a) => ({ ...a, options: [...a.options] })));
+      .sort((a, b) => b.id - a.id).slice(0, COMMANDS_LIMIT).map((a) => ({ ...a, body: '', options: [...a.options] })));
+  }
+
+  async getApproval(id: number): Promise<ApprovalRow | null> {
+    await this.tick();
+    this.expireDue();
+    const a = this.approvals.find((x) => x.id === id);
+    return this.rec('getApproval', a ? { ...a, options: [...a.options] } : null);
   }
 
   async approvalScreenshot(id: number): Promise<string | null> {
@@ -350,7 +356,6 @@ export class FakeApi implements DataApi {
       this.heartbeat = setInterval(() => {
         if (!this.agent.online) return;
         this.agent = { ...this.agent, last_seen_at: new Date().toISOString() };
-        this.emit('agents', { event: 'UPDATE', row: { ...this.agent } });
       }, 30_000);
       (this.heartbeat as { unref?: () => void }).unref?.();
     }

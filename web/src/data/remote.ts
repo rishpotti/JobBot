@@ -6,6 +6,8 @@ export const COMMANDS_LIMIT = 30;
 /** Column lists: explicit and lean (bytes never travel in lists; documents are never `select('*')`). */
 export const COMMAND_FIELDS = ['id', 'kind', 'payload', 'status', 'created_at', 'picked_at', 'finished_at', 'result', 'error', 'cancel_requested'] as const;
 export const AGENT_FIELDS = ['last_seen_at', 'host', 'paused', 'paused_until', 'running'] as const;
+/** Lists never carry `body` (up to 20 KB each); the detail page reads one full row through `getApproval`. */
+export const APPROVAL_LIST_FIELDS = ['id', 'command_id', 'job_key', 'kind', 'title', 'options', 'has_screenshot', 'status', 'verdict', 'answer', 'answered_at', 'created_at', 'expires_at'] as const;
 export const APPROVAL_FIELDS = ['id', 'command_id', 'job_key', 'kind', 'title', 'body', 'options', 'has_screenshot', 'status', 'verdict', 'answer', 'answered_at', 'created_at', 'expires_at'] as const;
 export const DOCUMENT_FIELDS = ['id', 'job_key', 'kind', 'file_name', 'size', 'updated_at'] as const;
 

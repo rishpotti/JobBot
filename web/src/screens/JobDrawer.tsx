@@ -1,16 +1,15 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { JobAction, JobRow } from '../data/api';
 import { errorMessage } from '../data/errors';
 import { useDocuments, useJobDescription } from '../data/queries';
 import { Badge, Button, Drawer, ExternalLink, Spinner, StatusPill, useToast } from '../ui';
 import { useBackend } from '../data/backend';
-import { openPdf } from './documents';
+import { openBlankTab, REVOKE_AFTER_MS, showPdf, type PdfHandle } from './documents';
 import { useQueue } from './queue';
 import { useJobActions } from './actions';
 import { dateOnly, salary } from './format';
-import { canAct } from './jobsView';
+import { canAct, retailorable, tailorable } from './jobsView';
 
-const QUEUEABLE = ['ready', 'manual', 'rated'];
 const ACTIONS: { action: JobAction; label: string }[] = [
   { action: 'applied', label: 'Mark applied' },
   { action: 'skip', label: 'Not interested' },
@@ -43,24 +42,40 @@ function Documents({ jobKey }: { jobKey: string }) {
   const { data } = useBackend();
   const toast = useToast();
   const [busy, setBusy] = useState<number | null>(null);
+  const [link, setLink] = useState<{ url: string; name: string } | null>(null);
+  const last = useRef<PdfHandle | null>(null);
+  const clear = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => { clearTimeout(clear.current); last.current?.revoke(); }, []);
   if (!docs.data?.length) return null;
-  const open = async (id: number) => {
+  const open = async (id: number, name: string) => {
+    // The tab opens now, inside the tap; the PDF is pointed into it once fetched.
+    const w = openBlankTab();
     setBusy(id);
     try {
       const b64 = await data.documentContent(id);
       if (!b64) throw new Error('The document is empty.');
-      if (!openPdf(b64)) toast.show({ message: 'The browser blocked the new tab. Allow pop-ups for this site and tap again.', tone: 'error' });
+      last.current?.revoke();
+      const h = showPdf(b64, w);
+      last.current = h;
+      setLink({ url: h.url, name });
+      clearTimeout(clear.current);
+      clear.current = setTimeout(() => setLink(null), REVOKE_AFTER_MS);
+      if (!w) toast.show({ message: 'The browser blocked the new tab. Allow pop-ups for this site and tap again, or use the Download link.', tone: 'error' });
     } catch (e) {
+      w?.close();
       toast.show({ message: errorMessage(e), tone: 'error' });
     } finally {
       setBusy(null);
     }
   };
   return (
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Documents">
-      {docs.data.map((d) => (
-        <Button key={d.id} disabled={busy === d.id} onClick={() => void open(d.id)} title={d.file_name}>{KIND_LABEL[d.kind]}</Button>
-      ))}
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Documents">
+        {docs.data.map((d) => (
+          <Button key={d.id} disabled={busy === d.id} onClick={() => void open(d.id, d.file_name)} title={d.file_name}>{KIND_LABEL[d.kind]}</Button>
+        ))}
+      </div>
+      {link && <a href={link.url} download={link.name} className="self-start">Download {link.name}</a>}
     </div>
   );
 }
@@ -90,11 +105,14 @@ export function JobDrawer({ job, loading, onClose }: { job: JobRow | null; loadi
             ))}
             <Button variant="ghost" disabled={pending || !canUndo(job.job_key)} onClick={() => void act(job.job_key, 'undo')}>Undo</Button>
           </div>
-          {!job.archived && QUEUEABLE.includes(job.status) && (
+          {!job.archived && (tailorable(job) || retailorable(job) || job.status === 'ready') && (
             <div className="flex flex-wrap gap-2" role="group" aria-label="Run on the laptop">
-              <Button disabled={queuing} onClick={() => void queue('tailor', { job_keys: [job.job_key], force: !!job.resume_file }, `${job.resume_file ? 're-tailor' : 'tailor'} ${job.company}`)}>
-                {job.resume_file ? 'Re-tailor' : 'Tailor'}
-              </Button>
+              {tailorable(job) && (
+                <Button disabled={queuing} onClick={() => void queue('tailor', { job_keys: [job.job_key], force: false }, `tailor ${job.company}`)}>Tailor</Button>
+              )}
+              {retailorable(job) && (
+                <Button disabled={queuing} onClick={() => void queue('tailor', { job_keys: [job.job_key], force: true }, `re-tailor ${job.company}`)}>Re-tailor</Button>
+              )}
               {job.status === 'ready' && (
                 <>
                   <Button disabled={queuing} onClick={() => void queue('apply', { n: 1, job_keys: [job.job_key], dry: false }, `apply to ${job.company}`)}>Apply</Button>

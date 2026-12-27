@@ -1,5 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,8 +9,9 @@ import { Shell } from '../app/Shell';
 import { FakeApi, FakeAuth } from '../data/fake';
 import { OFFLINE_NOTE } from './queue';
 import { GO_NOTE } from './ApprovalDetail';
-import { openPdf, REVOKE_AFTER_MS } from './documents';
-import { describeCommand } from './Activity';
+import { openBlankTab, REVOKE_AFTER_MS, showPdf } from './documents';
+import { describeCommand, ResultNote } from './Activity';
+import { retailorable, tailorable } from './jobsView';
 import { TINY_PDF_B64 } from '../data/seed';
 
 function mount(path: string, withShell = false) {
@@ -123,6 +124,34 @@ describe('Approvals: question, confirm, expired', () => {
     expect(screen.queryByRole('button', { name: 'Go' })).toBeNull();
   });
 
+  it('the detail page fetches the one approval by id (with its body), not the list', async () => {
+    const data = mount('/approvals/1');
+    expect(await screen.findByText(/CHECKS/)).toBeInTheDocument();
+    expect(data.calls.some((c) => c.method === 'getApproval')).toBe(true);
+    expect(data.calls.some((c) => c.method === 'listApprovals')).toBe(false);
+  });
+
+  it('list rows carry no body; an approval older than the newest 30 still opens', async () => {
+    const data = new FakeApi();
+    expect((await data.listApprovals()).every((a) => a.body === '')).toBe(true);
+    const old = data.externalApproval({ job_key: 'x', kind: 'confirm', title: 'Very old', body: 'old body', status: 'answered', verdict: 'yes' });
+    for (let i = 0; i < 31; i++) data.externalApproval({ job_key: 'y', kind: 'confirm', title: `newer ${i}` });
+    expect((await data.listApprovals()).map((a) => a.id)).not.toContain(old.id);
+    expect(await data.getApproval(old.id)).toMatchObject({ id: old.id, body: 'old body' });
+  });
+
+  it('a closed approval fetches its screenshot only after "Show screenshot"', async () => {
+    const data = new FakeApi();
+    const a = data.externalApproval({ job_key: 'x', kind: 'submit', title: 'Done one', has_screenshot: true, status: 'answered', verdict: 'go', answered_at: new Date().toISOString() });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<Providers backend={{ data, auth: new FakeAuth({ signedIn: true }) }} client={client}>
+      <MemoryRouter initialEntries={[`/approvals/${a.id}`]}><AppRoutes /></MemoryRouter></Providers>);
+    const show = await screen.findByRole('button', { name: 'Show screenshot' });
+    expect(data.calls.some((c) => c.method === 'approvalScreenshot')).toBe(false);
+    await userEvent.click(show);
+    await waitFor(() => expect(data.calls.some((c) => c.method === 'approvalScreenshot')).toBe(true));
+  });
+
   it('an unknown approval says so', async () => {
     mount('/approvals/999');
     expect(await screen.findByText('Approval not found')).toBeInTheDocument();
@@ -169,16 +198,40 @@ describe('Select mode and queue actions', () => {
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Selected jobs' })).getByText('0 selected')).toBeInTheDocument());
   });
 
-  it('Tailor and Re-tailor queue force false / true; no offline text while the laptop is up', async () => {
+  it('Select mode counts only eligible rows: Tailor for rated rows without a resume, Re-tailor for ready/manual rows with one', async () => {
+    const data = mount('/jobs?section=below');
+    await screen.findByRole('list', { name: 'Jobs' });
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
+    const bar = screen.getByRole('region', { name: 'Selected jobs' });
+    await userEvent.click(screen.getAllByRole('checkbox', { name: /^Select / })[0]!);
+    expect(within(bar).getByRole('button', { name: 'Tailor (1)' })).toBeEnabled();
+    expect(within(bar).getByRole('button', { name: 'Re-tailor (0)' })).toBeDisabled();   // nothing here has a resume
+    await userEvent.click(within(bar).getByRole('button', { name: 'Tailor (1)' }));
+    expect(await screen.findByText('Queued: tailor 1 job.')).toBeInTheDocument();
+    const [cmd] = await data.listCommands();
+    expect(cmd).toMatchObject({ kind: 'tailor', payload: { force: false } });
+    expect((cmd!.payload.job_keys as string[])).toHaveLength(1);
+  });
+
+  it('Select mode on ready rows: Re-tailor (force) is enabled, Tailor is not', async () => {
     const data = mount('/jobs?section=ready');
     await screen.findByRole('list', { name: 'Jobs' });
     await userEvent.click(screen.getByRole('button', { name: 'Select' }));
+    const bar = screen.getByRole('region', { name: 'Selected jobs' });
     await userEvent.click(screen.getAllByRole('checkbox', { name: /^Select / })[0]!);
-    await userEvent.click(screen.getByRole('button', { name: 'Tailor (1)' }));
-    expect(await screen.findByText('Queued: tailor 1 job.')).toBeInTheDocument();
-    await userEvent.click(screen.getAllByRole('checkbox', { name: /^Select / })[0]!);
-    await userEvent.click(screen.getByRole('button', { name: 'Re-tailor (1)' }));
-    await waitFor(async () => expect((await data.listCommands()).filter((c) => c.kind === 'tailor').map((c) => c.payload.force).slice(0, 2)).toEqual([true, false]));
+    expect(within(bar).getByRole('button', { name: 'Tailor (0)' })).toBeDisabled();
+    await userEvent.click(within(bar).getByRole('button', { name: 'Re-tailor (1)' }));
+    await waitFor(async () => expect((await data.listCommands())[0]).toMatchObject({ kind: 'tailor', payload: { force: true } }));
+  });
+
+  it('tailorable / retailorable follow the dashboard rules', () => {
+    expect(tailorable({ status: 'rated', resume_file: '' })).toBe(true);
+    expect(tailorable({ status: 'rated', resume_file: 'r.pdf' })).toBe(false);
+    expect(tailorable({ status: 'manual', resume_file: '' })).toBe(false);
+    expect(retailorable({ status: 'ready', resume_file: 'r.pdf' })).toBe(true);
+    expect(retailorable({ status: 'manual', resume_file: 'r.pdf' })).toBe(true);
+    expect(retailorable({ status: 'ready', resume_file: '' })).toBe(false);
+    expect(retailorable({ status: 'rated', resume_file: 'r.pdf' })).toBe(false);
   });
 
   it('Today queues Apply to top N and a rating run', async () => {
@@ -207,35 +260,109 @@ describe('Select mode and queue actions', () => {
 });
 
 describe('Documents', () => {
-  it('a job with a stored resume offers it; tapping fetches the content and opens a Blob URL in a new tab', async () => {
+  it('a job with a stored resume offers it; the tab opens in the tap, then goes to the Blob URL; a Download link is the fallback', async () => {
     const create = vi.fn(() => 'blob:fake-1');
     Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() });
-    const open = vi.spyOn(window, 'open').mockReturnValue({} as Window);
+    const tab = { closed: false, opener: {} as unknown, location: { href: '' } };
+    const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
     mount('/jobs?section=hot&job=northwind-labs-100');
     const button = await screen.findByRole('button', { name: 'Resume (PDF)' });
     expect(screen.queryByRole('button', { name: 'Cover letter (PDF)' })).toBeNull();
     await userEvent.click(button);
-    await waitFor(() => expect(open).toHaveBeenCalledWith('blob:fake-1', '_blank', 'noopener'));
+    expect(open).toHaveBeenCalledWith('', '_blank');                      // blank tab first (inside the tap)
+    await waitFor(() => expect(tab.location.href).toBe('blob:fake-1'));
+    expect(tab.opener).toBeNull();
+    expect(screen.queryByText(/blocked the new tab/)).toBeNull();
     const blob = (create.mock.calls[0] as unknown as [Blob])[0];
     expect(blob.type).toBe('application/pdf');
+    const dl = await screen.findByRole('link', { name: /^Download / });
+    expect(dl).toHaveAttribute('href', 'blob:fake-1');
+    expect(dl).toHaveAttribute('download');
   });
 
-  it('openPdf revokes the Blob URL after 60 s and reports a blocked tab', () => {
+  it('a blocked tab (window.open returns null) shows the toast and still offers the Download link', async () => {
+    Object.assign(URL, { createObjectURL: () => 'blob:fake-2', revokeObjectURL: vi.fn() });
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    mount('/jobs?section=hot&job=northwind-labs-100');
+    await userEvent.click(await screen.findByRole('button', { name: 'Resume (PDF)' }));
+    expect(await screen.findByText(/blocked the new tab/)).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /^Download / })).toHaveAttribute('href', 'blob:fake-2');
+  });
+
+  it('openBlankTab opens plainly (noopener would always return null) and cuts the opener by hand', () => {
+    const tab = { opener: {} as unknown };
+    const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
+    expect(openBlankTab()).toBe(tab);
+    expect(open).toHaveBeenCalledWith('', '_blank');
+    expect(tab.opener).toBeNull();
+    open.mockReturnValue(null);
+    expect(openBlankTab()).toBeNull();
+  });
+
+  it('showPdf revokes the Blob URL after 60 s', () => {
     vi.useFakeTimers();
     const revoke = vi.fn();
     Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: revoke });
-    const open = vi.spyOn(window, 'open').mockReturnValue(null);
-    expect(openPdf(TINY_PDF_B64)).toBe(false);
-    expect(open).toHaveBeenCalled();
+    const h = showPdf(TINY_PDF_B64, null);
+    expect(h.url).toBe('blob:x');
     vi.advanceTimersByTime(REVOKE_AFTER_MS - 1);
     expect(revoke).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(revoke).toHaveBeenCalledWith('blob:x');
+    h.revoke();
+    expect(revoke).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });
 });
 
+describe('Drawer Tailor / Re-tailor rules', () => {
+  it('a ready row with a resume shows Re-tailor (force) and no Tailor', async () => {
+    const data = mount('/jobs?section=hot&job=northwind-labs-100');
+    const group = await screen.findByRole('group', { name: 'Run on the laptop' });
+    expect(within(group).queryByRole('button', { name: 'Tailor' })).toBeNull();
+    await userEvent.click(within(group).getByRole('button', { name: 'Re-tailor' }));
+    await waitFor(async () => expect((await data.listCommands())[0]).toMatchObject({ kind: 'tailor', payload: { force: true } }));
+  });
+
+  it('a rated row without a resume shows Tailor (no force), no Re-tailor and no Apply', async () => {
+    const data = mount('/jobs?section=below');
+    await screen.findByRole('list', { name: 'Jobs' });
+    await userEvent.click(within(screen.getByRole('list', { name: 'Jobs' })).getAllByRole('button')[0]!);
+    const group = await screen.findByRole('group', { name: 'Run on the laptop' });
+    expect(within(group).queryByRole('button', { name: 'Re-tailor' })).toBeNull();
+    expect(within(group).queryByRole('button', { name: 'Apply' })).toBeNull();
+    await userEvent.click(within(group).getByRole('button', { name: 'Tailor' }));
+    await waitFor(async () => expect((await data.listCommands())[0]).toMatchObject({ kind: 'tailor', payload: { force: false } }));
+  });
+
+  it('a manual row without a resume offers neither', async () => {
+    const data = new FakeApi();
+    const row = (await data.listJobs({ sections: ['manual'] }))[0]!;
+    expect(row.resume_file).not.toBe('');                                  // seeded manual rows have one: Re-tailor
+    expect(retailorable(row)).toBe(true);
+    expect(tailorable({ ...row, resume_file: '' })).toBe(false);
+    expect(retailorable({ ...row, resume_file: '' })).toBe(false);
+  });
+});
+
 describe('Activity', () => {
+  it('ResultNote shows the skipped jobs (with why) and a summary when present', () => {
+    const { container, rerender } = render(<ResultNote c={{ result: null }} />);
+    expect(container).toBeEmptyDOMElement();
+    rerender(<ResultNote c={{ result: { job_keys: ['a', 'b'] } }} />);
+    expect(container).toBeEmptyDOMElement();
+    rerender(<ResultNote c={{ result: { summary: '1 tailored', skipped: [{ job_key: 'b', reason: 'already has a resume' }] } }} />);
+    expect(screen.getByText('1 tailored')).toBeInTheDocument();
+    expect(screen.getByText(/Skipped 1 job: b \(already has a resume\)/)).toBeInTheDocument();
+  });
+
+  it('the queue row of a partly skipped command says what was skipped', async () => {
+    const data = mount('/activity', true);
+    await screen.findByRole('list', { name: 'Commands' });
+    act(() => data.externalCommand(12, { result: { job_keys: ['a'], skipped: [{ job_key: 'zed-1', reason: 'status manual, no resume' }] } }));
+    expect(await screen.findByText(/Skipped 1 job: zed-1 \(status manual, no resume\)/)).toBeInTheDocument();
+  });
+
   it('shows the laptop, what is running and the queue; Cancel works on queued and running', async () => {
     const data = mount('/activity', true);
     const laptop = await screen.findByRole('heading', { name: 'Laptop' });
@@ -260,7 +387,14 @@ describe('Activity', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Pause 8h' }));
     await userEvent.click(screen.getByRole('button', { name: 'Resume' }));
     await waitFor(async () => expect((await data.listCommands()).slice(0, 2).map((c) => [c.kind, c.payload])).toEqual([['resume', {}], ['pause', { hours: 8 }]]));
+  });
+
+  it('the Laptop card shows Offline when the last heartbeat is old (read by polling, not pushed)', async () => {
+    const data = new FakeApi();
     data.setAgentOnline(false);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<Providers backend={{ data, auth: new FakeAuth({ signedIn: true }) }} client={client}>
+      <MemoryRouter initialEntries={['/activity']}><AppRoutes /></MemoryRouter></Providers>);
     expect(await screen.findByText('Offline')).toBeInTheDocument();
   });
 

@@ -25,6 +25,23 @@ export function describeCommand(c: Pick<CommandRow, 'kind' | 'payload'>): string
   }
 }
 
+/** What the agent reported back: a summary, and the jobs it skipped (with why) in a tailor or apply command. */
+export function ResultNote({ c }: { c: Pick<CommandRow, 'result'> }) {
+  const r = c.result;
+  if (!r) return null;
+  const skipped = Array.isArray(r.skipped) ? (r.skipped as { job_key?: unknown; reason?: unknown }[]) : [];
+  const summary = typeof r.summary === 'string' ? r.summary : '';
+  if (!summary && skipped.length === 0) return null;
+  return (
+    <div className="break-words text-mut">
+      {summary && <p>{summary}</p>}
+      {skipped.length > 0 && (
+        <p>Skipped {plural(skipped.length, 'job')}: {skipped.map((s) => `${String(s.job_key ?? '')}${s.reason ? ` (${String(s.reason)})` : ''}`).join(', ')}</p>
+      )}
+    </div>
+  );
+}
+
 function LaptopCard() {
   const q = useAgent();
   return (
@@ -101,6 +118,7 @@ function Queue() {
                     )}
                   </div>
                   {c.error && <p className="break-words text-err">{c.error}</p>}
+                  <ResultNote c={c} />
                 </Card>
               </li>
             ))}

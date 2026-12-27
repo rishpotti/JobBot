@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { INPUT } from '../auth/AuthLayout';
 import type { ApprovalRow } from '../data/api';
 import { errorMessage } from '../data/errors';
-import { useAnswerApproval, useApprovals, useApprovalScreenshot, useNow } from '../data/queries';
+import { useAnswerApproval, useApproval, useApprovalScreenshot, useNow } from '../data/queries';
 import { Badge, Button, Card, Dialog, EmptyState, Spinner, useToast } from '../ui';
 import { age } from './format';
 import { Loaded, Page } from './parts';
@@ -47,13 +47,16 @@ export function ApprovalListItem({ a }: { a: ApprovalRow }) {
 }
 
 function Screenshot({ a }: { a: ApprovalRow }) {
-  const q = useApprovalScreenshot(a.id, a.has_screenshot);
+  // A closed approval's screenshot (up to 2 MB) is fetched only when asked for; a pending one is the point of the page.
+  const [wanted, setWanted] = useState(false);
+  const q = useApprovalScreenshot(a.id, a.has_screenshot && (a.status === 'pending' || wanted));
   const [big, setBig] = useState(false);
   if (!a.has_screenshot) return null;
   return (
     <section aria-label="Filled form on the laptop" className="flex flex-col gap-2">
       <h2 className="text-lg font-semibold">Filled form on the laptop</h2>
-      {q.isError ? <p role="alert" className="text-err">{errorMessage(q.error)}</p>
+      {a.status !== 'pending' && !wanted ? <div><Button onClick={() => setWanted(true)}>Show screenshot</Button></div>
+        : q.isError ? <p role="alert" className="text-err">{errorMessage(q.error)}</p>
         : q.data === undefined ? <Spinner label="Loading screenshot" />
           : q.data === null ? <p className="text-mut">No screenshot was saved.</p> : (
             <>
@@ -192,14 +195,11 @@ function Detail({ a }: { a: ApprovalRow }) {
 
 export function ApprovalDetail() {
   const id = Number(useParams().id);
-  const q = useApprovals();
+  const q = useApproval(id);
   return (
     <Page title="Approval" actions={<Link to="/inbox">Back to Inbox</Link>}>
-      <Loaded q={q}>{(rows) => {
-        const a = rows.find((x) => x.id === id);
-        return a ? <Detail key={a.id} a={a} />
-          : <EmptyState title="Approval not found">It may be older than the last 30, or it belongs to another account.</EmptyState>;
-      }}</Loaded>
+      <Loaded q={q}>{(a) => a ? <Detail key={a.id} a={a} />
+        : <EmptyState title="Approval not found">It may belong to another account, or it was removed.</EmptyState>}</Loaded>
     </Page>
   );
 }

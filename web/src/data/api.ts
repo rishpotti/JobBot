@@ -18,7 +18,7 @@ export interface JobsQuery { sections?: Section[]; includeArchived?: boolean; ar
   /** Case-insensitive substring of company, title, location or fit_notes, matched on the server (lean rows back). */
   search?: string }
 export const LEAN_FIELDS = ['posting_id', 'job_key', 'company', 'title', 'location', 'url', 'ats', 'status', 'section',
-  'fit_score', 'priority', 'hot', 'archived', 'posted_at', 'applied_at', 'outcome', 'needs_human_reason',
+  'fit_score', 'priority', 'resume_file', 'hot', 'archived', 'posted_at', 'applied_at', 'outcome', 'needs_human_reason',
   'version'] as const satisfies readonly (keyof JobRow)[];
 export const EMPTY_JOB: JobRow = { posting_id: 0, job_key: '', company: '', title: '', location: '', region: '', url: '',
   ats: '', source: '', posted_at: '', scraped_at: '', salary_min: '', salary_max: '', salary_currency: '', status: '',
@@ -47,7 +47,7 @@ export interface ApprovalRow { id: number; command_id: number | null; job_key: s
   verdict: string | null; answer: string; answered_at: string | null; created_at: string; expires_at: string }
 export interface DocumentRow { id: number; job_key: string; kind: 'resume' | 'cover_letter'; file_name: string;
   size: number; updated_at: string }
-export type Table = 'user_jobs' | 'questions' | 'runs' | 'commands' | 'approvals' | 'agents';
+export type Table = 'user_jobs' | 'questions' | 'runs' | 'commands' | 'approvals';
 /** Per-event info. Jobs carry the id/version (the row is fetched lean); the small tables carry the changed row itself
  *  (`row` = the new row, or the old key for a delete), so the cache is patched from the payload without a refetch. */
 export type ChangeInfo = { postingId?: number; version?: number; event?: 'INSERT' | 'UPDATE' | 'DELETE'; row?: Record<string, unknown> };
@@ -69,6 +69,7 @@ export interface DataApi {
   cancelCommand(id: number): Promise<CommandRow>;
   agentStatus(): Promise<AgentStatus>;            // online = last_seen_at within 90 s; newest agent row
   listApprovals(opts?: { pendingOnly?: boolean }): Promise<ApprovalRow[]>;   // no bytes
+  getApproval(id: number): Promise<ApprovalRow | null>;                      // the one full row (with body)
   approvalScreenshot(id: number): Promise<string | null>;                    // data URL
   answerApproval(id: number, verdict: string, answer?: string): Promise<ApprovalRow>;
   listDocuments(jobKey: string): Promise<DocumentRow[]>;

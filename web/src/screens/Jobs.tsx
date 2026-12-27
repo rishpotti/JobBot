@@ -114,7 +114,7 @@ export function Jobs() {
           </p>
         </>
       )}</Loaded>
-      {selecting && <SelectBar keys={[...picked]} onClear={() => setPicked(new Set())} />}
+      {selecting && <SelectBar rows={(all ?? []).filter((r) => picked.has(r.job_key))} keys={[...picked]} onClear={() => setPicked(new Set())} />}
       <DrawerHost jobKey={drawer.jobKey} onClose={drawer.close} />
     </Page>
   );
