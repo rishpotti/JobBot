@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, Checkbox } from '../ui';
 import type { JobRow } from '../data/api';
-import { retailorable, tailorable } from './jobsView';
+import { pickable, retailorable, tailorable } from './jobsView';
 import { plural, useQueue } from './queue';
 
 export const APPLY_MAX = 10;
@@ -18,7 +18,9 @@ export function SelectBar({ keys, rows, onClear }: { keys: string[]; rows: JobRo
   // Only rows the laptop will accept (the dashboard's rules): Tailor for rated rows with no resume, Re-tailor for ready/manual rows with one.
   const tailorKeys = rows.filter(tailorable).map((r) => r.job_key);
   const retailorKeys = rows.filter(retailorable).map((r) => r.job_key);
-  const tooManyApply = n > APPLY_MAX;
+  const applyKeys = rows.filter(pickable).map((r) => r.job_key);
+  const na = applyKeys.length;
+  const tooManyApply = na > APPLY_MAX;
   const tooManyTailor = tailorKeys.length > TAILOR_MAX;
   const tooManyRetailor = retailorKeys.length > TAILOR_MAX;
   return (
@@ -28,8 +30,8 @@ export function SelectBar({ keys, rows, onClear }: { keys: string[]; rows: JobRo
         onClick={() => void run('tailor', `tailor ${plural(tailorKeys.length, 'job')}`, { job_keys: tailorKeys, force: false })}>Tailor ({tailorKeys.length})</Button>
       <Button disabled={pending || retailorKeys.length === 0 || tooManyRetailor}
         onClick={() => void run('tailor', `re-tailor ${plural(retailorKeys.length, 'job')}`, { job_keys: retailorKeys, force: true })}>Re-tailor ({retailorKeys.length})</Button>
-      <Button variant="primary" disabled={pending || n === 0 || tooManyApply}
-        onClick={() => void run('apply', `${dry ? 'dry run of ' : ''}apply to ${plural(n, 'job')}`, { n, job_keys: keys, dry })}>Apply ({n})</Button>
+      <Button variant="primary" disabled={pending || na === 0 || tooManyApply}
+        onClick={() => void run('apply', `${dry ? 'dry run of ' : ''}apply to ${plural(na, 'job')}`, { n: na, job_keys: applyKeys, dry })}>Apply ({na})</Button>
       <Checkbox label="Dry run" checked={dry} onChange={(e) => setDry(e.target.checked)} />
       <Button variant="ghost" disabled={n === 0} onClick={onClear}>Clear</Button>
       {(tooManyApply || tooManyTailor || tooManyRetailor) && (

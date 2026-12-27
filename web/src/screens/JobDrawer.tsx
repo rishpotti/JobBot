@@ -8,7 +8,7 @@ import { openBlankTab, REVOKE_AFTER_MS, showPdf, type PdfHandle } from './docume
 import { useQueue } from './queue';
 import { useJobActions } from './actions';
 import { dateOnly, salary } from './format';
-import { canAct, retailorable, tailorable } from './jobsView';
+import { applyBlock, canAct, retailorable, tailorable } from './jobsView';
 
 const ACTIONS: { action: JobAction; label: string }[] = [
   { action: 'applied', label: 'Mark applied' },
@@ -113,13 +113,16 @@ export function JobDrawer({ job, loading, onClose }: { job: JobRow | null; loadi
               {retailorable(job) && (
                 <Button disabled={queuing} onClick={() => void queue('tailor', { job_keys: [job.job_key], force: true }, `re-tailor ${job.company}`)}>Re-tailor</Button>
               )}
-              {job.status === 'ready' && (
+              {job.status === 'ready' && !applyBlock(job) && (
                 <>
                   <Button disabled={queuing} onClick={() => void queue('apply', { n: 1, job_keys: [job.job_key], dry: false }, `apply to ${job.company}`)}>Apply</Button>
                   <Button variant="ghost" disabled={queuing} onClick={() => void queue('apply', { n: 1, job_keys: [job.job_key], dry: true }, `dry run for ${job.company}`)}>Dry run</Button>
                 </>
               )}
             </div>
+          )}
+          {!job.archived && ['ready', 'manual'].includes(job.status.trim().toLowerCase()) && applyBlock(job) && (
+            <p className="text-mut">{applyBlock(job)}</p>
           )}
           <Documents jobKey={job.job_key} />
           <dl className="grid gap-3">

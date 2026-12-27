@@ -96,6 +96,7 @@ BAD = [
     ("apply", {"n": 1, "job_keys": None}, "22023"),
     ("apply", {"n": 1, "job_keys": [1]}, "22023"), ("apply", {"n": 1, "job_keys": ["bad key"]}, "22023"),
     ("apply", {"n": 1, "job_keys": ["a" * 301]}, "22023"), ("apply", {"n": 1, "job_keys": ["x;drop"]}, "22023"),
+    ("apply", {"n": 1, "job_keys": ["-rf"]}, "22023"), ("tailor", {"job_keys": ["-k1"]}, "22023"),
     ("apply", {"n": 1, "job_keys": ["nope"]}, "P0002"), ("apply", {"n": 1, "job_keys": ["bk1"]}, "P0002"),
     ("apply", {"n": 1, "job_keys": ["arch"]}, "P0002"),
     ("tailor", {}, "22023"), ("tailor", {"job_keys": []}, "22023"), ("tailor", {"job_keys": ["k1"], "x": 1}, "22023"),

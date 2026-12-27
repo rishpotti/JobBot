@@ -239,7 +239,7 @@ create function public.queue_command(p_kind text, p_payload jsonb) returns publi
   language plpgsql security invoker set search_path = ''
 as $$
 declare
-  c_key_re constant text := '^[A-Za-z0-9:._/%?=~+-]+$';
+  c_key_re constant text := '^[A-Za-z0-9][A-Za-z0-9:._/%?=~+-]*$';
   v_in jsonb := coalesce(p_payload, '{}'::jsonb);
   v_out jsonb;
   v_allowed text[];

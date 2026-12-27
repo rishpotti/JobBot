@@ -90,6 +90,19 @@ export function retailorable(j: Pick<JobRow, 'status' | 'resume_file'>): boolean
   return ['ready', 'manual'].includes(j.status.trim().toLowerCase()) && !!j.resume_file.trim();
 }
 
+/** Why Apply is refused for a row, or '' when an apply session can claim it. Mirrors `pickable` in scripts/dashboard.py.
+ *  Gap: the dashboard also refuses manual rows whose company is on the user's private manual_companies list; that list is not
+ *  in the database, so only the `referral:` tag in apply_notes (full row, drawer only; lean rows carry none) is visible here. */
+export function applyBlock(j: Pick<JobRow, 'status' | 'url'> & { apply_notes?: string }): string {
+  const st = j.status.trim().toLowerCase();
+  if (st === 'manual' && (j.apply_notes ?? '').includes('referral:')) return 'Referral company: apply by hand';
+  let host = '';
+  try { host = new URL(j.url.trim()).hostname.toLowerCase(); } catch { /* not a URL */ }
+  if (host === 'indeed.com' || host.endsWith('.indeed.com')) return 'Indeed link: no company page';
+  return ['ready', 'manual'].includes(st) ? '' : 'Not ready to apply';
+}
+export const pickable = (j: Parameters<typeof applyBlock>[0]): boolean => applyBlock(j) === '';
+
 export function parseSection(v: string | null): SectionFilter {
   return SECTION_CHIPS.some((c) => c.id === v) ? (v as SectionFilter) : 'all';
 }

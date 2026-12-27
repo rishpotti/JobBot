@@ -11,7 +11,7 @@ import { OFFLINE_NOTE } from './queue';
 import { GO_NOTE } from './ApprovalDetail';
 import { openBlankTab, REVOKE_AFTER_MS, showPdf } from './documents';
 import { describeCommand, ResultNote } from './Activity';
-import { retailorable, tailorable } from './jobsView';
+import { applyBlock, pickable, retailorable, tailorable } from './jobsView';
 import { TINY_PDF_B64 } from '../data/seed';
 
 function mount(path: string, withShell = false) {
@@ -222,6 +222,15 @@ describe('Select mode and queue actions', () => {
     expect(within(bar).getByRole('button', { name: 'Tailor (0)' })).toBeDisabled();
     await userEvent.click(within(bar).getByRole('button', { name: 'Re-tailor (1)' }));
     await waitFor(async () => expect((await data.listCommands())[0]).toMatchObject({ kind: 'tailor', payload: { force: true } }));
+  });
+
+  it('pickable / applyBlock mirror the dashboard: no Indeed links, no referral rows, only ready/manual', () => {
+    expect(pickable({ status: 'ready', url: 'https://boards.greenhouse.io/x/1' })).toBe(true);
+    expect(pickable({ status: 'manual', url: 'https://x.com/1', apply_notes: 'manual:user' })).toBe(true);
+    expect(applyBlock({ status: 'manual', url: 'https://x.com/1', apply_notes: 'referral:2026-12-01' })).toBe('Referral company: apply by hand');
+    expect(applyBlock({ status: 'ready', url: 'https://www.indeed.com/viewjob?jk=1' })).toBe('Indeed link: no company page');
+    expect(pickable({ status: 'rated', url: 'https://x.com/1' })).toBe(false);
+    expect(pickable({ status: 'ready', url: 'notaurl' })).toBe(true);
   });
 
   it('tailorable / retailorable follow the dashboard rules', () => {
