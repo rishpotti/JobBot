@@ -267,6 +267,16 @@ def test_apply_ineligible_key_refused(env):
     assert env.spawned == []
 
 
+def test_apply_skips_ineligible_and_runs_the_rest(env):
+    ag = env.make()
+    env.store.queue.append(cmd(4, "apply", {"n": 3, "job_keys": ["ready1", "applied1", "ghost"]}))
+    ag.tick()
+    p = env.spawned[0]
+    assert p.args[p.args.index("-N") + 1] == "1" and p.args[p.args.index("-Job") + 1] == "ready1"
+    sess = ag.sessions[4]
+    assert {s["job_key"] for s in sess.skipped} == {"applied1", "ghost"}
+
+
 def test_apply_key_not_owned_refused(env):
     env.store.owned.discard("ready1")
     ag = env.make()

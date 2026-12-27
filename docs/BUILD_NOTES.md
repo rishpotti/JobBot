@@ -3,6 +3,26 @@
 Running notes on how the engineering loop (`docs/ENGINEERING_LOOP.md`) costs time or tokens, so the loop can be
 refined. Newest first. Each entry: what happened, what it cost, what to try instead.
 
+## Phase 3b: run everything from the phone (2026-12-27, fourth run of the loop)
+
+Token use (subagents): S 143k, W 193k, A 132k, G 137k, review 156k + 85k, fixers 112k + 127k + 113k, round 2 76k +
+59k. About 1.33M tokens for ~6k lines (Python, SQL, TypeScript, PowerShell, skill text).
+
+- **The spec checklist worked:** the 3b spec had an egress budget and a safety model up front; round 1 found no safety
+  break and only one egress item (a `select *` poll), versus 3a's two egress bugs. Keep "egress budget" and "safety
+  invariant" as required spec sections.
+- **Waves by dependency again paid off:** S and W in wave 1 (W only needed the SQL contract and the fake backend), A
+  and G in wave 2 on S's store. Nobody idled.
+- **Parallel builders in one worktree share an index:** one fixer's `git commit -- <paths>` swept the other fixers'
+  ISSUES.md edits into its commit, and a builder saw another's uncommitted lint error. Harmless here; try: each fixer
+  commits only `git add <paths>` + `git commit` (no pathspec commit), and ISSUES.md status flips are done by the lead.
+- **Prompt hygiene:** the lead's round-1 prompt for A thought aloud ("no — that loses it") instead of stating the
+  rule; the fixer chose well anyway. Write the decision, not the deliberation.
+- **Full-suite runs are the long pole** (~12 minutes with Postgres tests); three agents each ran it once and one was
+  cut off by its own 590 s timeout. Try: run the full suite once in the review only, builders run their own files.
+- **Spec gap found in inspection:** the spec made apply all-or-nothing on refused keys but tailor skip-and-continue;
+  with the web app unable to see the private referral list, a Select batch could fail whole. State one rule for both.
+
 ## Phase 3a: the web app (2026-12-26, third run of the loop)
 
 Token use: S 131k, R 50k, W1 118k build + 193k resumed fix, W2 108k, review 140k + 97k (fresh), fixers 59k + final.

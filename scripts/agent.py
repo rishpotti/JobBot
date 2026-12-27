@@ -391,17 +391,25 @@ class Agent:
             owned = self.store.owned_job_keys(keys)
             rows = self.rows()
         if kind == "apply":
+            # Like tailor: jobs the laptop refuses are skipped with a reason and the rest go ahead. The web app cannot
+            # see the private referral list, so a Select-mode batch may include a referral company (P3B-R2-04).
+            picked = []
             for k in keys:
                 row = rows.get(k)
                 if k not in owned or row is None:
-                    raise Refused(f"{k} is not one of your open jobs")
-                if not dashboard.pickable(row):
+                    skipped.append({"job_key": k, "reason": "not one of your open jobs"})
+                elif not dashboard.pickable(row):
                     status = str(row.get("status", "")).strip().lower() or "unknown"
-                    raise Refused(f"{row.get('company') or k} is {status!r}: only ready rows and manual rows "
-                                  "(not referral companies, not an Indeed link) can be applied to")
-            args = self._command_line("apply_session.ps1", "-Phone", "-CommandId", str(command_id), "-N", str(p["n"]),
-                                      *(["-Job", ",".join(keys)] if keys else []), *(["-Dry"] if p["dry"] else []))
-            return args, keys, []
+                    why = "only ready or manual rows, not a referral company or an Indeed link"
+                    skipped.append({"job_key": k, "reason": f"status {status!r}: {why}"})
+                else:
+                    picked.append(k)
+            if keys and not picked:
+                raise Refused("no eligible job: " + "; ".join(f"{s['job_key']}: {s['reason']}" for s in skipped)[:600])
+            n = max(1, p["n"] - len(skipped))
+            args = self._command_line("apply_session.ps1", "-Phone", "-CommandId", str(command_id), "-N", str(n),
+                                      *(["-Job", ",".join(picked)] if picked else []), *(["-Dry"] if p["dry"] else []))
+            return args, picked, skipped
         eligible, rebuild = [], False
         for k in keys:
             row = rows.get(k)
