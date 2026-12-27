@@ -19,6 +19,11 @@
   powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 5 -Ats ashby -Unattended
   powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -Job lever:5688c106-... -Dry
   powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 2 -Job "ashby:abc...,lever:def..."   (dashboard: Apply to selected)
+  powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -Phone -CommandId 42 -N 3   (the laptop agent, from the web app)
+
+.PARAMETER Phone
+  Started by the laptop agent for a command queued in the web app (needs -CommandId). Approvals (Submit, questions)
+  go through the app instead of the chat (JOBBOT_APPROVAL_CHANNEL=app); always supervised, never -Unattended.
 #>
 param(
     [ValidateRange(1, 25)][int]$N = 1,
@@ -26,6 +31,8 @@ param(
     [string]$Job = "",
     [switch]$Dry,
     [switch]$Unattended,
+    [switch]$Phone,
+    [ValidateRange(0, 2147483647)][long]$CommandId = 0,
     [string]$ClaudePath = "",
     [switch]$KeepOpen    # do not close the window when the batch is over
 )
@@ -44,6 +51,8 @@ $env:JOBBOT_APPLY_SESSION = 's{0}-{1}' -f (Get-Date -Format 'yyyyMMddHHmmss'), $
 $tectonicDir = Join-Path $HOME '.jobbot\bin'
 if (Test-Path $tectonicDir) { $env:PATH = "$tectonicDir;$env:PATH" }
 
+if ($Phone -and $CommandId -lt 1) { throw "-Phone needs -CommandId" }
+if ($Phone -and $Unattended) { throw "-Phone is always supervised; do not combine it with -Unattended" }
 if ($Ats -and $Ats -notmatch '^[a-z0-9_,]+$') { throw "bad -Ats: $Ats (lowercase ATS names separated by commas)" }
 
 if (-not $ClaudePath) { $ClaudePath = (Get-Command claude -ErrorAction Stop).Source }
@@ -73,6 +82,15 @@ $Fill = @(
 # by applier_guard.py: after the applier reports awaiting_go, every click or keypress is blocked until the supervisor
 # records your go with `apply_tools approve`.
 $Allowed = $Supervisor + $Fill + @('mcp__claude-in-chrome__computer')
+if ($Phone) {
+    # approvals (Submit, questions) are asked and answered in the web app; keep in sync with the apply-batch allowed-tools
+    $Allowed += @('Bash(python -m scripts.approvals *)', 'PowerShell(python -m scripts.approvals *)')
+    $env:JOBBOT_APPROVAL_CHANNEL = 'app'
+    $env:JOBBOT_COMMAND_ID = [string]$CommandId
+} else {
+    Remove-Item Env:JOBBOT_APPROVAL_CHANNEL -ErrorAction SilentlyContinue
+    Remove-Item Env:JOBBOT_COMMAND_ID -ErrorAction SilentlyContinue
+}
 if ($Unattended) {
     Remove-Item Env:JOBBOT_APPLY_SUPERVISED -ErrorAction SilentlyContinue
 } else {
@@ -94,14 +112,15 @@ if ($Unattended) {
     Write-Host "UNATTENDED apply session: graduated auto-submit ATSs submit without your go." -ForegroundColor Yellow
     Write-Host "Guards left: applier rules, guard hook (URL allow-list, action cap), presubmit checks." -ForegroundColor Yellow
 } else {
-    Write-Host "Supervised apply session: every submit waits for your go in the chat." -ForegroundColor Cyan
+    $where = $(if ($Phone) { "your go in the web app (command $CommandId)" } else { "your go in the chat" })
+    Write-Host "Supervised apply session: every submit waits for $where." -ForegroundColor Cyan
 }
 Write-Host "Starting: claude --chrome `"$prompt`""
 
 $log = Join-Path $Repo 'logs\dashboard_actions.jsonl'
 New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
 $entry = @{ ts = (Get-Date).ToUniversalTime().ToString('s') + 'Z'; action = 'apply_session'; n = $N; ats = $Ats
-            job = $Job; dry = [bool]$Dry; unattended = [bool]$Unattended } | ConvertTo-Json -Compress
+            job = $Job; dry = [bool]$Dry; unattended = [bool]$Unattended; phone = [bool]$Phone; command_id = $CommandId } | ConvertTo-Json -Compress
 [IO.File]::AppendAllText($log, $entry + "`n", (New-Object Text.UTF8Encoding($false)))  # no BOM: readers parse JSON lines
 
 # The prompt goes first: --allowedTools takes a list and would swallow a prompt placed after it.

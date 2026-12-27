@@ -1,0 +1,458 @@
+"""The laptop agent: runs the commands the web app queues (apply / tailor / rate sessions, pause, resume).
+
+    python -m scripts.agent run [--once] [--poll 5] [--dry-run]
+    python -m scripts.agent status
+
+One instance (work/agent.lock). Every 30 s and on every change it writes a heartbeat (paused state, running
+sessions); every `--poll` seconds it claims the oldest queued command, re-validates the payload (it is data from the
+database, never trusted), and starts the same Claude Code session the dashboard starts: an argument list for
+PowerShell (never a shell string), in a new console. A running session is tracked until it exits or the app asks to
+cancel it (the process tree is killed). Approvals of a finished session are closed, its documents are synced, and an
+ntfy push says how it went. Only the laptop's own rules apply: paused, a live rating run, or another session running
+refuse a command (the same checks as scripts/dashboard.py).
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import logging
+import logging.handlers
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+LOCK_FILE = ROOT / "work" / "agent.lock"
+LOG_FILE = ROOT / "logs" / "agent.log"
+VERSION = "1"
+HEARTBEAT_S = 30
+DOCS_EVERY_S = 30 * 60
+KEY_RE = re.compile(r"[A-Za-z0-9:._\-/%?=~+]{1,300}")
+KINDS = ("apply", "tailor", "rate", "pause", "resume")
+SESSION_KINDS = ("apply", "tailor", "rate")  # one at a time
+log = logging.getLogger("jobbot.agent")
+
+
+class Refused(Exception):
+    """The command cannot run (bad payload, paused, busy, ineligible). The text goes to the command's error."""
+
+
+@dataclass
+class Session:
+    command_id: int
+    kind: str
+    proc: object
+    started_at: str
+    job_keys: list[str]
+    dry: bool = False
+    skipped: list[dict] = field(default_factory=list)
+    cancelled: bool = False
+
+
+def utc_iso(ts: datetime | None = None) -> str:
+    return (ts or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _taskkill(pid: int) -> None:
+    subprocess.run(["taskkill", "/T", "/F", "/PID", str(int(pid))], capture_output=True, check=False)  # noqa: S603,S607
+
+
+def setup_logging(path: Path = LOG_FILE) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = logging.handlers.RotatingFileHandler(path, maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+
+
+# ── single instance ──────────────────────────────────────────────────────────
+
+def acquire_lock(path: Path = LOCK_FILE) -> bool:
+    """False when another live agent holds the lock; a stale lock (its pid is gone) is replaced."""
+    from scripts import runlock
+
+    path = Path(path)
+    if path.exists() and runlock.lock_is_live(path):
+        pid, _ = runlock.parse_lock(path.read_text(encoding="utf-8-sig", errors="replace"))
+        if pid != os.getpid():
+            return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{os.getpid()}|{runlock.process_start(os.getpid()) or 0}", encoding="utf-8")
+    return True
+
+
+def release_lock(path: Path = LOCK_FILE) -> None:
+    from scripts import runlock
+
+    with contextlib.suppress(OSError):
+        pid, _ = runlock.parse_lock(Path(path).read_text(encoding="utf-8-sig", errors="replace"))
+        if pid == os.getpid():
+            Path(path).unlink()
+
+
+# ── validation ───────────────────────────────────────────────────────────────
+
+def _keys(payload: dict, limit: int, required: bool) -> list[str]:
+    keys = payload.get("job_keys", [])
+    if not isinstance(keys, list) or not all(isinstance(k, str) and KEY_RE.fullmatch(k) for k in keys):
+        raise Refused("job_keys must be a list of job keys")
+    keys = list(dict.fromkeys(keys))
+    if len(keys) > limit or (required and not keys):
+        raise Refused(f"give {1 if required else 0} to {limit} job keys")
+    return keys
+
+
+def _only(payload, allowed: set[str]) -> dict:
+    if not isinstance(payload, dict) or set(payload) - allowed:
+        raise Refused("unexpected payload")
+    return payload
+
+
+def validate(kind: str, payload) -> dict:
+    """Normalised payload for `kind`, or Refused. Mirrors queue_command in the database."""
+    if kind not in KINDS:
+        raise Refused(f"unknown command kind {kind!r}")
+    if kind == "apply":
+        p = _only(payload, {"n", "job_keys", "dry"})
+        n, dry = p.get("n"), p.get("dry", False)
+        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 10:
+            raise Refused("n must be an integer from 1 to 10")
+        if not isinstance(dry, bool):
+            raise Refused("dry must be true or false")
+        keys = _keys(p, 10, False)
+        if n < len(keys):
+            raise Refused("n is smaller than the number of job_keys")
+        return {"n": n, "job_keys": keys, "dry": dry}
+    if kind == "tailor":
+        p = _only(payload, {"job_keys", "force"})
+        force = p.get("force", False)
+        if not isinstance(force, bool):
+            raise Refused("force must be true or false")
+        return {"job_keys": _keys(p, 25, True), "force": force}
+    if kind == "rate":
+        p = _only(payload, {"fresh"})
+        if not isinstance(p.get("fresh", False), bool):
+            raise Refused("fresh must be true or false")
+        return {"fresh": p.get("fresh", False)}
+    if kind == "pause":
+        p = _only(payload, {"hours"})
+        h = p.get("hours")
+        if h is not None and (isinstance(h, bool) or not isinstance(h, (int, float)) or not 0.5 <= h <= 168):
+            raise Refused("hours must be 0.5 to 168 or null")
+        return {"hours": h}
+    _only(payload, set())
+    return {}
+
+
+# ── the agent ────────────────────────────────────────────────────────────────
+
+class Agent:
+    """Everything with a side effect outside the database is injectable (tests never start a process or push)."""
+
+    def __init__(self, *, store=None, agent_id: str | None = None, root: Path = ROOT, popen=subprocess.Popen,
+                 kill=_taskkill, clock=time.monotonic, sleep=time.sleep, push=None, rows=None, docs=None,
+                 pause=None, runlock=None, claude_path: str | None = None, powershell: str | None = None,
+                 app_url: str | None = None, poll: float = 5.0, host: str | None = None):
+        if store is None:
+            from jobbot.store import remote as store
+        if pause is None:
+            from scripts import pause
+        if runlock is None:
+            from scripts import runlock
+        self.store, self.pause, self.runlock = store, pause, runlock
+        self.agent_id = agent_id or socket.gethostname()
+        self.host = host or socket.gethostname()
+        self.root, self.popen, self.kill, self.clock, self.sleep = root, popen, kill, clock, sleep
+        self._push, self._rows, self._docs = push, rows, docs
+        self.claude = claude_path if claude_path is not None else shutil.which("claude")
+        self.powershell = powershell or shutil.which("powershell") or "powershell.exe"
+        self.app_url = app_url if app_url is not None else os.environ.get("JOBBOT_APP_URL", "").strip()
+        self.poll = poll
+        self.sessions: dict[int, Session] = {}
+        self._beat_at = -1e9
+        self._docs_at = self.clock()
+        self._dirty = True
+
+    # -- helpers
+    def rows(self) -> dict[str, dict]:
+        if self._rows is not None:
+            data = self._rows()
+        else:
+            from scripts.docs_sync import load_rows
+
+            data = load_rows()
+        return {str(r.get("job_key", "")): r for r in data}
+
+    def push(self, title: str, message: str) -> None:
+        url = self.app_url.rstrip("/") + "/activity" if self.app_url else None
+        try:
+            if self._push is not None:
+                self._push(title, message, url)
+            else:
+                from scripts import notify
+
+                notify.push(title, message, url)
+        except Exception:  # noqa: BLE001 - a push never breaks the loop
+            log.warning("push failed", exc_info=True)
+
+    def sync_docs(self, keys: list[str] | None) -> None:
+        try:
+            if self._docs is not None:
+                self._docs(keys)
+                return
+            from scripts import docs_sync
+
+            res = docs_sync.sync(keys, store=self.store, root=self.root)
+            log.info("documents: %s", {k: v for k, v in res.items() if k != "files"})
+        except Exception:  # noqa: BLE001
+            log.warning("documents sync failed", exc_info=True)
+
+    def running_entries(self) -> list[dict]:
+        return [{"command_id": s.command_id, "kind": s.kind, "started_at": s.started_at, "job_keys": s.job_keys,
+                 **({"dry": True} if s.dry else {})} for s in self.sessions.values()]
+
+    def heartbeat(self) -> None:
+        paused, until = self.pause.state()
+        self.store.heartbeat(self.agent_id, version=VERSION, host=self.host, paused=paused,
+                             paused_until=utc_iso(until.astimezone(UTC)) if until else None,
+                             running=self.running_entries(), info={"pid": os.getpid()})
+        self._beat_at, self._dirty = self.clock(), False
+
+    def busy(self) -> bool:
+        return bool(self.sessions)
+
+    # -- command handling
+    def _command_line(self, script: str, *extra: str) -> list[str]:
+        args = [self.powershell, "-ExecutionPolicy", "Bypass", "-File", str(self.root / "scripts" / script), *extra]
+        if self.claude:
+            args += ["-ClaudePath", self.claude]
+        return args
+
+    def build(self, kind: str, p: dict, command_id: int) -> tuple[list[str], list[str], list[dict]]:
+        """(argument list, job keys, skipped) for a session command after the laptop's own checks."""
+        from scripts import dashboard
+
+        if self.pause.state()[0] and kind in ("apply", "rate"):
+            raise Refused(f"JobBot is {self.pause.describe()}; resume it first")
+        if self.runlock.lock_is_live():
+            raise Refused("a rating or contacts run is active right now")
+        if self.busy():
+            raise Refused("another session started by the agent is still running")
+        if kind == "rate":
+            return self._command_line("run_rating.ps1", *(["-Fresh"] if p["fresh"] else [])), [], []
+        keys, skipped = p["job_keys"], []
+        if keys:
+            owned = self.store.owned_job_keys(keys)
+            rows = self.rows()
+        if kind == "apply":
+            for k in keys:
+                row = rows.get(k)
+                if k not in owned or row is None:
+                    raise Refused(f"{k} is not one of your open jobs")
+                if not dashboard.pickable(row):
+                    status = str(row.get("status", "")).strip().lower() or "unknown"
+                    raise Refused(f"{row.get('company') or k} is {status!r}: only ready rows and manual rows "
+                                  "(not referral companies, not an Indeed link) can be applied to")
+            args = self._command_line("apply_session.ps1", "-Phone", "-CommandId", str(command_id), "-N", str(p["n"]),
+                                      *(["-Job", ",".join(keys)] if keys else []), *(["-Dry"] if p["dry"] else []))
+            return args, keys, []
+        eligible, rebuild = [], False
+        for k in keys:
+            row = rows.get(k)
+            if k not in owned or row is None:
+                skipped.append({"job_key": k, "reason": "not found"})
+            elif dashboard.tailorable(row):
+                eligible.append(k)
+            elif p["force"] and dashboard.retailorable(row):
+                eligible.append(k)
+                rebuild = True
+            else:
+                skipped.append({"job_key": k, "reason": "status " + (str(row.get("status", "")).strip() or "?")
+                                + (" (no resume to rebuild)" if p["force"] else ", already has a resume")})
+        if not eligible:
+            raise Refused("no eligible job: " + "; ".join(f"{s['job_key']}: {s['reason']}" for s in skipped)[:600])
+        args = self._command_line("tailor_session.ps1", "-Phone", "-CommandId", str(command_id),
+                                  "-Job", ",".join(eligible), *(["-Force"] if rebuild else []))
+        return args, eligible, skipped
+
+    def finish(self, command_id: int, status: str, *, result: dict | None = None, error: str = "") -> None:
+        try:
+            self.store.finish_command(command_id, status, result=result, error=error)
+        except Exception:  # noqa: BLE001
+            log.warning("could not finish command %s", command_id, exc_info=True)
+
+    def dispatch(self, cmd: dict) -> None:
+        cid, kind = int(cmd["id"]), str(cmd.get("kind", ""))
+        try:
+            p = validate(kind, cmd.get("payload"))
+            if kind == "pause":
+                until = self.pause.pause_on(p["hours"])
+                self.finish(cid, "done", result={"until": utc_iso(until.astimezone(UTC)) if until else None})
+                self._dirty = True
+                return
+            if kind == "resume":
+                self.pause.pause_off()
+                self.finish(cid, "done", result={})
+                self._dirty = True
+                return
+            args, keys, skipped = self.build(kind, p, cid)
+            flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10)
+            proc = self.popen(args, cwd=str(self.root), creationflags=flags)  # noqa: S603 - fixed argument list
+        except Refused as exc:
+            log.info("command %s (%s) refused: %s", cid, kind, exc)
+            self.finish(cid, "failed", error=str(exc))
+            self.push(f"JobBot: {kind} failed", str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001
+            log.warning("command %s (%s) could not start", cid, kind, exc_info=True)
+            self.finish(cid, "failed", error=f"could not start: {exc}"[:300])
+            self.push(f"JobBot: {kind} failed", "could not start")
+            return
+        dry = bool(p.get("dry"))
+        self.sessions[cid] = Session(cid, kind, proc, utc_iso(), keys, dry, skipped)
+        log.info("command %s: started %s%s for %d job(s)", cid, kind, " (DRY RUN)" if dry else "", len(keys))
+        self._dirty = True
+
+    def track(self) -> None:
+        for cid, s in list(self.sessions.items()):
+            code = s.proc.poll()
+            if code is None and not s.cancelled:
+                try:
+                    st = self.store.command_state(cid)
+                except Exception:  # noqa: BLE001 - a network blip: check again next tick
+                    log.warning("command_state failed", exc_info=True)
+                    continue
+                if st["cancel_requested"] or st["status"] == "missing":
+                    s.cancelled = True
+                    log.info("command %s: cancel requested", cid)
+                    with contextlib.suppress(Exception):
+                        self.kill(s.proc.pid)
+                    code = s.proc.poll()
+                    if code is None:
+                        continue  # the process is going down; the next tick picks up its exit
+            if code is None:
+                continue
+            del self.sessions[cid]
+            self._dirty = True
+            self.close(s, code)
+
+    def close(self, s: Session, code: int) -> None:
+        with contextlib.suppress(Exception):
+            self.store.close_approvals(s.command_id, "expired")
+        label = f"{s.kind}{' (dry run)' if s.dry else ''}"
+        result = {"job_keys": s.job_keys, **({"skipped": s.skipped} if s.skipped else {}),
+                  **({"dry": True} if s.dry else {})}
+        if s.cancelled:
+            self.finish(s.command_id, "cancelled", result=result)
+            log.info("command %s: cancelled", s.command_id)
+        elif code == 0:
+            self.finish(s.command_id, "done", result=result)
+            note = f", {len(s.skipped)} skipped" if s.skipped else ""
+            self.push(f"JobBot: {s.kind} done", f"{label} finished{note}")
+        else:
+            self.finish(s.command_id, "failed", result=result, error=f"exit {code}")
+            self.push(f"JobBot: {s.kind} failed", f"{label} exit {code}")
+        self.sync_docs(s.job_keys or None if s.kind != "rate" else None)
+
+    # -- loop
+    def start(self) -> None:
+        n = self.store.fail_stale_running(self.agent_id, "the agent restarted; the session is no longer tracked")
+        if n:
+            log.info("marked %d stale running command(s) failed", n)
+
+    def tick(self) -> bool:
+        """One pass; True when a command was claimed."""
+        claimed = False
+        try:
+            self.track()
+            if not self.busy():
+                cmd = self.store.claim_next_command(self.agent_id)
+                if cmd:
+                    claimed = True
+                    self.dispatch(cmd)
+            if self._dirty or self.clock() - self._beat_at >= HEARTBEAT_S:
+                self.heartbeat()
+            if self.clock() - self._docs_at >= DOCS_EVERY_S:
+                self._docs_at = self.clock()
+                self.sync_docs(None)
+        except Exception:  # noqa: BLE001 - keep the loop alive through a dropped connection
+            log.warning("tick failed", exc_info=True)
+        return claimed
+
+    def run(self, once: bool = False) -> None:
+        self.start()
+        self.heartbeat()
+        while True:
+            claimed = self.tick()
+            if once and not claimed and not self.busy():
+                return
+            self.sleep(self.poll)
+
+
+# ── CLI ──────────────────────────────────────────────────────────────────────
+
+def status_text() -> str:
+    from scripts import pause, runlock
+
+    live = LOCK_FILE.exists() and runlock.lock_is_live(LOCK_FILE)
+    pid = runlock.parse_lock(LOCK_FILE.read_text(encoding="utf-8-sig", errors="replace"))[0] if live else None
+    lines = [f"agent: {'running (pid ' + str(pid) + ')' if live else 'not running'}",
+             f"agent id: {socket.gethostname()}", f"jobbot: {pause.describe()}",
+             f"rating run: {'live' if runlock.lock_is_live() else 'free'}",
+             f"database: {'configured' if os.environ.get('JOBBOT_PG_DSN', '').strip() else 'JOBBOT_PG_DSN not set'}",
+             f"app url: {os.environ.get('JOBBOT_APP_URL', '').strip() or '(not set; pushes carry no link)'}"]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    from jobbot import config
+
+    config.utf8_stdio()
+    ap = argparse.ArgumentParser(prog="scripts.agent", description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="run the agent")
+    r.add_argument("--once", action="store_true", help="handle what is queued (and wait for it), then exit")
+    r.add_argument("--poll", type=float, default=5.0, help="seconds between queue polls (default 5)")
+    r.add_argument("--dry-run", action="store_true", help="print what would run; no lock, no database, no process")
+    sub.add_parser("status", help="show whether the agent is running")
+    args = ap.parse_args(argv)
+    config.load_env()
+    if args.cmd == "status":
+        print(status_text())
+        return 0
+    if args.poll < 0.5:
+        print("--poll must be at least 0.5 seconds", file=sys.stderr)
+        return 2
+    if args.dry_run:
+        print(json.dumps({"would_run": "agent", "agent_id": socket.gethostname(), "poll_s": args.poll,
+                          "once": args.once, "lock": str(LOCK_FILE), "heartbeat_s": HEARTBEAT_S,
+                          "documents_every_s": DOCS_EVERY_S}))
+        return 0
+    setup_logging()
+    if not acquire_lock():
+        print("another agent is already running (work/agent.lock)", file=sys.stderr)
+        return 1
+    try:
+        Agent(poll=args.poll).run(once=args.once)
+    except KeyboardInterrupt:
+        pass
+    except RuntimeError as exc:  # no JOBBOT_PG_DSN
+        log.error("%s", exc)
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        release_lock()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

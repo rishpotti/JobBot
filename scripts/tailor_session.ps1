@@ -5,13 +5,20 @@
   -Force (the dashboard's "Re-tailor selected"): re-tailor ready/manual rows even when their resume is current; each
   keeps its status.
 
+.PARAMETER Phone
+  Started by the laptop agent for a command queued in the web app (needs -CommandId): questions go through the app
+  (JOBBOT_APPROVAL_CHANNEL=app) instead of the chat.
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\tailor_session.ps1 -Job "ashby:abc...,lever:def..." [-Dry]
+  powershell -ExecutionPolicy Bypass -File scripts\tailor_session.ps1 -Phone -CommandId 42 -Job "ashby:abc..." [-Force]
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Job,
     [switch]$Dry,
     [switch]$Force,
+    [switch]$Phone,
+    [ValidateRange(0, 2147483647)][long]$CommandId = 0,
     [string]$ClaudePath = ""
 )
 
@@ -25,6 +32,7 @@ $tectonicDir = Join-Path $HOME '.jobbot\bin'   # render_resume compiles with tec
 if (Test-Path $tectonicDir) { $env:PATH = "$tectonicDir;$env:PATH" }
 if (-not $ClaudePath) { $ClaudePath = (Get-Command claude -ErrorAction Stop).Source }
 
+if ($Phone -and $CommandId -lt 1) { throw "-Phone needs -CommandId" }
 $keys = @($Job -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($keys.Count -lt 1 -or $keys.Count -gt 25) { throw "give 1 to 25 job keys" }
 foreach ($k in $keys) { if ($k -notmatch '^[A-Za-z0-9:._\-/%?=~+]{1,300}$') { throw "bad job key: $k" } }
@@ -41,7 +49,16 @@ $Allowed = @(
     'PowerShell(python -m scripts.runlock status*)', 'PowerShell(python -m scripts.rating_tools *)',
     'PowerShell(python -m scripts.sheet export-tailor-backlog *)', 'PowerShell(python -m scripts.sheet import-ratings *)',
     'PowerShell(python -m scripts.render_resume *)', 'PowerShell(python -m scripts.coverage *)'
-) -join ','
+)
+if ($Phone) {
+    $Allowed += @('Bash(python -m scripts.approvals *)', 'PowerShell(python -m scripts.approvals *)')
+    $env:JOBBOT_APPROVAL_CHANNEL = 'app'
+    $env:JOBBOT_COMMAND_ID = [string]$CommandId
+} else {
+    Remove-Item Env:JOBBOT_APPROVAL_CHANNEL -ErrorAction SilentlyContinue
+    Remove-Item Env:JOBBOT_COMMAND_ID -ErrorAction SilentlyContinue
+}
+$Allowed = $Allowed -join ','
 
 $ends = $(if ($Force) { 'each keeps its status' } else { 'each ends as manual (you apply by hand)' })
 Write-Host "Tailor session for $($keys.Count) job(s): $ends. The window closes about 30 s after RETAILOR: ok." -ForegroundColor Cyan
@@ -49,7 +66,7 @@ Write-Host "Starting: claude `"$prompt`""
 $log = Join-Path $Repo 'logs\dashboard_actions.jsonl'
 New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
 $entry = @{ ts = (Get-Date).ToUniversalTime().ToString('s') + 'Z'; action = 'tailor_session'; n = $keys.Count
-            dry = [bool]$Dry; force = [bool]$Force } | ConvertTo-Json -Compress
+            dry = [bool]$Dry; force = [bool]$Force; phone = [bool]$Phone; command_id = $CommandId } | ConvertTo-Json -Compress
 [IO.File]::AppendAllText($log, $entry + "`n", (New-Object Text.UTF8Encoding($false)))
 # When /retailor ends ok it runs `rating_tools session-done`; a hidden watcher then stops claude about 30 seconds later
 # and this window closes. After an error or a busy lock it stays open so you can read it.

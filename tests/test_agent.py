@@ -1,0 +1,560 @@
+"""scripts/agent.py: dispatch, refusals, cancel, crash recovery, locks and the exact PowerShell argument lists.
+No test starts a process, window, Claude session, scheduled task or network call."""
+
+from __future__ import annotations
+
+import os
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from scripts import agent
+from scripts.agent import Agent, Refused, validate
+
+ROOT = Path(__file__).resolve().parent.parent
+PS = "powershell.exe"
+CLAUDE = "C:/bin/claude.exe"
+
+
+class FakeProc:
+    _next = 1000
+
+    def __init__(self, args=None, **kw):
+        FakeProc._next += 1
+        self.pid, self.args, self.kw, self.code = FakeProc._next, args, kw, None
+
+    def poll(self):
+        return self.code
+
+
+class FakeStore:
+    def __init__(self, owned=()):
+        self.queue, self.owned = [], set(owned)
+        self.finished, self.beats, self.closed, self.state = {}, [], [], {}
+        self.stale_calls, self.docs = [], []
+        self.fail_claim = False
+
+    def claim_next_command(self, agent_id):
+        if self.fail_claim:
+            raise RuntimeError("db down")
+        return self.queue.pop(0) if self.queue else None
+
+    def heartbeat(self, agent_id, **kw):
+        self.beats.append(kw)
+
+    def finish_command(self, cid, status, *, result=None, error=""):
+        self.finished[cid] = (status, result, error)
+
+    def command_state(self, cid):
+        return self.state.get(cid, {"status": "running", "cancel_requested": False})
+
+    def fail_stale_running(self, agent_id, note):
+        self.stale_calls.append((agent_id, note))
+        return 2
+
+    def owned_job_keys(self, keys):
+        return {k for k in keys if k in self.owned}
+
+    def close_approvals(self, cid, status="cancelled"):
+        self.closed.append((cid, status))
+        return 0
+
+
+class FakePause:
+    def __init__(self, paused=False):
+        self.paused, self.on_calls, self.off_calls = paused, [], 0
+
+    def state(self):
+        return self.paused, None
+
+    def describe(self):
+        return "paused (until 'pause off')" if self.paused else "running"
+
+    def pause_on(self, hours=None):
+        self.on_calls.append(hours)
+        self.paused = True
+        return datetime(2026, 12, 28, 12, 0, tzinfo=UTC) + timedelta(hours=hours) if hours else None
+
+    def pause_off(self):
+        self.off_calls += 1
+        self.paused = False
+
+
+class FakeLock:
+    def __init__(self, live=False):
+        self.live = live
+
+    def lock_is_live(self, path=None):
+        return self.live
+
+
+ROWS = [
+    {"job_key": "ready1", "status": "ready", "company": "A", "resume_file": "r.pdf", "url": "https://a.io/1"},
+    {"job_key": "ready2", "status": "ready", "company": "B", "resume_file": "r2.pdf", "url": "https://b.io/2"},
+    {"job_key": "rated1", "status": "rated", "company": "C", "resume_file": "", "url": "https://c.io/3"},
+    {"job_key": "rated2", "status": "rated", "company": "D", "resume_file": "", "url": "https://d.io/4"},
+    {"job_key": "applied1", "status": "applied", "company": "E", "resume_file": "x.pdf", "url": "https://e.io/5"},
+]
+OWNED = {r["job_key"] for r in ROWS}
+
+
+@pytest.fixture
+def env():
+    spawned, killed, pushes, docs = [], [], [], []
+    store = FakeStore(OWNED)
+    now = [0.0]
+
+    def popen(args, **kw):
+        p = FakeProc(args, **kw)
+        spawned.append(p)
+        return p
+
+    def make(paused=False, lock_live=False, **kw):
+        ag = Agent(store=store, agent_id="PC", root=ROOT, popen=popen, kill=killed.append, clock=lambda: now[0],
+                   sleep=lambda s: None, push=lambda t, m, u: pushes.append((t, m, u)), rows=lambda: ROWS,
+                   docs=docs.append, pause=FakePause(paused), runlock=FakeLock(lock_live), claude_path=CLAUDE,
+                   powershell=PS, app_url="https://app.example.com/", host="PC", **kw)
+        return ag
+
+    return type("E", (), {"store": store, "spawned": spawned, "killed": killed, "pushes": pushes, "docs": docs,
+                          "now": now, "make": staticmethod(make)})
+
+
+def cmd(cid, kind, payload):
+    return {"id": cid, "kind": kind, "payload": payload}
+
+
+def script(name):
+    return str(ROOT / "scripts" / name)
+
+
+# ── exact argument lists ─────────────────────────────────────────────────────
+
+def test_apply_args_exact(env):
+    ag = env.make()
+    env.store.queue.append(cmd(7, "apply", {"n": 3, "job_keys": ["ready1", "ready2"], "dry": True}))
+    ag.tick()
+    p = env.spawned[0]
+    assert p.args == [PS, "-ExecutionPolicy", "Bypass", "-File", script("apply_session.ps1"), "-Phone", "-CommandId",
+                      "7", "-N", "3", "-Job", "ready1,ready2", "-Dry", "-ClaudePath", CLAUDE]
+    assert p.kw["cwd"] == str(ROOT)
+    assert p.kw["creationflags"] == getattr(__import__("subprocess"), "CREATE_NEW_CONSOLE", 0x10)
+
+
+def test_apply_top_n_has_no_job_or_dry(env):
+    ag = env.make()
+    env.store.queue.append(cmd(8, "apply", {"n": 2}))
+    ag.tick()
+    assert env.spawned[0].args[4:11] == [script("apply_session.ps1"), "-Phone", "-CommandId", "8", "-N", "2",
+                                         "-ClaudePath"][:7]
+    assert "-Job" not in env.spawned[0].args and "-Dry" not in env.spawned[0].args
+
+
+def test_tailor_args_exact_and_force(env):
+    ag = env.make()
+    env.store.queue.append(cmd(9, "tailor", {"job_keys": ["rated1", "rated2"]}))
+    ag.tick()
+    assert env.spawned[0].args == [PS, "-ExecutionPolicy", "Bypass", "-File", script("tailor_session.ps1"), "-Phone",
+                                   "-CommandId", "9", "-Job", "rated1,rated2", "-ClaudePath", CLAUDE]
+    env.spawned[0].code = 0
+    ag.tick()
+    env.store.queue.append(cmd(10, "tailor", {"job_keys": ["ready1", "rated1"], "force": True}))
+    ag.tick()
+    assert env.spawned[1].args[-4:] == ["ready1,rated1", "-Force", "-ClaudePath", CLAUDE]
+
+
+def test_rate_args(env):
+    ag = env.make()
+    env.store.queue.append(cmd(11, "rate", {"fresh": True}))
+    ag.tick()
+    assert env.spawned[0].args == [PS, "-ExecutionPolicy", "Bypass", "-File", script("run_rating.ps1"), "-Fresh",
+                                   "-ClaudePath", CLAUDE]
+
+
+def test_no_claude_path_omits_flag(env):
+    ag = env.make()
+    ag.claude = None
+    env.store.queue.append(cmd(12, "rate", {"fresh": False}))
+    ag.tick()
+    assert env.spawned[0].args[-1] == script("run_rating.ps1")
+
+
+def test_payload_text_never_reaches_a_shell_string(env):
+    ag = env.make()
+    env.store.queue.append(cmd(13, "apply", {"n": 1, "job_keys": ["ready1;calc"]}))
+    ag.tick()
+    assert env.spawned == [] and env.store.finished[13][0] == "failed"
+
+
+# ── pause / resume ───────────────────────────────────────────────────────────
+
+def test_pause_and_resume_are_immediate(env):
+    ag = env.make()
+    env.store.queue += [cmd(1, "pause", {"hours": 2}), cmd(2, "resume", {})]
+    ag.tick()
+    ag.tick()
+    assert ag.pause.on_calls == [2] and ag.pause.off_calls == 1
+    assert env.store.finished[1][0] == "done" and env.store.finished[1][1]["until"] == "2026-12-28T14:00:00Z"
+    assert env.store.finished[2] == ("done", {}, "")
+    assert env.spawned == []
+
+
+# ── refusals ─────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize(("kind", "payload"), [("apply", {"n": 1}), ("rate", {"fresh": False})])
+def test_refused_when_paused(env, kind, payload):
+    ag = env.make(paused=True)
+    env.store.queue.append(cmd(3, kind, payload))
+    ag.tick()
+    assert env.spawned == []
+    status, _, error = env.store.finished[3]
+    assert status == "failed" and "resume" in error
+    assert env.pushes[0][0] == f"JobBot: {kind} failed"
+
+
+@pytest.mark.parametrize(("kind", "payload"), [("apply", {"n": 1}), ("rate", {"fresh": False}),
+                                               ("tailor", {"job_keys": ["rated1"]})])
+def test_refused_when_runlock_live(env, kind, payload):
+    ag = env.make(lock_live=True)
+    env.store.queue.append(cmd(4, kind, payload))
+    ag.tick()
+    assert env.spawned == [] and env.store.finished[4][0] == "failed"
+    assert "rating or contacts run" in env.store.finished[4][2]
+
+
+def test_tailor_allowed_while_paused(env):
+    ag = env.make(paused=True)
+    env.store.queue.append(cmd(5, "tailor", {"job_keys": ["rated1"]}))
+    ag.tick()
+    assert len(env.spawned) == 1
+
+
+def test_second_session_is_left_queued(env):
+    ag = env.make()
+    env.store.queue += [cmd(1, "apply", {"n": 1}), cmd(2, "tailor", {"job_keys": ["rated1"]})]
+    ag.tick()
+    ag.tick()  # busy: nothing is claimed
+    assert len(env.spawned) == 1 and [c["id"] for c in env.store.queue] == [2]
+    env.spawned[0].code = 0
+    ag.tick()  # exit tracked, then the next command is claimed
+    assert len(env.spawned) == 2
+
+
+def test_dispatch_refuses_when_a_session_is_running(env):
+    ag = env.make()
+    env.store.queue.append(cmd(1, "apply", {"n": 1}))
+    ag.tick()
+    ag.dispatch(cmd(2, "rate", {"fresh": False}))
+    assert env.store.finished[2][0] == "failed" and "still running" in env.store.finished[2][2]
+
+
+def test_apply_ineligible_key_refused(env):
+    ag = env.make()
+    for cid, key in ((1, "applied1"), (2, "rated1"), (3, "ghost")):
+        env.store.queue.append(cmd(cid, "apply", {"n": 1, "job_keys": [key]}))
+        ag.tick()
+        assert env.store.finished[cid][0] == "failed"
+    assert env.spawned == []
+
+
+def test_apply_key_not_owned_refused(env):
+    env.store.owned.discard("ready1")
+    ag = env.make()
+    env.store.queue.append(cmd(1, "apply", {"n": 1, "job_keys": ["ready1"]}))
+    ag.tick()
+    assert env.store.finished[1][0] == "failed" and "not one of your" in env.store.finished[1][2]
+
+
+def test_apply_indeed_link_refused(env):
+    rows = [{"job_key": "ind", "status": "ready", "company": "I", "url": "https://www.indeed.com/viewjob?jk=1"}]
+    env.store.owned.add("ind")
+    ag = env.make()
+    ag._rows = lambda: rows
+    env.store.queue.append(cmd(1, "apply", {"n": 1, "job_keys": ["ind"]}))
+    ag.tick()
+    assert env.store.finished[1][0] == "failed"
+
+
+def test_tailor_skips_ineligible_and_runs_the_rest(env):
+    ag = env.make()
+    env.store.queue.append(cmd(1, "tailor", {"job_keys": ["rated1", "ready1", "applied1", "ghost"]}))
+    ag.tick()
+    assert env.spawned[0].args[env.spawned[0].args.index("-Job") + 1] == "rated1"
+    env.spawned[0].code = 0
+    ag.tick()
+    status, result, _ = env.store.finished[1]
+    assert status == "done"
+    assert {s["job_key"] for s in result["skipped"]} == {"ready1", "applied1", "ghost"}
+
+
+def test_tailor_all_ineligible_fails(env):
+    ag = env.make()
+    env.store.queue.append(cmd(1, "tailor", {"job_keys": ["applied1", "ready1"]}))
+    ag.tick()
+    assert env.spawned == [] and env.store.finished[1][0] == "failed"
+    assert "applied1" in env.store.finished[1][2]
+
+
+BAD = [
+    ("bogus", {}), ("apply", {}), ("apply", {"n": 0}), ("apply", {"n": 11}), ("apply", {"n": True}),
+    ("apply", {"n": 1, "dry": "yes"}), ("apply", {"n": 1, "x": 1}), ("apply", {"n": 1, "job_keys": "k"}),
+    ("apply", {"n": 1, "job_keys": ["a", "b"]}), ("apply", {"n": 11, "job_keys": [f"k{i}" for i in range(11)]}),
+    ("apply", {"n": 1, "job_keys": ["bad key"]}), ("apply", {"n": 1, "job_keys": ["a" * 301]}),
+    ("apply", {"n": 1, "job_keys": [1]}), ("apply", [1]), ("apply", None),
+    ("tailor", {}), ("tailor", {"job_keys": []}), ("tailor", {"job_keys": [f"k{i}" for i in range(26)]}),
+    ("tailor", {"job_keys": ["a"], "force": 1}), ("tailor", {"job_keys": ["a"], "n": 1}),
+    ("rate", {"fresh": "x"}), ("rate", {"hours": 1}), ("pause", {"hours": 0.4}), ("pause", {"hours": 169}),
+    ("pause", {"hours": "2"}), ("pause", {"hours": True}), ("resume", {"hours": 1}),
+]
+
+
+@pytest.mark.parametrize(("kind", "payload"), BAD)
+def test_bad_payloads_fail_without_starting_anything(env, kind, payload):
+    with pytest.raises(Refused):
+        validate(kind, payload)
+    ag = env.make()
+    ag.dispatch(cmd(1, kind, payload))
+    assert env.spawned == [] and env.store.finished[1][0] == "failed" and ag.pause.on_calls == []
+
+
+def test_validate_normalises():
+    assert validate("apply", {"n": 10}) == {"n": 10, "job_keys": [], "dry": False}
+    assert validate("tailor", {"job_keys": ["a", "a"]}) == {"job_keys": ["a"], "force": False}
+    assert validate("pause", {"hours": None}) == {"hours": None}
+    assert validate("pause", {"hours": 0.5}) == {"hours": 0.5}
+    assert validate("tailor", {"job_keys": ["u:https://x.io/a-b_c.d?f=g~h+i%20/j"]})
+
+
+# ── tracking, cancel, finish ─────────────────────────────────────────────────
+
+@pytest.mark.parametrize(("code", "status", "error"), [(0, "done", ""), (1, "failed", "exit 1"),
+                                                       (10, "failed", "exit 10")])
+def test_exit_codes(env, code, status, error):
+    ag = env.make()
+    env.store.queue.append(cmd(6, "apply", {"n": 1, "job_keys": ["ready1"]}))
+    ag.tick()
+    assert 6 not in env.store.finished
+    env.spawned[0].code = code
+    ag.tick()
+    assert env.store.finished[6][0] == status and env.store.finished[6][2] == error
+    assert env.store.closed == [(6, "expired")]
+    assert env.docs == [["ready1"]]
+    assert env.pushes[-1][0] == f"JobBot: apply {status}"
+    assert env.pushes[-1][2] == "https://app.example.com/activity"
+    assert not ag.sessions
+
+
+def test_push_without_app_url_has_no_link(env):
+    ag = env.make()
+    ag.app_url = ""
+    env.store.queue.append(cmd(6, "rate", {"fresh": False}))
+    ag.tick()
+    env.spawned[0].code = 0
+    ag.tick()
+    assert env.pushes[-1] == ("JobBot: rate done", "rate finished", None)
+    assert env.docs == [None]  # rate: every document
+
+
+def test_dry_apply_is_marked(env):
+    ag = env.make()
+    env.store.queue.append(cmd(6, "apply", {"n": 1, "dry": True}))
+    ag.tick()
+    assert env.store.beats[-1]["running"][0]["dry"] is True
+    env.spawned[0].code = 0
+    ag.tick()
+    assert env.store.finished[6][1]["dry"] is True and "dry run" in env.pushes[-1][1]
+
+
+def test_cancel_flow(env):
+    ag = env.make()
+    env.store.queue.append(cmd(20, "apply", {"n": 1}))
+    ag.tick()
+    proc = env.spawned[0]
+    ag.tick()
+    assert env.killed == []
+    env.store.state[20] = {"status": "running", "cancel_requested": True}
+
+    def kill(pid):
+        env.killed.append(pid)
+        proc.code = 1
+
+    ag.kill = kill
+    ag.tick()
+    assert env.killed == [proc.pid]
+    assert env.store.finished[20][0] == "cancelled"
+    assert env.store.closed == [(20, "expired")]
+    assert not ag.sessions
+    assert not any(t.endswith("failed") or t.endswith("done") for t, _, _ in env.pushes)
+
+
+def test_cancel_waits_for_the_process_to_die(env):
+    ag = env.make()
+    env.store.queue.append(cmd(21, "rate", {"fresh": False}))
+    ag.tick()
+    env.store.state[21] = {"status": "running", "cancel_requested": True}
+    ag.tick()  # kill did not end it yet
+    assert env.killed == [env.spawned[0].pid] and 21 not in env.store.finished
+    ag.tick()  # no second kill
+    assert len(env.killed) == 1
+    env.spawned[0].code = 1
+    ag.tick()
+    assert env.store.finished[21][0] == "cancelled"
+
+
+def test_missing_command_row_kills_the_session(env):
+    ag = env.make()
+    env.store.queue.append(cmd(22, "rate", {"fresh": False}))
+    ag.tick()
+    env.store.state[22] = {"status": "missing", "cancel_requested": False}
+    ag.tick()
+    assert env.killed == [env.spawned[0].pid]
+
+
+def test_finishing_failure_does_not_lose_the_loop(env):
+    ag = env.make()
+    env.store.queue.append(cmd(23, "rate", {"fresh": False}))
+    ag.tick()
+    env.spawned[0].code = 0
+    env.store.finish_command = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db"))
+    ag.tick()
+    assert not ag.sessions
+
+
+def test_db_error_in_claim_is_survived(env):
+    ag = env.make()
+    env.store.fail_claim = True
+    assert ag.tick() is False
+
+
+# ── startup, heartbeat, once ─────────────────────────────────────────────────
+
+def test_start_fails_stale_running(env):
+    ag = env.make()
+    ag.start()
+    assert env.store.stale_calls and env.store.stale_calls[0][0] == "PC"
+
+
+def test_heartbeat_content_and_cadence(env):
+    ag = env.make(paused=True)
+    ag.heartbeat()
+    beat = env.store.beats[-1]
+    assert beat["paused"] is True and beat["paused_until"] is None and beat["running"] == []
+    assert beat["host"] == "PC" and beat["version"] == agent.VERSION
+    n = len(env.store.beats)
+    ag.tick()
+    assert len(env.store.beats) == n  # not due
+    env.now[0] += agent.HEARTBEAT_S
+    ag.tick()
+    assert len(env.store.beats) == n + 1
+    env.store.queue.append(cmd(1, "tailor", {"job_keys": ["rated1"]}))
+    ag.tick()  # a state change beats at once
+    run = env.store.beats[-1]["running"]
+    assert len(env.store.beats) == n + 2
+    assert run == [{"command_id": 1, "kind": "tailor", "started_at": run[0]["started_at"], "job_keys": ["rated1"]}]
+    assert run[0]["started_at"].endswith("Z")
+
+
+def test_documents_every_30_minutes(env):
+    ag = env.make()
+    ag.tick()
+    assert env.docs == []
+    env.now[0] += agent.DOCS_EVERY_S
+    ag.tick()
+    assert env.docs == [None]
+    ag.tick()
+    assert env.docs == [None]
+
+
+def test_once_exits_when_idle_and_waits_for_a_session(env):
+    ag = env.make()
+    env.store.queue.append(cmd(1, "rate", {"fresh": False}))
+    sleeps = []
+
+    def sleep(s):
+        sleeps.append(s)
+        if env.spawned:
+            env.spawned[0].code = 0
+
+    ag.sleep = sleep
+    ag.run(once=True)
+    assert env.store.finished[1][0] == "done" and sleeps
+    assert env.store.stale_calls
+
+
+def test_once_with_empty_queue_returns(env):
+    ag = env.make()
+    ag.run(once=True)
+    assert env.spawned == []
+
+
+# ── lock ─────────────────────────────────────────────────────────────────────
+
+def test_lock_acquire_release_and_stale(tmp_path):
+    lock = tmp_path / "work" / "agent.lock"
+    assert agent.acquire_lock(lock)
+    assert lock.read_text().split("|")[0] == str(os.getpid())
+    assert agent.acquire_lock(lock)  # our own pid is not a rival
+    agent.release_lock(lock)
+    assert not lock.exists()
+    lock.write_text("99999999|1")  # a pid that does not exist: stale
+    assert agent.acquire_lock(lock)
+
+
+def test_lock_held_by_a_live_process_refuses(tmp_path, monkeypatch):
+    from scripts import runlock
+
+    lock = tmp_path / "agent.lock"
+    lock.write_text("4242|0")
+    monkeypatch.setattr(runlock, "lock_is_live", lambda path=None: True)
+    assert agent.acquire_lock(lock) is False
+    agent.release_lock(lock)  # not ours: left alone
+    assert lock.exists()
+
+
+def test_main_dry_run_touches_nothing(capsys, monkeypatch):
+    monkeypatch.setattr(agent, "acquire_lock", lambda *a: pytest.fail("lock"))
+    assert agent.main(["run", "--dry-run", "--once"]) == 0
+    assert '"would_run": "agent"' in capsys.readouterr().out
+
+
+def test_main_second_instance_exits_1(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(agent, "setup_logging", lambda *a: None)
+    monkeypatch.setattr(agent, "acquire_lock", lambda *a: False)
+    assert agent.main(["run"]) == 1
+    assert "already running" in capsys.readouterr().err
+
+
+def test_status_text_runs(monkeypatch):
+    monkeypatch.setenv("JOBBOT_PG_DSN", "")
+    monkeypatch.delenv("JOBBOT_APP_URL", raising=False)
+    text = agent.status_text()
+    assert "agent:" in text and "JOBBOT_PG_DSN not set" in text
+
+
+# ── PowerShell scripts (text) ────────────────────────────────────────────────
+
+def ps(name):
+    return (ROOT / "scripts" / name).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ["apply_session.ps1", "tailor_session.ps1"])
+def test_session_scripts_phone_switches(name):
+    text = ps(name)
+    assert "[switch]$Phone" in text and "[long]$CommandId" in text
+    assert "$env:JOBBOT_APPROVAL_CHANNEL = 'app'" in text and "$env:JOBBOT_COMMAND_ID" in text
+    assert "'Bash(python -m scripts.approvals *)'" in text and "'PowerShell(python -m scripts.approvals *)'" in text
+    assert "-Phone needs -CommandId" in text
+
+
+def test_apply_session_phone_is_supervised():
+    text = ps("apply_session.ps1")
+    assert "-Phone is always supervised" in text
+    assert text.index("if ($Phone) {") < text.index("if ($Unattended) {\n    Remove-Item")
+
+
+def test_install_scripts_text():
+    inst, un = ps("install_agent.ps1"), ps("uninstall_agent.ps1")
+    assert "JobBot Agent" in inst and "-AtLogOn" in inst and "-RestartCount 3" in inst and "scripts.agent run" in inst
+    assert "[switch]$DryRun" in inst and "[switch]$DryRun" in un and "Unregister-ScheduledTask" in un
+    assert "-Hidden" in inst and "WorkingDirectory $Repo" in inst
