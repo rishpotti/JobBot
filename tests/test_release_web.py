@@ -84,6 +84,13 @@ def test_refuses_dirty(repo):
         release_web.release(work, npm=Npm())
 
 
+def test_untracked_files_do_not_block_a_release(repo, capsys):
+    work, _ = repo
+    (work / "notes.md").write_text("kept beside the repo, never committed")
+    assert release_web.release(work, dry_run=True, npm=Npm()) == 0
+    assert "would run: npm ci" in capsys.readouterr().out
+
+
 def test_refuses_unpushed(repo):
     work, origin = repo
     (work / "web" / "b.txt").write_text("2")

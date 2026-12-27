@@ -48,8 +48,9 @@ def release(repo: Path, dry_run: bool = False, npm=run_npm) -> int:
     branch = git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
     if branch != MAIN:
         raise ReleaseError(f"on branch {branch!r}; releases are made from {MAIN!r}")
-    if git(repo, "status", "--porcelain").stdout.strip():
-        raise ReleaseError("working tree is not clean")
+    # Tracked changes only: the release pushes a commit, so untracked files (notes beside the repo) cannot reach it.
+    if git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip():
+        raise ReleaseError("working tree is not clean (uncommitted changes to tracked files)")
     head = git(repo, "rev-parse", "HEAD").stdout.strip()
     origin_main = remote_sha(repo, MAIN)
     if origin_main != head:
