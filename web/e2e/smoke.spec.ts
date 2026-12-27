@@ -36,3 +36,8 @@ test('service worker takes over at once: a release is not stuck waiting for ever
   expect(sw).toMatch(/self\.skipWaiting\(\)/);
   expect(sw).toMatch(/clientsClaim\(\)/);
 });
+
+test('manifest link sends credentials, so the app installs behind Cloudflare Access', async ({ request }) => {
+  const html = await (await request.get('/')).text();
+  expect(html).toMatch(/<link rel="manifest" href="\/manifest\.webmanifest" crossorigin="use-credentials">/);
+});

@@ -48,6 +48,9 @@ export default defineConfig(({ command, mode }) => {
       VitePWA({
         registerType: 'autoUpdate',
         injectRegister: 'script',
+        // The site sits behind Cloudflare Access: the manifest request must carry the Access cookie
+        // (crossorigin="use-credentials"), or it is redirected to the login and the phone cannot install the app.
+        useCredentials: true,
         filename: 'sw.js',
         manifest: {
           name: 'JobBot',
