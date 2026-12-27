@@ -477,3 +477,16 @@ def test_page_txt_is_the_only_extra_write(work):
     assert not cmd(work, "python -m scripts.apply_tools session-start 1")
     assert not cmd(work, "python -m scripts.apply_tools preflight acme_1")
     assert not cmd(work, "python -m scripts.apply_tools derived-answers acme_1 --file derived.json")
+
+
+@pytest.mark.parametrize("c", [
+    "python -m scripts.approvals ask acme_1 --kind submit --title hi",
+    "python -m scripts.approvals wait 3",
+    "python -m  scripts.approvals show 3",
+    "python -m scripts.\"approvals\" ask x --kind confirm --title t",
+    "python -m scripts.apply_tools check acme_1 && python -m scripts.approvals ask x",
+])
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+def test_subagent_cannot_call_the_approvals_cli(work, c, tool):
+    allow, reason = g.decide({"tool_name": tool, "agent_id": "a1", "tool_input": {"command": c}}, work)
+    assert allow is False and "approvals" in reason

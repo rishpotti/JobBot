@@ -30,8 +30,10 @@ the laptop: NEVER ask the user in chat and NEVER end your turn waiting for them.
 user" or "reply go / fix / skip" instead creates an in-app approval and waits for the answer from the phone:
 - `python -m scripts.approvals ask KEY --kind question|confirm|submit --title "<short>" [--body "<text>"] [--options "a|b"]`
   prints `{"approval_id": N}` (and pushes to the phone). Then loop `python -m scripts.approvals wait N` (each call
-  waits up to 9 minutes) until it exits 0 (answered; read `verdict` and `answer`) or 4 (expired or cancelled); on exit 3
-  (still pending) call `wait N` again, and keep calling it. Each command is its own tool call.
+  waits up to 100 seconds, under the Bash tool's 2-minute limit) until it exits 0 (answered; read `verdict` and
+  `answer`) or 4 (expired or cancelled). Exit 3 (still pending) or a tool timeout means the user has not answered
+  yet: call `wait N` again, and keep calling it; never release the job on a timeout. If the tool allows a `timeout`
+  parameter, pass 120000. Each command is its own tool call.
 - Submit approval (at `awaiting_go` / `dry_done`, instead of showing the summary and asking in chat):
   `python -m scripts.approvals ask KEY --kind submit --title "<company>: <title>" --body-file work/apply/<safe_key>/presubmit.md`
   (add `--screenshot <the screenshot_path in result.json>` when the file has one), then loop `wait ID`.
@@ -54,7 +56,7 @@ user" or "reply go / fix / skip" instead creates an in-app approval and waits fo
 - A CAPTCHA, "verify you're human" or a login only the user can do cannot be answered from a phone: finish the job
   `needs_human` as always.
 - Unattended means longer waits, not looser rules: never go on without an answer, and an approval's `go` is valid for
-  one click for that one job only.
+  one click for that one job only, within 15 minutes of the answer.
 
 1. Repeat up to N times, ONE job at a time: finish a job completely (steps b-c, record, finish) before the next call. Every
    job has its own claim, packet, applier and Submit approval; never batch approvals.

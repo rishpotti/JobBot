@@ -109,10 +109,22 @@ def get_approval(approval_id: int) -> dict:
     return _clean(rows[0])
 
 
-def consume_go(approval_id: int, job_key: str, max_age_s: int = 1800) -> bool:
-    """True exactly once per go the user gave in the web app for this job within max_age_s."""
-    rows = _run("update public.approvals set consumed_at = now() where id = %s and job_key = %s "
+def approval_status(approval_id: int) -> dict:
+    """The lean row `approvals wait` polls (no body): status, verdict, answer, answered_by, consumed_at, expires_at,
+    job_key, kind."""
+    rows = _run("select status, verdict, answer, answered_by, consumed_at, expires_at, job_key, kind "
+                "from public.approvals where id = %s", (approval_id,))
+    if not rows:
+        raise LookupError(f"approval {approval_id} not found")
+    return _clean(rows[0])
+
+
+def consume_go(approval_id: int, job_key: str, max_age_s: int = 900) -> bool:
+    """True exactly once per submit go the user gave in the web app for this job within max_age_s (15 min), unless
+    the session voided it (close_approvals)."""
+    rows = _run("update public.approvals set consumed_at = now() where id = %s and job_key = %s and kind = 'submit' "
                 "and status = 'answered' and verdict = 'go' and answered_by = 'web' and consumed_at is null "
+                "and voided_at is null "
                 "and answered_at >= now() - make_interval(secs => %s) returning id",
                 (approval_id, job_key, max_age_s))
     return bool(rows)
@@ -121,8 +133,12 @@ def consume_go(approval_id: int, job_key: str, max_age_s: int = 1800) -> bool:
 def close_approvals(command_id: int, status: str = "cancelled") -> int:
     if status not in ("cancelled", "expired"):
         raise ValueError("status must be cancelled or expired")
+    # Session end: pending approvals -> cancelled/expired, and answered-but-unconsumed ones are voided so a go that
+    # was never used cannot be used by a later session. Returns the number of pending approvals closed.
     rows = _run("update public.approvals set status = %s where command_id = %s and status = 'pending' returning id",
                 (status, command_id))
+    _run("update public.approvals set voided_at = now() where command_id = %s and status = 'answered' "
+         "and consumed_at is null and voided_at is null", (command_id,))
     return len(rows)
 
 

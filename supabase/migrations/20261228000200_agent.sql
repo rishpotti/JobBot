@@ -71,6 +71,7 @@ create table public.approvals (
   answered_at timestamptz,
   answered_by text not null default '',
   consumed_at timestamptz,
+  voided_at timestamptz,
   created_at timestamptz not null default now(),
   expires_at timestamptz not null default now() + interval '2 hours'
 );
@@ -87,7 +88,7 @@ begin
   if current_user in ('jobbot_agent', 'jobbot_scraper') or session_user in ('jobbot_agent', 'jobbot_scraper') then
     if tg_op = 'INSERT' then
       if new.status <> 'pending' or new.verdict is not null or new.answer <> '' or new.answered_at is not null
-         or new.answered_by <> '' or new.consumed_at is not null then
+         or new.answered_by <> '' or new.consumed_at is not null or new.voided_at is not null then
         raise exception 'an approval is created pending and unanswered' using errcode = '42501';
       end if;
       return new;
@@ -104,8 +105,15 @@ begin
     end if;
     if new.consumed_at is distinct from old.consumed_at
        and (old.consumed_at is not null or new.consumed_at is null or old.status <> 'answered'
-            or old.verdict is distinct from 'go' or old.answered_by <> 'web') then
-      raise exception 'only an unconsumed go answered in the web app can be consumed, once' using errcode = '42501';
+            or old.kind <> 'submit' or old.verdict is distinct from 'go' or old.answered_by <> 'web'
+            or old.voided_at is not null) then
+      raise exception 'only an unconsumed, unvoided submit go answered in the web app can be consumed, once'
+        using errcode = '42501';
+    end if;
+    -- voiding (the session ended): once, only on an answered approval, never undone
+    if new.voided_at is distinct from old.voided_at
+       and (old.voided_at is not null or new.voided_at is null or old.status <> 'answered') then
+      raise exception 'an answered approval can be voided once, never un-voided' using errcode = '42501';
     end if;
   end if;
   return new;
@@ -117,7 +125,7 @@ revoke all on public.approvals from public, anon, authenticated, service_role, j
 grant select on public.approvals to authenticated, jobbot_agent;
 grant insert (command_id, job_key, kind, title, body, options, has_screenshot, expires_at)
   on public.approvals to jobbot_agent;
-grant update (status, consumed_at) on public.approvals to jobbot_agent;
+grant update (status, consumed_at, voided_at) on public.approvals to jobbot_agent;
 revoke all on sequence public.approvals_id_seq from public, anon, authenticated, service_role, jobbot_scraper;
 grant usage on sequence public.approvals_id_seq to jobbot_agent;
 
@@ -443,7 +451,7 @@ do $$
 declare t text;
 begin
   if exists (select from pg_publication where pubname = 'supabase_realtime') then
-    foreach t in array array['commands', 'approvals', 'agents'] loop
+    foreach t in array array['commands', 'approvals'] loop
       if not exists (select from pg_publication_tables
                      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
         execute format('alter publication supabase_realtime add table public.%I', t);

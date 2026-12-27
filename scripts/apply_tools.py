@@ -1221,7 +1221,7 @@ def cmd_session_done(work: Path) -> str:
     return "session marked done: the window closes in about 30 seconds"
 
 
-GO_MAX_AGE_S = 30 * 60
+GO_MAX_AGE_S = 15 * 60
 
 
 def verify_go(approval_id: int, job_key: str, fetch=None) -> None:
@@ -1250,11 +1250,13 @@ def verify_go(approval_id: int, job_key: str, fetch=None) -> None:
         why = "it was not answered in the web app"
     elif row.get("consumed_at"):
         why = "it was already used"
+    elif row.get("voided_at"):
+        why = "its session ended"
     else:
         try:
             at = datetime.fromisoformat(str(row.get("answered_at")).replace("Z", "+00:00"))
             if (datetime.now(UTC) - at).total_seconds() > GO_MAX_AGE_S:
-                why = "the go is older than 30 minutes"
+                why = "the go is older than 15 minutes"
         except (TypeError, ValueError):
             why = "it has no answer time"
     if why:

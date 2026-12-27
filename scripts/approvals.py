@@ -6,9 +6,9 @@ checks the go in the database at click time, see scripts/submit_gate.py).
     python -m scripts.approvals ask KEY --kind submit|question|confirm --title T (--body T | --body-file F)
                                     [--options "a|b"] [--screenshot PNG] [--expires-min 120] [--dry-run]
                                     prints {"approval_id": N}; pushes to the phone (ntfy) with a link to the approval
-    python -m scripts.approvals wait ID [--timeout 540] [--poll 3] [--dry-run]
-                                    prints {"status","verdict","answer"}; exit 0 answered, 3 still pending (call again),
-                                    4 expired/cancelled
+    python -m scripts.approvals wait ID [--timeout 100] [--poll 5] [--dry-run]
+                                    prints {"status","verdict","answer"}; exit 0 answered, 3 still pending (call again;
+                                    the 100 s default is under the Bash tool's 2-minute limit), 4 expired/cancelled
     python -m scripts.approvals show ID
                                     prints the row (debug)
 
@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import sys
 import time
 from datetime import UTC, datetime
@@ -35,6 +37,9 @@ MAX_BODY = 20000
 MAX_TITLE = 300
 MIMES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 EXIT_PENDING, EXIT_CLOSED = 3, 4
+EXPIRES_MIN = (5, 240)
+DEFAULT_TIMEOUT = 100  # seconds: under the Bash tool's 2-minute default, so a wait is never killed mid-call
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 def _warn(msg: str) -> None:
@@ -47,11 +52,51 @@ def _looks_like_image(data: bytes) -> bool:
             or (data[:4] == b"RIFF" and data[8:12] == b"WEBP"))
 
 
-def read_screenshot(path: str | None) -> tuple[bytes | None, str]:
-    """(bytes, mime) of the screenshot file; (None, "") with a warning when it is missing, too big or not an image."""
+def clean_title(title: str) -> str:
+    """Control characters out (they would reach the push notification), trimmed, at most MAX_TITLE characters."""
+    return CONTROL_RE.sub(" ", title).strip()[:MAX_TITLE]
+
+
+def _apply_root() -> Path:
+    env = os.environ.get("JOBBOT_GUARD_WORK", "").strip()  # the same work dir override the guards use (tests)
+    return ((Path(env) if env else Path(__file__).resolve().parent.parent / "work") / "apply").resolve()
+
+
+def _inside(p: Path, base: Path) -> bool:
+    try:
+        p.resolve().relative_to(base)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _recorded_screenshot(job_key: str | None) -> Path | None:
+    """The screenshot_path the applier recorded in the job's result.json (None when there is none)."""
+    if not job_key:
+        return None
+    try:
+        from scripts.guard_helpers import safe_key
+
+        data = json.loads((_apply_root() / safe_key(job_key) / "result.json").read_text(encoding="utf-8"))
+        raw = data.get("screenshot_path")
+        return Path(raw).resolve() if isinstance(raw, str) and raw else None
+    except (OSError, ValueError, ImportError, AttributeError):
+        return None
+
+
+def read_screenshot(path: str | None, job_key: str | None = None) -> tuple[bytes | None, str]:
+    """(bytes, mime) of the screenshot file; (None, "") with a warning when it is missing, too big or not an image.
+    Only a file under work/apply/ or the path recorded in the job's result.json is read."""
     if not path:
         return None, ""
     p = Path(path)
+    try:
+        allowed = _inside(p, _apply_root()) or _recorded_screenshot(job_key) == p.resolve()
+    except OSError:
+        allowed = False
+    if not allowed:
+        _warn(f"screenshot {p.name} is outside work/apply/ and not the job's recorded screenshot; asking without it")
+        return None, ""
     mime = MIMES.get(p.suffix.lower())
     if mime is None:
         _warn(f"screenshot {p.name} is not png/jpg/jpeg/webp; asking without it")
@@ -75,6 +120,8 @@ def read_screenshot(path: str | None) -> tuple[bytes | None, str]:
 
 def read_body(body: str | None, body_file: Path | None) -> str:
     if body_file is not None:
+        if not _inside(Path(body_file), _apply_root()):
+            raise ValueError("--body-file must be a file under work/apply/")
         try:
             text = Path(body_file).read_text(encoding="utf-8", errors="replace")
         except OSError as e:
@@ -107,10 +154,12 @@ def command_id() -> int | None:
 
 
 def cmd_ask(args) -> int:
-    title = args.title.strip()[:MAX_TITLE]
+    if not EXPIRES_MIN[0] <= args.expires_min <= EXPIRES_MIN[1]:
+        raise ValueError(f"--expires-min must be {EXPIRES_MIN[0]} to {EXPIRES_MIN[1]}")
+    title = clean_title(args.title)
     body = read_body(args.body, args.body_file)
     options = [o.strip() for o in (args.options or "").split("|") if o.strip()]
-    shot, mime = read_screenshot(args.screenshot)
+    shot, mime = read_screenshot(args.screenshot, args.job_key)
     if args.dry_run:
         print(json.dumps({"approval_id": 0, "dry_run": True, "kind": args.kind, "title": title,
                           "body_chars": len(body), "options": options, "screenshot": shot is not None}))
@@ -140,7 +189,7 @@ def cmd_wait(args) -> int:
         return 0
     deadline = time.monotonic() + max(0, args.timeout)
     while True:
-        row = remote.get_approval(args.approval_id)
+        row = remote.approval_status(args.approval_id)
         if row["status"] == "answered":
             print(json.dumps(_summary(row)))
             return 0
@@ -176,8 +225,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--dry-run", action="store_true")
     sp = sub.add_parser("wait", help="poll until the user answers (exit 0), the timeout passes (3) or it closes (4)")
     sp.add_argument("approval_id", type=int)
-    sp.add_argument("--timeout", type=float, default=540)
-    sp.add_argument("--poll", type=float, default=3)
+    sp.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
+    sp.add_argument("--poll", type=float, default=5)
     sp.add_argument("--dry-run", action="store_true")
     sp = sub.add_parser("show", help="print one approval row (debug)")
     sp.add_argument("approval_id", type=int)

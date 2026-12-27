@@ -414,6 +414,44 @@ def test_agent_consumes_a_go_once(env):
                             (aid,)).fetchone()[0]
 
 
+def test_agent_voids_an_answered_approval_once_and_cannot_unvoid_or_consume_it(env):
+    dsn, a, _ = env
+    aid = new_approval(dsn, a)
+    commit_as(dsn, a, "select id from public.answer_approval(%s, 'go')", (aid,))
+    pending = new_approval(dsn, a)
+    with psycopg.connect(agent_dsn(dsn, a), autocommit=True) as conn:
+        with pytest.raises(DENIED):  # only answered rows can be voided
+            conn.execute("update public.approvals set voided_at = now() where id = %s", (pending,))
+        conn.execute("update public.approvals set voided_at = now() where id = %s", (aid,))
+        for sql in ("update public.approvals set voided_at = null where id = %s",
+                    "update public.approvals set voided_at = now() where id = %s",
+                    "update public.approvals set consumed_at = now() where id = %s"):
+            with pytest.raises(DENIED):
+                conn.execute(sql, (aid,))
+        with pytest.raises(DENIED):  # not at insert either
+            conn.execute("insert into public.approvals (job_key, kind, title, voided_at) "
+                         "values ('k', 'confirm', 't', now())")
+        with pytest.raises(psycopg.Error):  # the column grant stops the other columns as before
+            conn.execute("update public.approvals set verdict = 'skip' where id = %s", (aid,))
+
+
+def test_agent_cannot_consume_a_go_on_a_non_submit_approval(env):
+    dsn, a, _ = env
+    aid = new_approval(dsn, a, "confirm")
+    with psycopg.connect(dsn, autocommit=True) as conn:  # the owner role, which skips answer_approval's kind check
+        conn.execute("update public.approvals set status = 'answered', verdict = 'go', answered_at = now(), "
+                     "answered_by = 'web' where id = %s", (aid,))
+    with psycopg.connect(agent_dsn(dsn, a), autocommit=True) as conn, pytest.raises(DENIED):
+        conn.execute("update public.approvals set consumed_at = now() where id = %s", (aid,))
+
+
+def test_authenticated_cannot_void(env):
+    dsn, a, _ = env
+    aid = new_approval(dsn, a)
+    with pytest.raises(psycopg.Error):
+        commit_as(dsn, a, "update public.approvals set voided_at = now() where id = %s returning id", (aid,))
+
+
 def test_answered_approval_cannot_be_reanswered_by_the_owner(env):
     dsn, a, _ = env
     aid = new_approval(dsn, a)
@@ -500,7 +538,7 @@ def test_realtime_publication(pg_db):
     with psycopg.connect(pg_db, autocommit=True) as conn:
         tables = {r[0] for r in conn.execute("select tablename from pg_publication_tables "
                                               "where pubname = 'supabase_realtime' and schemaname = 'public'")}
-    assert {"commands", "approvals", "agents"} <= tables
+    assert {"commands", "approvals"} <= tables and "agents" not in tables
     assert not tables & {"approval_media", "documents"}
 
 

@@ -105,11 +105,38 @@ def test_an_old_go_never_allows(env):
     dsn, a, _, work, d = env
     aid = ask()
     answer(dsn, a, aid, "go")
-    sql(dsn, "update public.approvals set answered_at = now() - interval '31 minutes' where id = %s", (aid,))
-    with pytest.raises(at.ToolError, match="30 minutes"):
+    sql(dsn, "update public.approvals set answered_at = now() - interval '16 minutes' where id = %s", (aid,))
+    with pytest.raises(at.ToolError, match="15 minutes"):
         at.cmd_arm_submit(work, KEY, False, aid)
     forge_armed(work, d, approval_id=aid)
     assert click(work) == "deny"
+
+
+def test_a_voided_go_never_allows(env):
+    """The session ended (close_approvals) with the go unused: a later session cannot use it."""
+    dsn, a, _, work, d = env
+    cid = commit_as(dsn, a, "select id from public.queue_command('rate', '{}'::jsonb)")[0]
+    aid = remote.create_approval(KEY, "submit", "Acme: Engineer", command_id=cid)
+    answer(dsn, a, aid, "go")
+    remote.close_approvals(cid, "expired")
+    with pytest.raises(at.ToolError, match="session ended"):
+        at.cmd_arm_submit(work, KEY, False, aid)
+    forge_armed(work, d, approval_id=aid)
+    assert click(work) == "deny"
+    assert sql(dsn, "select consumed_at from public.approvals where id = %s", (aid,)) == [(None,)]
+
+
+def test_a_go_on_a_non_submit_approval_never_allows(env):
+    """verdict go on a confirm row (only reachable by skipping answer_approval's kind check) is refused."""
+    dsn, a, _, work, d = env
+    aid = remote.create_approval(KEY, "confirm", "ok?")
+    sql(dsn, "update public.approvals set status = 'answered', verdict = 'go', answered_at = now(), "
+             "answered_by = 'web' where id = %s", (aid,))
+    with pytest.raises(at.ToolError, match="not a submit approval"):
+        at.cmd_arm_submit(work, KEY, False, aid)
+    forge_armed(work, d, approval_id=aid)
+    assert click(work) == "deny"
+    assert sql(dsn, "select consumed_at from public.approvals where id = %s", (aid,)) == [(None,)]
 
 
 def test_a_go_not_answered_by_the_web_never_allows(env):
@@ -155,7 +182,11 @@ def test_a_database_error_denies(env, monkeypatch):
     answer(dsn, a, aid, "go")
     at.cmd_arm_submit(work, KEY, False, aid)
     pg.close_all()
-    monkeypatch.setenv("JOBBOT_PG_DSN", "postgresql://nobody:x@127.0.0.1:1/none?connect_timeout=1")
+
+    def refused(dsn):  # a refused connection, instantly (a real closed port takes seconds on Windows)
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(pg, "_connect", refused)
     assert click(work) == "deny"
     monkeypatch.setenv("JOBBOT_PG_DSN", "")
     forge_armed(work, d, approval_id=aid)

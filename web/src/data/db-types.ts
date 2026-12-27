@@ -121,6 +121,7 @@ export interface ApprovalsRow {
   answered_at: string | null;
   answered_by: string;
   consumed_at: string | null;
+  voided_at: string | null;
   created_at: string;
   expires_at: string;
 }

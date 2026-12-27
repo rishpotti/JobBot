@@ -205,13 +205,49 @@ def test_consume_go_refuses_non_go_and_old_answers(env):
     assert remote.consume_go(yes, "k1") is False
     old = remote.create_approval("k1", "submit", "o")
     commit_as(dsn, a, "select id from public.answer_approval(%s, 'go')", (old,))
-    sql(dsn, "update public.approvals set answered_at = now() - interval '31 minutes' where id = %s", (old,))
-    assert remote.consume_go(old, "k1") is False  # default max_age 30 min
+    sql(dsn, "update public.approvals set answered_at = now() - interval '16 minutes' where id = %s", (old,))
+    assert remote.consume_go(old, "k1") is False  # default max_age 15 min
     assert remote.consume_go(old, "k1", max_age_s=3600) is True
     forged = remote.create_approval("k1", "submit", "f")
     sql(dsn, "update public.approvals set status = 'answered', verdict = 'go', answered_by = 'agent', "
              "answered_at = now() where id = %s", (forged,))  # answered by a superuser, not through the web function
     assert remote.consume_go(forged, "k1") is False
+
+
+def test_consume_go_requires_a_submit_approval(env):
+    dsn, a, _ = env
+    aid = remote.create_approval("k1", "confirm", "c")
+    sql(dsn, "update public.approvals set status = 'answered', verdict = 'go', answered_at = now(), "
+             "answered_by = 'web' where id = %s", (aid,))  # only reachable around answer_approval's kind check
+    assert remote.consume_go(aid, "k1") is False
+
+
+def test_approval_status_is_lean(env):
+    dsn, a, _ = env
+    aid = remote.create_approval("k1", "submit", "t", "x" * 5000)
+    st = remote.approval_status(aid)
+    assert set(st) == {"status", "verdict", "answer", "answered_by", "consumed_at", "expires_at", "job_key", "kind"}
+    assert st["status"] == "pending" and st["kind"] == "submit" and st["expires_at"].endswith("Z")
+    commit_as(dsn, a, "select id from public.answer_approval(%s, 'go')", (aid,))
+    assert remote.approval_status(aid)["verdict"] == "go"
+    with pytest.raises(LookupError):
+        remote.approval_status(999999)
+
+
+def test_close_approvals_voids_an_unused_go(env):
+    dsn, a, _ = env
+    cid = queue(dsn, a)
+    used = remote.create_approval("k1", "submit", "u", command_id=cid)
+    unused = remote.create_approval("k1", "submit", "n", command_id=cid)
+    for i in (used, unused):
+        commit_as(dsn, a, "select id from public.answer_approval(%s, 'go')", (i,))
+    assert remote.consume_go(used, "k1") is True
+    remote.close_approvals(cid, "expired")
+    assert remote.consume_go(unused, "k1") is False
+    voided = sql(dsn, "select id, voided_at is not null from public.approvals where id in (%s, %s) order by id",
+                 (used, unused))
+    assert voided == [(used, False), (unused, True)]
+    remote.close_approvals(cid, "expired")  # idempotent: nothing to void twice
 
 
 def test_consume_go_ignores_another_users_approval(env):

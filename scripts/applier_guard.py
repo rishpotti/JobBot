@@ -239,6 +239,8 @@ def decide(payload: dict, work: Path | None = None) -> tuple[bool, str]:
     cur = load_current(work)
     jdir = job_dir(cur, work)
     if tool in ("Bash", "PowerShell"):
+        if "scripts.approvals" in re.sub(r"[\s\"'^`]+", "", str(inp.get("command", ""))):
+            return False, "the applier never calls scripts.approvals; the supervisor asks the user"
         return check_command(str(inp.get("command", "")), cur, jdir, root)
     if tool in ("Write", "Edit", "Read"):
         raw = inp.get("file_path")
