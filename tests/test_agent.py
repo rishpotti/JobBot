@@ -32,7 +32,7 @@ class FakeStore:
     def __init__(self, owned=()):
         self.queue, self.owned = [], set(owned)
         self.finished, self.beats, self.closed, self.state = {}, [], [], {}
-        self.stale_calls, self.docs = [], []
+        self.running, self.docs = [], []   # running: ids of this agent's `running` commands in the database
         self.fail_claim = False
 
     def claim_next_command(self, agent_id):
@@ -48,10 +48,6 @@ class FakeStore:
 
     def command_state(self, cid):
         return self.state.get(cid, {"status": "running", "cancel_requested": False})
-
-    def fail_stale_running(self, agent_id, note):
-        self.stale_calls.append((agent_id, note))
-        return 2
 
     def owned_job_keys(self, keys):
         return {k for k in keys if k in self.owned}
@@ -122,6 +118,7 @@ def env(tmp_path):
         kw.setdefault("state_path", tmp_path / "agent_state.json")
         kw.setdefault("proc_start", lambda pid: 5000 + pid if pid in alive or pid > 1000 else None)
         kw.setdefault("claim_instant", instant)
+        kw.setdefault("running_ids", lambda agent_id: list(store.running))
         ag = Agent(store=store, agent_id="PC", root=ROOT, popen=popen, kill=killed.append, clock=lambda: now[0],
                    sleep=lambda s: None, push=lambda t, m, u: pushes.append((t, m, u)), rows=lambda: ROWS,
                    docs=docs.append, pause=FakePause(paused), runlock=FakeLock(lock_live), claude_path=CLAUDE,
@@ -308,16 +305,12 @@ def test_tailor_all_ineligible_fails(env):
     assert "applied1" in env.store.finished[1][2]
 
 
+# Payload rules themselves are tested against the real SQL in tests/test_agent_sql.py; only what the agent
+# checks on top of that (non-object payloads, wrong types, key shape) is repeated here.
 BAD = [
-    ("bogus", {}), ("apply", {}), ("apply", {"n": 0}), ("apply", {"n": 11}), ("apply", {"n": True}),
-    ("apply", {"n": 1, "dry": "yes"}), ("apply", {"n": 1, "x": 1}), ("apply", {"n": 1, "job_keys": "k"}),
-    ("apply", {"n": 1, "job_keys": ["a", "b"]}), ("apply", {"n": 11, "job_keys": [f"k{i}" for i in range(11)]}),
-    ("apply", {"n": 1, "job_keys": ["bad key"]}), ("apply", {"n": 1, "job_keys": ["a" * 301]}),
-    ("apply", {"n": 1, "job_keys": [1]}), ("apply", [1]), ("apply", None),
-    ("tailor", {}), ("tailor", {"job_keys": []}), ("tailor", {"job_keys": [f"k{i}" for i in range(26)]}),
-    ("tailor", {"job_keys": ["a"], "force": 1}), ("tailor", {"job_keys": ["a"], "n": 1}),
-    ("rate", {"fresh": "x"}), ("rate", {"hours": 1}), ("pause", {"hours": 0.4}), ("pause", {"hours": 169}),
-    ("pause", {"hours": "2"}), ("pause", {"hours": True}), ("resume", {"hours": 1}),
+    ("apply", [1]), ("apply", None), ("apply", {"n": True}), ("apply", {"n": 1, "job_keys": [1]}),
+    ("apply", {"n": 1, "job_keys": ["a" * 301]}), ("apply", {"n": 1, "job_keys": ["-x"]}),
+    ("pause", {"hours": True}),
 ]
 
 
@@ -441,10 +434,13 @@ def test_db_error_in_claim_is_survived(env):
 
 # ── startup, heartbeat, once ─────────────────────────────────────────────────
 
-def test_start_fails_stale_running(env):
+def test_start_fails_stale_running_and_closes_their_approvals(env):
+    env.store.running = [21, 22]
     ag = env.make()
     ag.start()
-    assert env.store.stale_calls and env.store.stale_calls[0][0] == "PC"
+    assert [env.store.finished[c][0] for c in (21, 22)] == ["failed", "failed"]
+    assert "no longer tracked" in env.store.finished[21][2]
+    assert env.store.closed == [(21, "expired"), (22, "expired")]
 
 
 def test_heartbeat_content_and_cadence(env):
@@ -492,7 +488,6 @@ def test_once_exits_when_idle_and_waits_for_a_session(env):
     ag.sleep = sleep
     ag.run(once=True)
     assert env.store.finished[1][0] == "done" and sleeps
-    assert env.store.stale_calls
 
 
 def test_once_with_empty_queue_returns(env):
@@ -637,7 +632,7 @@ def test_restart_adopts_a_live_console_and_does_not_fail_it(env):
     env.alive.add(pid)
     ag2 = env.make()  # the agent restarted; its predecessor's console is still alive
     ag2.start()
-    assert env.store.stale_calls == [] and ag2.busy() and 5 not in env.store.finished
+    assert ag2.busy() and 5 not in env.store.finished
     assert ag2.sessions[5].adopted
     # it is busy: a second session command is not started (it stays queued; pause still works)
     env.store.queue.append(cmd(6, "tailor", {"job_keys": ["rated1"]}))
@@ -648,7 +643,12 @@ def test_restart_adopts_a_live_console_and_does_not_fail_it(env):
     env.alive.discard(pid)
     ag2._proc_start = lambda p: None
     ag2.tick()
-    assert env.store.finished[5][0] == "done" and env.store.finished[5][1]["adopted"] is True
+    # R2-02: the exit code of an adopted console is unknown, so it is never recorded as done
+    status, result, error = env.store.finished[5]
+    assert status == "failed" and result["adopted"] is True
+    assert error == "outcome unknown (agent restarted during the session)"
+    assert env.pushes[-1][0] == "JobBot: apply ended (outcome unknown)"
+    assert (5, "expired") in env.store.closed
     # the freed slot goes to the queued tailor, which is now the only session in the state file
     assert len(env.spawned) == 2 and [x["command_id"] for x in json.loads(env.state.read_text())["sessions"]] == [6]
 
@@ -657,7 +657,7 @@ def test_restart_with_a_reused_pid_is_not_adopted(env):
     pid = _crashed_agent(env)
     ag2 = env.make(proc_start=lambda p: 10**9 if p == pid else None)  # same pid, other creation time
     ag2.start()
-    assert not ag2.busy() and env.store.stale_calls  # normal crash recovery
+    assert not ag2.busy() and env.store.closed == [(5, "expired")]  # normal crash recovery
 
 
 def test_restart_with_a_dead_console_fails_its_running_command(env):
@@ -665,7 +665,36 @@ def test_restart_with_a_dead_console_fails_its_running_command(env):
     ag2 = env.make(proc_start=lambda p: None)
     env.store.state[5] = {"status": "running", "cancel_requested": False}
     ag2.start()
-    assert env.store.finished[5][0] == "failed" and env.store.stale_calls
+    assert env.store.finished[5][0] == "failed" and (5, "expired") in env.store.closed
+
+
+def test_dead_session_closes_approvals_even_if_already_finished(env):
+    _crashed_agent(env)
+    ag2 = env.make(proc_start=lambda p: None)
+    env.store.state[5] = {"status": "failed", "cancel_requested": False}
+    ag2.start()
+    assert 5 not in env.store.finished and env.store.closed == [(5, "expired")]
+
+
+def test_session_without_a_creation_time_is_never_adopted(env):
+    pid = _crashed_agent(env)
+    data = json.loads(env.state.read_text())
+    data["sessions"][0]["proc_start"] = None
+    env.state.write_text(json.dumps(data))
+    env.alive.add(pid)
+    ag2 = env.make()
+    ag2.start()
+    assert not ag2.busy() and env.store.finished[5][0] == "failed"
+
+
+def test_stale_commands_are_failed_even_while_a_session_is_adopted(env):
+    pid = _crashed_agent(env)
+    env.alive.add(pid)
+    env.store.running = [5, 31]  # 5 is the adopted console; 31 is not tracked anywhere
+    ag2 = env.make()
+    ag2.start()
+    assert ag2.sessions[5].adopted and 5 not in env.store.finished
+    assert env.store.finished[31][0] == "failed" and env.store.closed == [(31, "expired")]
 
 
 def test_adopted_session_can_be_cancelled(env):
@@ -807,7 +836,7 @@ def test_documents_sync_never_runs_in_the_tick(env, monkeypatch):
 
 
 @pytest.mark.pg
-def test_claim_instant_takes_only_pause_resume_against_postgres(pg_db, monkeypatch):
+def test_claim_instant_takes_only_pause_resume_against_postgres(pg_db, monkeypatch):  # also skips >24 h old
     import psycopg
     from pgutil import add_auth_user, agent_dsn
     from test_agent_sql import commit_as, queue  # noqa: F401
@@ -819,6 +848,8 @@ def test_claim_instant_takes_only_pause_resume_against_postgres(pg_db, monkeypat
         for kind, payload in (("rate", {}), ("resume", {}), ("pause", {"hours": 1})):
             c.execute("insert into public.commands (user_id, kind, payload) values (%s, %s, %s::jsonb)",
                       (owner, kind, json.dumps(payload)))
+        c.execute("insert into public.commands (user_id, kind, payload, created_at) "
+                  "values (%s, 'pause', '{\"hours\": 2}'::jsonb, now() - interval '25 hours')", (owner,))
     monkeypatch.setenv("JOBBOT_PG_DSN", agent_dsn(pg_db, owner))
     try:
         first, second = agent._claim_instant("PC"), agent._claim_instant("PC")

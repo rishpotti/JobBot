@@ -70,7 +70,8 @@ class Adopted:
         self.pid, self.ctime, self._alive = pid, ctime, alive
 
     def poll(self):
-        return None if self._alive(self.pid, self.ctime) else 0
+        # the exit code of a console we did not start is unknown; -1 is never recorded as success (see close())
+        return None if self._alive(self.pid, self.ctime) else -1
 
 
 def utc_iso(ts: datetime | None = None) -> str:
@@ -93,12 +94,21 @@ def _peek_alive(pid: int, ctime: int | None, proc_start=None) -> bool:
     return abs(start - int(ctime)) <= runlock.START_TOLERANCE
 
 
+def _running_ids(agent_id: str) -> list[int]:
+    """The ids of this agent's `running` commands (read before they are failed, so their approvals can be closed)."""
+    from jobbot.store import pg
+
+    return [int(r["id"]) for r in pg._run("select id from public.commands where agent_id = %s and status = 'running' "
+                                          "order by id", (agent_id,))]
+
+
 def _claim_instant(agent_id: str) -> dict | None:
-    """Claims the oldest queued pause/resume command (any age, even behind a queued apply). Kind-filtered, so a
-    session command is never touched; used only while a session runs (the store's claim has no kind filter)."""
+    """Claims the oldest queued pause/resume command younger than 24 h (older ones are left for claim_next_command,
+    which expires them). Kind-filtered, so a session command is never touched; used only while a session runs."""
     from jobbot.store import pg, remote
 
     rows = pg._run("with c as (select id from public.commands where status = 'queued' and kind = any(%s) "
+                   "and created_at > now() - interval '24 hours' "
                    "order by created_at, id for update skip locked limit 1) "
                    "update public.commands m set status = 'running', picked_at = now(), agent_id = %s "
                    "from c where m.id = c.id returning m.*", (list(INSTANT_KINDS), agent_id))
@@ -201,7 +211,8 @@ class Agent:
                  kill=_taskkill, clock=time.monotonic, sleep=time.sleep, push=None, rows=None, docs=None,
                  pause=None, runlock=None, claude_path: str | None = None, powershell: str | None = None,
                  app_url: str | None = None, poll: float = 5.0, host: str | None = None,
-                 state_path: Path | None = None, proc_start=None, claim_instant=None, docs_popen=None):
+                 state_path: Path | None = None, proc_start=None, claim_instant=None, docs_popen=None,
+                 running_ids=None):
         if store is None:
             from jobbot.store import remote as store
         if pause is None:
@@ -224,6 +235,7 @@ class Agent:
         self.state_path = Path(state_path) if state_path else root / "work" / "agent_state.json"
         self._proc_start = proc_start
         self._claim_instant = claim_instant or _claim_instant
+        self._running_ids = running_ids or _running_ids
         self._docs_popen = docs_popen or subprocess.Popen
         self.pending: list[dict] = []          # finished outcomes not yet written to the database
         self._beat_retry_at, self._beat_fails = -1e9, 0
@@ -503,6 +515,10 @@ class Agent:
         if s.cancelled:
             self.finish(s.command_id, "cancelled", result=result)
             log.info("command %s: cancelled", s.command_id)
+        elif s.adopted and isinstance(s.proc, Adopted):
+            self.finish(s.command_id, "failed", result=result,
+                        error="outcome unknown (agent restarted during the session)")
+            self.push(f"JobBot: {s.kind} ended (outcome unknown)", f"{label} ended while the agent was restarting")
         elif code == 0:
             self.finish(s.command_id, "done", result=result)
             note = f", {len(s.skipped)} skipped" if s.skipped else ""
@@ -515,8 +531,9 @@ class Agent:
     # -- loop
     def start(self) -> None:
         """Re-adopts a session console of a previous agent process that is still alive (same pid and creation time),
-        retries outcomes that were never written, then fails what is left of this agent's `running` commands. While
-        an adopted session lives, fail_stale_running is skipped (it would fail the adopted command too)."""
+        retries outcomes that were never written, then fails what is left of this agent's `running` commands (not the
+        adopted ones). Every ended command gets its approvals closed. A recorded session without a creation time is
+        never adopted (a reused pid could not be told apart)."""
         state = self.load_state()
         for p in state.get("pending", []):
             if isinstance(p, dict) and isinstance(p.get("command_id"), int) and p.get("status"):
@@ -528,7 +545,7 @@ class Agent:
                 cid, pid = int(e["command_id"]), int(e["pid"])
             except (KeyError, TypeError, ValueError):
                 continue
-            if self._alive(pid, e.get("proc_start")):
+            if e.get("proc_start") and self._alive(pid, e.get("proc_start")):
                 proc = Adopted(pid, e.get("proc_start"), self._alive)
                 self.sessions[cid] = Session(cid, str(e.get("kind", "")), proc,
                                              str(e.get("started_at", utc_iso())), list(e.get("job_keys", [])),
@@ -538,6 +555,7 @@ class Agent:
             else:
                 dead.append(cid)
         for cid in dead:
+            self._close_approvals(cid)
             try:
                 if self.store.command_state(cid)["status"] == "running":
                     self.finish(cid, "failed", error="the session ended while the agent was not running")
@@ -545,12 +563,22 @@ class Agent:
                 log.warning("could not check command %s", cid, exc_info=True)
         self.flush_pending()
         self.save_state()
+        try:
+            stale = [c for c in self._running_ids(self.agent_id) if c not in self.sessions]
+        except Exception:  # noqa: BLE001
+            log.warning("could not list this agent's running commands", exc_info=True)
+            stale = []
+        for cid in stale:  # close approvals first (voids unused goes), then fail; adopted sessions are left alone
+            self._close_approvals(cid)
+            self.finish(cid, "failed", error="the agent restarted; the session is no longer tracked")
+        if stale:
+            log.info("marked %d stale running command(s) failed", len(stale))
         if self.sessions:
-            log.info("%d adopted session(s): not failing stale running commands", len(self.sessions))
-            return
-        n = self.store.fail_stale_running(self.agent_id, "the agent restarted; the session is no longer tracked")
-        if n:
-            log.info("marked %d stale running command(s) failed", n)
+            log.info("%d adopted session(s) kept", len(self.sessions))
+
+    def _close_approvals(self, command_id: int) -> None:
+        with contextlib.suppress(Exception):
+            self.store.close_approvals(command_id, "expired")
 
     def tick(self) -> bool:
         """One pass; True when a command was claimed."""
