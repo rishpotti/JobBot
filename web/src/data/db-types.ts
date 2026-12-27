@@ -77,6 +77,65 @@ export interface RunsRow {
   turns: number | null;
 }
 
+export interface CommandsRow {
+  id: number;
+  user_id: string;
+  kind: string;
+  payload: Json;
+  status: string;
+  created_at: string;
+  picked_at: string | null;
+  finished_at: string | null;
+  result: Json | null;
+  agent_id: string | null;
+  error: string;
+  cancel_requested: boolean;
+  updated_at: string;
+}
+
+export interface AgentsRow {
+  user_id: string;
+  agent_id: string;
+  last_seen_at: string;
+  version: string;
+  host: string;
+  paused: boolean;
+  paused_until: string | null;
+  running: Json;
+  info: Json;
+}
+
+export interface ApprovalsRow {
+  id: number;
+  user_id: string;
+  command_id: number | null;
+  job_key: string;
+  kind: string;
+  title: string;
+  body: string;
+  options: Json;
+  has_screenshot: boolean;
+  status: string;
+  verdict: string | null;
+  answer: string;
+  answered_at: string | null;
+  answered_by: string;
+  consumed_at: string | null;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface DocumentsRow {
+  id: number;
+  user_id: string;
+  job_key: string;
+  kind: string;
+  file_name: string;
+  sha256: string;
+  size: number;
+  updated_at: string;
+}
+
 /** The posting text, fetched on demand: `from('postings').select('id, description')`. */
 export interface PostingDescription {
   id: number;
@@ -84,12 +143,17 @@ export interface PostingDescription {
 }
 
 export interface Functions {
+  answer_approval: { Args: { p_id: number; p_verdict: string; p_answer: string }; Returns: ApprovalsRow };
   answer_question: { Args: { p_id: number; p_answer: string }; Returns: QuestionsRow };
+  approval_screenshot: { Args: { p_id: number }; Returns: string | null };
   back_to_ready: { Args: { p_job_key: string }; Returns: string };
+  cancel_command: { Args: { p_id: number }; Returns: CommandsRow };
+  document_content: { Args: { p_id: number }; Returns: string | null };
   job_counts: { Args: {}; Returns: Json };
   mark_applied: { Args: { p_job_key: string }; Returns: string };
   mark_manual_only: { Args: { p_job_key: string }; Returns: string };
   mark_not_interested: { Args: { p_job_key: string }; Returns: string };
+  queue_command: { Args: { p_kind: string; p_payload: Json }; Returns: CommandsRow };
   undo_last: { Args: { p_job_key: string }; Returns: string };
 }
 

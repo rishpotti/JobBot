@@ -2,9 +2,10 @@
 
     python -m scripts.gen_types [--dsn DSN | --dsn-env JOBBOT_PG_ADMIN_DSN] [--out PATH] [--check] [--dry-run]
 
-Introspects pg_catalog: the `jobs_board` view, the `questions` and `runs` tables, the `postings` description lookup and
-the signatures of the job transition functions (+ `answer_question`). `--check` writes nothing and exits 1 when the
-file differs from what the database would produce. The DSN is never printed.
+Introspects pg_catalog: the `jobs_board` view, the `questions`, `runs`, `commands`, `agents`, `approvals` and
+`documents` (without `content`) tables, the `postings` description lookup and the signatures of the job
+transition functions, `answer_question`, `job_counts` and the phase-3b functions. `--check` writes nothing and exits
+1 when the file differs from what the database would produce. The DSN is never printed.
 """
 
 from __future__ import annotations
@@ -17,9 +18,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "web" / "src" / "data" / "db-types.ts"
 ADMIN_ENV = "JOBBOT_PG_ADMIN_DSN"
-ROWS = (("JobsBoardRow", "jobs_board"), ("QuestionsRow", "questions"), ("RunsRow", "runs"))
+ROWS = (("JobsBoardRow", "jobs_board"), ("QuestionsRow", "questions"), ("RunsRow", "runs"),
+        ("CommandsRow", "commands"), ("AgentsRow", "agents"), ("ApprovalsRow", "approvals"),
+        ("DocumentsRow", "documents"))
 FUNCTIONS = ("mark_applied", "mark_not_interested", "mark_manual_only", "back_to_ready", "undo_last",
-             "answer_question", "job_counts")
+             "answer_question", "job_counts", "queue_command", "cancel_command", "answer_approval",
+             "approval_screenshot", "document_content")
+EXCLUDE = {("documents", "content")}  # bytes are fetched on demand through document_content(), never selected
+NULLABLE_RETURNS = {"approval_screenshot", "document_content"}
 SECTIONS = ("hot", "top_fit", "ready", "manual", "needs", "applied", "below", "new", "other")
 OVERRIDES = {("jobs_board", "section"): "Section"}
 TS_TYPES = {"int2": "number", "int4": "number", "int8": "number", "numeric": "number", "float4": "number",
@@ -54,6 +60,8 @@ def _columns(conn, table: str) -> list[tuple[str, str]]:
         raise ValueError(f"table or view public.{table} not found: is the web migration applied?")
     out = []
     for name, typ, notnull, kind in rows:
+        if (table, name) in EXCLUDE:
+            continue
         ts = OVERRIDES.get((table, name)) or ts_type(typ)
         nullable = (typ in VIEW_NULLABLE and (table, name) not in VIEW_NOT_NULL) if kind == "v" else not notnull
         out.append((name, f"{ts} | null" if nullable else ts))
@@ -85,6 +93,7 @@ def render(conn) -> str:
         types = _type_names(conn, list(argtypes))
         args = "; ".join(f"{a}: {ts_type(t)}" for a, t in zip(argnames or [], types, strict=True)) if nargs else ""
         out = row_types.get(ret) or ts_type(ret)
+        out = f"{out} | null" if name in NULLABLE_RETURNS else out
         lines.append(f"  {name}: {{ Args: {{{f' {args} ' if args else ''}}}; Returns: {out} }};")
     if found != set(FUNCTIONS):
         raise ValueError(f"functions missing in the database: {', '.join(sorted(set(FUNCTIONS) - found))}")
