@@ -15,7 +15,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from scripts.guard_helpers import (
+    AWAITING_FILE,
     DEFAULT_SHOT_BUDGET,
+    _load_calls,
+    _read_seq,
     call_budget,
     count_action,
     guard_dir,
@@ -177,6 +180,10 @@ def check_chrome(tool: str, inp: dict, cur: dict, jdir: Path, work: Path) -> tup
         return False, "computer call without tabId: pass the tabId of the form tab (see tabs_context_mcp)"
     gdir = guard_dir(work, jdir.name)
     budget = _shot_budget(cur)
+    if name == "computer" and action == "screenshot" and inp.get("save_to_disk") is True:
+        ok, why = _go_screenshot(gdir, cur)
+        if ok:
+            return True, why
     if name == "computer" and action in READONLY_COMPUTER:
         ok, why, state = call_budget(gdir, name, inp, budget)
         if ok:
@@ -200,6 +207,20 @@ def check_chrome(tool: str, inp: dict, cur: dict, jdir: Path, work: Path) -> tup
     if ok:
         save_calls(gdir, state)
     return ok, why
+
+
+def _go_screenshot(gdir: Path, cur: dict) -> tuple[bool, str]:
+    """Phone mode only: the one screenshot saved to disk per awaiting_go stamp (the user sees it in the approval). It
+    is read-only, not a click, and does not use the per-job screenshot budget; nothing else is loosened. A second one
+    in the same state falls through to the ordinary screenshot budget."""
+    if cur.get("approval_channel") != "app" or not waiting_for_go(gdir):
+        return False, "not the phone-mode screenshot"
+    seq = _read_seq(gdir / AWAITING_FILE)
+    st = _load_calls(gdir)
+    if seq is None or st.get("go_shot_seq") == seq:
+        return False, "already taken for this awaiting_go"
+    save_calls(gdir, {**st, "go_shot_seq": seq})
+    return True, "approval screenshot at awaiting_go"
 
 
 def _shot_budget(cur: dict) -> int:

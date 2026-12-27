@@ -2,7 +2,7 @@
 name: apply-batch
 description: Supervised application session. Claims ready jobs, has the applier subagent fill each form in Chrome, asks the user before every submit, and records results. Interactive (claude --chrome); pass "dry" for a rehearsal that never submits.
 argument-hint: "N [--ats X] [--job KEY[,KEY...]] [dry]"
-allowed-tools: Bash(python -m scripts.sheet *) Bash(python -m scripts.apply_tools *) PowerShell(python -m scripts.sheet *) PowerShell(python -m scripts.apply_tools *) Bash(python -m scripts.notify ack-poll*) PowerShell(python -m scripts.notify ack-poll*) Read Write(work/apply/*/derived.json) Agent SendMessage mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread mcp__claude_ai_Gmail__get_message Skill mcp__claude-in-chrome__computer
+allowed-tools: Bash(python -m scripts.sheet *) Bash(python -m scripts.apply_tools *) PowerShell(python -m scripts.sheet *) PowerShell(python -m scripts.apply_tools *) Bash(python -m scripts.approvals *) PowerShell(python -m scripts.approvals *) Bash(python -m scripts.notify ack-poll*) PowerShell(python -m scripts.notify ack-poll*) Read Write(work/apply/*/derived.json) Agent SendMessage mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread mcp__claude_ai_Gmail__get_message Skill mcp__claude-in-chrome__computer
 model: sonnet
 hooks:
   PreToolUse:
@@ -23,6 +23,38 @@ names. Run every command as its own tool call (one `python -m scripts...` per ca
 on Sonnet; do not switch models.
 If a step fails with a usage-limit error, or 3 jobs in a row end `needs_human` from tool failures (not from the form),
 stop the whole batch and go to step 3.
+
+**Phone mode.** `session-start` prints `approval channel: app` (stderr) and `"approval_channel": "app"` (JSON) when
+the user runs this from the web app (env `JOBBOT_APPROVAL_CHANNEL=app`); otherwise `chat`. In phone mode nobody is at
+the laptop: NEVER ask the user in chat and NEVER end your turn waiting for them. Every place below that says "ask the
+user" or "reply go / fix / skip" instead creates an in-app approval and waits for the answer from the phone:
+- `python -m scripts.approvals ask KEY --kind question|confirm|submit --title "<short>" [--body "<text>"] [--options "a|b"]`
+  prints `{"approval_id": N}` (and pushes to the phone). Then loop `python -m scripts.approvals wait N` (each call
+  waits up to 9 minutes) until it exits 0 (answered; read `verdict` and `answer`) or 4 (expired or cancelled); on exit 3
+  (still pending) call `wait N` again, and keep calling it. Each command is its own tool call.
+- Submit approval (at `awaiting_go` / `dry_done`, instead of showing the summary and asking in chat):
+  `python -m scripts.approvals ask KEY --kind submit --title "<company>: <title>" --body-file work/apply/<safe_key>/presubmit.md`
+  (add `--screenshot <the screenshot_path in result.json>` when the file has one), then loop `wait ID`.
+  - `go`: record the grade (`apply_tools review ...` as below), then `python -m scripts.apply_tools approve KEY --submit --approval ID`,
+    then the ONE armed click with exactly its `input`. There is no prompt in phone mode: the submit gate checks the go
+    in the database and allows the click once. Never `approve KEY` without `--approval`, never `--probe`.
+    If the click ran, go on as in chat mode (SendMessage "submitted: ..."); if `approve` failed or the click was
+    denied, never retry or look for another way: `apply_tools submit-blocked KEY`, then finish the job `needs_human`
+    ("submit not approved") after asking nothing more in chat.
+  - `fix` (the answer is "label: value"): the same fix flow as chat (`apply_tools approve KEY --fix`, relay the
+    instruction to the SAME applier) and, at its next `awaiting_go`, a NEW submit approval (new ask, new wait). The old
+    approval is never reused.
+  - `skip`: record the grade and `python -m scripts.sheet release KEY` as in chat. Exit 4 (expired or cancelled):
+    `python -m scripts.sheet release KEY` and go on to the next job.
+  - Dry: `go` means "looks right"; nothing is submitted and there is no probe (no prompt to test). Then close the
+    applier and do the `dry_done` record/finish.
+- Every other question for the user (packet gaps, an UNTICKED agreement, an account wall, "please click Submit in the
+  tab", a missing verification code): `approvals ask KEY --kind question` (with `--options` when the choices are
+  known) or `--kind confirm` (yes/no), wait, and use the answer as the user's reply.
+- A CAPTCHA, "verify you're human" or a login only the user can do cannot be answered from a phone: finish the job
+  `needs_human` as always.
+- Unattended means longer waits, not looser rules: never go on without an answer, and an approval's `go` is valid for
+  one click for that one job only.
 
 1. Repeat up to N times, ONE job at a time: finish a job completely (steps b-c, record, finish) before the next call. Every
    job has its own claim, packet, applier and Submit approval; never batch approvals.

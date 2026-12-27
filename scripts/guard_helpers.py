@@ -162,7 +162,13 @@ COUNT_FILE = "actions.count"
 SUBMIT_FILE = "submit.armed"       # written by `apply_tools approve --submit|--probe`: the ONE click the supervisor
                                    # may make (submit_gate.py turns it into a permission prompt, then consumes it)
 SUBMIT_TTL_S = 15 * 60
+APPROVAL_CHANNEL_ENV = "JOBBOT_APPROVAL_CHANNEL"  # "app" = phone mode: the go is an in-app approval row
 REF_RE = re.compile(r"^ref_[0-9]{1,7}$")
+
+
+def approval_channel() -> str:
+    """"app" in phone mode (the laptop agent sets the env var for the session), else "chat"."""
+    return "app" if os.environ.get(APPROVAL_CHANNEL_ENV, "").strip().lower() == "app" else "chat"
 
 
 def arm_submit(work: Path, job_dir_name: str, armed: dict) -> None:
