@@ -48,8 +48,8 @@ export function JobDrawer({ job, loading, onClose }: { job: JobRow | null; loadi
             <ExternalLink href={job.url} className="ml-auto">Open posting</ExternalLink>
           </div>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Actions">
-            {ACTIONS.map(({ action, label }) => (
-              <Button key={action} disabled={pending || !canAct(job.status, action)}
+            {ACTIONS.filter(({ action }) => canAct(job.status, action)).map(({ action, label }) => (
+              <Button key={action} disabled={pending}
                 variant={action === 'applied' ? 'primary' : 'secondary'}
                 onClick={() => void act(job.job_key, action, job.company)}>{label}</Button>
             ))}

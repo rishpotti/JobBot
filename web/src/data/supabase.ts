@@ -109,13 +109,11 @@ export class SupabaseApi implements DataApi {
   }
 
   async countJobs(): Promise<Record<Section, number>> {
-    const counts = await Promise.all(SECTIONS.map(async (s) => {
-      const { count, error } = await this.sb.from('jobs_board').select('posting_id', { count: 'exact', head: true })
-        .eq('section', s).eq('archived', false);
-      if (error) fail(error);
-      return [s, count ?? 0] as const;
-    }));
-    return Object.fromEntries(counts) as Record<Section, number>;
+    // One call for every section (job_counts, RLS as for the list); sections it leaves out have no rows.
+    const { data, error } = await this.sb.rpc('job_counts');
+    if (error) fail(error);
+    const got = (data ?? {}) as Partial<Record<Section, number>>;
+    return Object.fromEntries(SECTIONS.map((s) => [s, Number(got[s] ?? 0)])) as Record<Section, number>;
   }
 
   async jobDescription(postingId: number): Promise<string> {

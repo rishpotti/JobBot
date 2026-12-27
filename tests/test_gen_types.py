@@ -17,6 +17,7 @@ def test_committed_types_match_the_database(pg_db, tmp_path, capsys):
         "export interface JobsBoardRow")[1]
     assert "  mark_applied: { Args: { p_job_key: string }; Returns: string };" in text
     assert "  answer_question: { Args: { p_id: number; p_answer: string }; Returns: QuestionsRow };" in text
+    assert "  job_counts: { Args: {}; Returns: Json };" in text
     assert "export interface PostingDescription {" in text and text.endswith("\n")
 
     out = tmp_path / "t.ts"

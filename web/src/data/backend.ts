@@ -8,7 +8,8 @@ export interface Backend { data: DataApi; auth: AuthApi }
 
 /** Fake when VITE_FAKE_BACKEND=1 (demo, tests, Playwright), else Supabase with the publishable key. */
 export function createBackend(): Backend {
-  if (env.fakeBackend) return { data: new FakeApi(), auth: new FakeAuth() };
+  // The build flag read directly (not env.fakeBackend) so a real build folds it to false and drops the fake.
+  if (import.meta.env.VITE_FAKE_BACKEND === '1') return { data: new FakeApi(), auth: new FakeAuth() };
   const sb = createSupabaseClient(env.supabaseUrl, env.publishableKey);
   return { data: new SupabaseApi(sb), auth: new SupabaseAuth(sb) };
 }

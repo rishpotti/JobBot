@@ -86,6 +86,7 @@ export interface PostingDescription {
 export interface Functions {
   answer_question: { Args: { p_id: number; p_answer: string }; Returns: QuestionsRow };
   back_to_ready: { Args: { p_job_key: string }; Returns: string };
+  job_counts: { Args: {}; Returns: Json };
   mark_applied: { Args: { p_job_key: string }; Returns: string };
   mark_manual_only: { Args: { p_job_key: string }; Returns: string };
   mark_not_interested: { Args: { p_job_key: string }; Returns: string };

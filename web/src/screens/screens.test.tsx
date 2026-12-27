@@ -78,6 +78,17 @@ describe('Jobs', () => {
   });
 });
 
+describe('Job drawer actions', () => {
+  it('an applied job offers no status actions, a ready one offers them', async () => {
+    mount('/jobs?section=applied');
+    await screen.findByRole('list', { name: 'Jobs' });
+    await userEvent.click(within(screen.getByRole('list', { name: 'Jobs' })).getAllByRole('button')[0]!);
+    const group = within(await screen.findByRole('group', { name: 'Actions' }));
+    for (const name of ['Mark applied', 'Not interested', 'Manual only', 'Back to ready']) expect(group.queryByRole('button', { name })).toBeNull();
+    expect(group.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  });
+});
+
 describe('Inbox', () => {
   it('answers a question inline and it leaves the open list', async () => {
     const data = mount('/inbox');
@@ -99,6 +110,14 @@ describe('Today, Applied, Health, Settings', () => {
     expect(link).toHaveAttribute('href', '/jobs?section=hot');
     expect(screen.getByRole('list', { name: 'Hot jobs' })).toBeInTheDocument();
   });
+  it('Today: the Needs you tile counts blocked jobs plus open questions and opens the Inbox', async () => {
+    const data = mount('/');
+    const tile = await screen.findByRole('link', { name: /Needs you$/ });
+    expect(tile).toHaveAttribute('href', '/inbox');
+    const blocked = (await data.countJobs()).needs;
+    const open = (await data.listQuestions({ openOnly: true })).length;
+    await waitFor(() => expect(tile.textContent).toContain(String(blocked + open)));
+  });
   it('Applied lists applications', async () => {
     mount('/applied');
     expect(await screen.findByText('Massive Dynamic')).toBeInTheDocument();
@@ -106,7 +125,10 @@ describe('Today, Applied, Health, Settings', () => {
   it('Health shows the scraper age and errors', async () => {
     mount('/health');
     expect(await screen.findByText(/Last scraper run/)).toBeInTheDocument();
-    expect(await screen.findByText(/source timeout: greenhouse/)).toBeInTheDocument();
+    expect(await screen.findByText(/Failed runs \(1\)/)).toBeInTheDocument();         // the contacts run
+    expect(screen.getByText(/HUNTER_API_KEY is not set/)).toBeInTheDocument();
+    expect(screen.getByText('OK, 1 source error')).toBeInTheDocument();                // boards run: not a failure
+    expect(screen.queryByText(/source timeout: greenhouse/)).toBeNull();               // not listed as a failure
   });
   it('Settings switches theme', async () => {
     mount('/settings');

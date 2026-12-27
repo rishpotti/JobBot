@@ -84,6 +84,7 @@ export function makeSeed(now: number = Date.now()): Seed {
   ];
   const runs: RunRow[] = [
     { id: 5, run_at: iso(0.1, now), mode: 'ats', slot: 'morning', status: 'ok', note: '', rows_written: 31, errors: '', duration_s: 212 },
+    { id: 6, run_at: iso(0.2, now), mode: 'contacts', slot: '', status: 'error', note: '', rows_written: 0, errors: 'HUNTER_API_KEY is not set', duration_s: 30 },
     { id: 4, run_at: iso(0.3, now), mode: 'rate', slot: 'morning', status: 'ok', note: 'rated 24', rows_written: 24, errors: '', duration_s: 640 },
     { id: 3, run_at: iso(1.1, now), mode: 'boards,lists', slot: 'evening', status: 'error', note: '', rows_written: 0, errors: 'source timeout: greenhouse', duration_s: 95 },
     { id: 2, run_at: iso(1.4, now), mode: 'contacts', slot: 'morning', status: 'ok', note: '', rows_written: 4, errors: '', duration_s: 180 },

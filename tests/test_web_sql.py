@@ -236,8 +236,9 @@ def test_functions_are_invoker_with_empty_search_path(pg_db):
     with psycopg.connect(pg_db, autocommit=True) as conn:
         rows = conn.execute("select p.proname, p.prosecdef, p.proconfig from pg_proc p join pg_namespace n on "
                             "n.oid = p.pronamespace where n.nspname = 'public' and p.proname in ('mark_applied', "
-                            "'mark_not_interested', 'mark_manual_only', 'back_to_ready', 'undo_last')").fetchall()
-        assert len(rows) == 5 and all(not d and cfg == ['search_path=""'] for _, d, cfg in rows)
+                            "'mark_not_interested', 'mark_manual_only', 'back_to_ready', 'undo_last', "
+                            "'job_counts')").fetchall()
+        assert len(rows) == 6 and all(not d and cfg == ['search_path=""'] for _, d, cfg in rows)
         pub = {r[0] for r in conn.execute("select tablename from pg_publication_tables where pubname = "
                                           "'supabase_realtime' and schemaname = 'public'")}
         assert {"user_jobs", "questions", "runs"} <= pub
@@ -325,3 +326,24 @@ def test_jobs_board_typed_columns(world):
     assert a["applied_at"].isoformat() == "2026-12-20T10:30:00+00:00" and a["my_notes"] == "n"
     assert a["company"] == "Acme" and a["posting_id"] > 0 and a["version"] == 1
     assert b["applied_at"] is None and b["hot"] is True and b["fit_score"] is None
+
+
+def test_job_counts_match_the_board_and_follow_rls(world):
+    dsn, owner = world
+    other = add_auth_user(dsn, "counts-other@example.com")
+    for key, status in (("r1", "ready"), ("r2", "ready"), ("m1", "manual"), ("a1", "applied"), ("old", "applied")):
+        seed(dsn, owner, key, status=status)
+    seed(dsn, other, "theirs", status="ready")
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute("update public.user_jobs set archived_at = now() where posting_id = (select id from "
+                     "public.postings where job_key = 'old')")
+        with as_user(conn, owner):
+            counts = conn.execute("select public.job_counts()").fetchone()[0]
+            board = dict(conn.execute("select section, count(*) from public.jobs_board where not archived "
+                                      "group by section").fetchall())
+            assert counts == board and counts["ready"] == 2 and counts["applied"] == 1
+        with as_user(conn, owner, aal="aal1"):
+            assert conn.execute("select public.job_counts()").fetchone()[0] == {}
+        with as_user(conn, None, role="anon"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("select public.job_counts()")

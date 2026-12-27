@@ -103,9 +103,17 @@ describe('SupabaseApi', () => {
     expect(ops(s.log[0]!, 'select')[0]).toEqual(['*']);
     await api.jobsByPostingIds([1, 2]);
     expect(ops(s.log[1]!, 'in')).toEqual([['posting_id', [1, 2]]]);
-    const c = await api.countJobs();
+  });
+
+  it('counts every section with one job_counts call; missing sections are 0', async () => {
+    const s = stub({ rpc: [{ data: { ready: 166, hot: 11 }, error: null }] });
+    const c = await new SupabaseApi(s.sb).countJobs();
+    expect(s.rpcs.map(([n]) => n)).toEqual(['job_counts']);
+    expect(s.log).toHaveLength(0);                              // no per-section table requests
     expect(Object.keys(c)).toHaveLength(9);
-    expect(s.log.slice(2).every((e) => ops(e, 'select')[0]![1] && (ops(e, 'select')[0]![1] as { head: boolean }).head)).toBe(true);
+    expect(c.ready).toBe(166);
+    expect(c.hot).toBe(11);
+    expect(c.needs).toBe(0);
   });
 
   it('uses a unique channel per subscribe, listens to the three tables, and removes it on unsubscribe', () => {

@@ -19,6 +19,8 @@ export function Today() {
     hot: sortJobs(live.filter((j) => j.section === 'hot'), 'priority').slice(0, SHOWN),
     top: sortJobs(live.filter((j) => j.section === 'top_fit'), 'priority').slice(0, SHOWN),
     needs: live.filter((j) => j.section === 'needs'),
+    hotTotal: live.filter((j) => j.section === 'hot').length,
+    topTotal: live.filter((j) => j.section === 'top_fit').length,
   }), [live]);
   const keyRows = useMemo(() => [...lists.hot, ...lists.top], [lists]);
   useTriageKeys(keyRows);
@@ -30,8 +32,11 @@ export function Today() {
         <>
           <section aria-label="Counts" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {TILES.map((id) => (
-              <Link key={id} to={`/jobs?section=${id}`} className="rounded-lg border border-line bg-card p-3 no-underline hover:border-link">
-                <span className="block text-2xl font-semibold tabular-nums text-fg">{counts.data?.[id] ?? '–'}</span>
+              // Needs you = blocked jobs + open questions, as on the dashboard; the Inbox shows both.
+              <Link key={id} to={id === 'needs' ? '/inbox' : `/jobs?section=${id}`} className="rounded-lg border border-line bg-card p-3 no-underline hover:border-link">
+                <span className="block text-2xl font-semibold tabular-nums text-fg">
+                  {counts.data ? counts.data[id] + (id === 'needs' ? questions : 0) : '–'}
+                </span>
                 <span className="text-mut">{SECTION_CHIPS.find((c) => c.id === id)?.label}</span>
               </Link>
             ))}
@@ -59,16 +64,22 @@ export function Today() {
             <h2 id="hot-h" className="text-lg font-semibold">Hot</h2>
             {lists.hot.length ? <JobList rows={lists.hot} label="Hot jobs" onOpen={drawer.open} />
               : <EmptyState title="No hot jobs">Hot companies with ready jobs show up here.</EmptyState>}
+            <ShowAll section="hot" total={lists.hotTotal} />
           </section>
 
           <section aria-labelledby="top-h" className="flex flex-col gap-2">
             <h2 id="top-h" className="text-lg font-semibold">Top fit</h2>
             {lists.top.length ? <JobList rows={lists.top} label="Top fit jobs" onOpen={drawer.open} />
               : <EmptyState title="No top-fit jobs">Jobs at or above your top-fit score show up here.</EmptyState>}
+            <ShowAll section="top_fit" total={lists.topTotal} />
           </section>
         </>
       )}</Loaded>
       <DrawerHost jobKey={drawer.jobKey} onClose={drawer.close} />
     </Page>
   );
+}
+
+function ShowAll({ section, total }: { section: string; total: number }) {
+  return total > SHOWN ? <Link to={`/jobs?section=${section}`} className="self-start">Show all {total}</Link> : null;
 }

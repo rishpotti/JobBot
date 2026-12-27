@@ -10,6 +10,18 @@ export function isScrapeMode(mode: string): boolean {
   return mode.split(',').some((m) => ['ats', 'boards', 'lists'].includes(m.trim()));
 }
 
+/** Source errors in one run (the pipeline joins them with '; '). */
+export function errorCount(errors: string): number {
+  return errors.trim() ? errors.split('; ').filter((e) => e.trim()).length : 0;
+}
+
+/** A recorded scraper run with status error only had source errors (404s, 429s): a run that fails stops before it
+ * writes and records nothing, which shows as Stale. Other runs (rating, contacts) with status error did fail. */
+export function runOutcome(r: { mode: string; status: string }): 'ok' | 'source_errors' | 'failed' {
+  if (r.status === 'ok') return 'ok';
+  return isScrapeMode(r.mode) ? 'source_errors' : 'failed';
+}
+
 export function Health() {
   const q = useRuns(50);
   return (
@@ -17,7 +29,8 @@ export function Health() {
       <Loaded q={q}>{(runs) => {
         const lastScrape = runs.find((r) => isScrapeMode(r.mode));
         const hours = lastScrape ? (nowMs() - Date.parse(lastScrape.run_at)) / 3_600_000 : Infinity;
-        const errors = runs.filter((r) => r.status === 'error');
+        const failed = runs.filter((r) => runOutcome(r) === 'failed');
+        const lastErrors = lastScrape ? errorCount(lastScrape.errors) : 0;
         return (
           <>
             <Card>
@@ -26,16 +39,24 @@ export function Health() {
                 <p className="text-lg font-semibold">
                   {age(lastScrape.run_at)} ago{' '}
                   {hours > STALE_H ? <Badge tone="err">Stale</Badge> : <Badge tone="ok">Fresh</Badge>}
-                  {lastScrape.status === 'error' && <> <Badge tone="err">Failed</Badge></>}
+                  {lastErrors > 0 && <> <Badge>{lastErrors} source error{lastErrors === 1 ? '' : 's'}</Badge></>}
                 </p>
               ) : <p className="text-lg font-semibold">No scraper run recorded <Badge tone="err">Stale</Badge></p>}
             </Card>
             <section aria-labelledby="e-h" className="flex flex-col gap-2">
-              <h2 id="e-h" className="text-lg font-semibold">Errors ({errors.length})</h2>
-              {errors.length === 0 ? <p className="text-mut">No errors in the recent runs.</p> : (
+              <h2 id="e-h" className="text-lg font-semibold">Failed runs ({failed.length})</h2>
+              {failed.length === 0 ? <p className="text-mut">No failed runs recently.</p> : (
                 <ul className="flex flex-col gap-1">
-                  {errors.map((r) => <li key={r.id} className="text-err">{r.mode} {age(r.run_at)} ago: {r.errors || 'no detail'}</li>)}
+                  {failed.map((r) => <li key={r.id} className="text-err">{r.mode} {age(r.run_at)} ago: {r.errors || r.note || 'no detail'}</li>)}
                 </ul>
+              )}
+              {lastScrape && lastErrors > 0 && (
+                <details className="text-mut">
+                  <summary className="cursor-pointer">Source errors in the last scraper run ({lastErrors})</summary>
+                  <ul className="mt-1 flex flex-col gap-1 break-words">
+                    {lastScrape.errors.split('; ').filter((e) => e.trim()).map((e, i) => <li key={i}>{e}</li>)}
+                  </ul>
+                </details>
               )}
             </section>
             <section aria-labelledby="r-h" className="flex flex-col gap-2">
@@ -52,7 +73,7 @@ export function Health() {
                         <tr key={r.id} className="border-t border-line">
                           <td className="p-2" title={r.run_at}>{age(r.run_at)} ago</td>
                           <td className="p-2">{r.mode}{r.slot ? ` (${r.slot})` : ''}</td>
-                          <td className="p-2"><Badge tone={r.status === 'ok' ? 'ok' : 'err'}>{r.status === 'ok' ? 'OK' : 'Error'}</Badge> {r.note}</td>
+                          <td className="p-2"><OutcomeBadge run={r} /> {r.note}</td>
                           <td className="p-2 text-right tabular-nums">{r.rows_written}</td>
                           <td className="p-2 text-right tabular-nums">{Math.round(r.duration_s)}</td>
                         </tr>
@@ -67,4 +88,12 @@ export function Health() {
       }}</Loaded>
     </Page>
   );
+}
+
+function OutcomeBadge({ run }: { run: { mode: string; status: string; errors: string } }) {
+  const o = runOutcome(run);
+  if (o === 'ok') return <Badge tone="ok">OK</Badge>;
+  if (o === 'failed') return <Badge tone="err">Failed</Badge>;
+  const n = errorCount(run.errors);
+  return <Badge>{n ? `OK, ${n} source error${n === 1 ? '' : 's'}` : 'OK'}</Badge>;
 }

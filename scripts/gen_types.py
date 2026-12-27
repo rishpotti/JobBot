@@ -19,7 +19,7 @@ OUT = ROOT / "web" / "src" / "data" / "db-types.ts"
 ADMIN_ENV = "JOBBOT_PG_ADMIN_DSN"
 ROWS = (("JobsBoardRow", "jobs_board"), ("QuestionsRow", "questions"), ("RunsRow", "runs"))
 FUNCTIONS = ("mark_applied", "mark_not_interested", "mark_manual_only", "back_to_ready", "undo_last",
-             "answer_question")
+             "answer_question", "job_counts")
 SECTIONS = ("hot", "top_fit", "ready", "manual", "needs", "applied", "below", "new", "other")
 OVERRIDES = {("jobs_board", "section"): "Section"}
 TS_TYPES = {"int2": "number", "int4": "number", "int8": "number", "numeric": "number", "float4": "number",
@@ -85,7 +85,7 @@ def render(conn) -> str:
         types = _type_names(conn, list(argtypes))
         args = "; ".join(f"{a}: {ts_type(t)}" for a, t in zip(argnames or [], types, strict=True)) if nargs else ""
         out = row_types.get(ret) or ts_type(ret)
-        lines.append(f"  {name}: {{ Args: {{ {args} }}; Returns: {out} }};")
+        lines.append(f"  {name}: {{ Args: {{{f' {args} ' if args else ''}}}; Returns: {out} }};")
     if found != set(FUNCTIONS):
         raise ValueError(f"functions missing in the database: {', '.join(sorted(set(FUNCTIONS) - found))}")
     lines += ["}", "", "export type FunctionName = keyof Functions;", ""]

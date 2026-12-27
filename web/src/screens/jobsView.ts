@@ -72,9 +72,13 @@ const FROM: Partial<Record<JobAction, string[]>> = {
   manual: ['ready', 'rated', 'new', 'needs_human'],
   ready: ['manual', 'needs_human'],
 };
+// Statuses an action refuses even though FROM has no list for it (mark_not_interested in web.sql).
+const NOT_FROM: Partial<Record<JobAction, string[]>> = { skip: ['applied', 'applying'] };
+/** Mirrors the SQL transition guards, so the drawer offers only actions the database will accept. */
 export function canAct(status: string, action: JobAction): boolean {
+  const st = status.trim().toLowerCase();
   const from = FROM[action];
-  return !from || from.includes(status.trim().toLowerCase());
+  return (!from || from.includes(st)) && !(NOT_FROM[action] ?? []).includes(st);
 }
 
 export function parseSection(v: string | null): SectionFilter {
