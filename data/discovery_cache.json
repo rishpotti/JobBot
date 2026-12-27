@@ -37,6 +37,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "3M": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "83 Sciences": {
   "checked": "2026-12-07",
   "result": "none"
@@ -52,6 +56,10 @@
  },
  "A-Mark Precious Metals": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "ABB": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "ABM Industries": {
@@ -107,6 +115,10 @@
   },
   "checked": "2026-12-07",
   "result": "found"
+ },
+ "ASML": {
+  "checked": "2026-12-27",
+  "result": "none"
  },
  "AT&T": {
   "checked": "2026-12-07",
@@ -199,6 +211,10 @@
  },
  "Adialante": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Adobe": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Advance Auto Parts": {
@@ -332,6 +348,15 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Akuna Capital": {
+  "board": {
+   "ats": "greenhouse",
+   "site": "",
+   "slug_or_tenant": "akunacapital"
+  },
+  "checked": "2026-12-27",
+  "result": "found"
+ },
  "Akute Health": {
   "checked": "2026-12-07",
   "result": "none"
@@ -422,6 +447,10 @@
  },
  "Allia Health": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Allstate": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Allus AI": {
@@ -532,8 +561,20 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Amgen": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Amphenol": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Anakin": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
+ "Analog Devices": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Andersen Corporation": {
@@ -660,6 +701,10 @@
   "checked": "2026-12-20",
   "result": "none"
  },
+ "Applied Materials": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Apprentice Health": {
   "checked": "2026-12-07",
   "result": "none"
@@ -732,6 +777,14 @@
  },
  "Aren": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Ares Management": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
+ "Argonne National Laboratory": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Arini": {
@@ -818,6 +871,10 @@
  },
  "Arva AI": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Arzana": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Asana": {
@@ -1247,6 +1304,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Barclays": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Bass Pro Shops": {
   "checked": "2026-12-13",
   "result": "none"
@@ -1384,6 +1445,19 @@
   "checked": "2026-12-13",
   "result": "none"
  },
+ "BlackRock": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
+ "Blackstone": {
+  "board": {
+   "ats": "workable",
+   "site": "",
+   "slug_or_tenant": "blackstone"
+  },
+  "checked": "2026-12-27",
+  "result": "found"
+ },
  "Bland AI": {
   "board": {
    "ats": "ashby",
@@ -1448,6 +1522,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Blue Origin": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "BlueCargo": {
   "checked": "2026-12-07",
   "result": "none"
@@ -1458,6 +1536,10 @@
  },
  "Bluejay": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Boeing": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "BoldVoice": {
@@ -1590,6 +1672,10 @@
   "checked": "2026-12-07",
   "result": "found"
  },
+ "Bristol Myers Squibb": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Bristol-Myers Squibb": {
   "checked": "2026-12-07",
   "result": "none"
@@ -1703,8 +1789,16 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "CDW": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "CHS": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "CME Group": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "CMS Energy": {
@@ -1734,6 +1828,10 @@
  },
  "Cactus": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Cadence Design Systems": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Caesars Entertainment": {
@@ -1861,6 +1959,10 @@
   "checked": "2026-12-07",
   "result": "found"
  },
+ "CarMax": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "CarbonChain": {
   "board": {
    "ats": "greenhouse",
@@ -1949,6 +2051,15 @@
  "Cascade Space": {
   "checked": "2026-12-07",
   "result": "none"
+ },
+ "Casco": {
+  "board": {
+   "ats": "ashby",
+   "site": "",
+   "slug_or_tenant": "casco"
+  },
+  "checked": "2026-12-27",
+  "result": "found"
  },
  "Casey's General Stores": {
   "checked": "2026-12-07",
@@ -2131,6 +2242,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Ciena": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Cigna": {
   "checked": "2026-12-07",
   "result": "none"
@@ -2183,6 +2298,10 @@
   "checked": "2026-12-07",
   "result": "found"
  },
+ "Cisco": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Cisco Systems": {
   "checked": "2026-12-07",
   "result": "none"
@@ -2193,6 +2312,10 @@
  },
  "Citadel Securities": {
   "checked": "2026-12-13",
+  "result": "none"
+ },
+ "Citi": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Citigroup": {
@@ -2791,12 +2914,24 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "DXC Technology": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
+ "DaVita": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Dalus": {
   "checked": "2026-12-07",
   "result": "none"
  },
  "Dana": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Danaher": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Darden Restaurants": {
@@ -2969,6 +3104,10 @@
  },
  "Devon Energy": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Dexcom": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Diamondback Energy": {
@@ -3234,6 +3373,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Ebay": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "EchoStar": {
   "checked": "2026-12-07",
   "result": "none"
@@ -3460,6 +3603,10 @@
   "checked": "2026-12-07",
   "result": "found"
  },
+ "Equifax": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Equinix": {
   "checked": "2026-12-07",
   "result": "none"
@@ -3542,6 +3689,10 @@
  },
  "Exelon": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Exin Therapeutics": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Exonic": {
@@ -3682,6 +3833,10 @@
   "checked": "2026-12-13",
   "result": "none"
  },
+ "Fidelity Investments": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Fidelity National Financial": {
   "checked": "2026-12-07",
   "result": "none"
@@ -3798,6 +3953,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Fiserv": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Five Rings": {
   "checked": "2026-12-13",
   "result": "none"
@@ -3909,6 +4068,10 @@
  },
  "Floot": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Florin": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Flowtel": {
@@ -4084,8 +4247,16 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "GE HealthCare": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "GE HealthCare Technologies": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "GE Vernova": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "GETASAP": {
@@ -4165,6 +4336,10 @@
  },
  "Gemnote": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Genentech": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "General Astronautics": {
@@ -4305,6 +4480,14 @@
  },
  "Global Partners": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Global Payments": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
+ "GlobalFoundries": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Go1": {
@@ -4505,6 +4688,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Guidehouse": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Gulf States Toyota": {
   "checked": "2026-12-13",
   "result": "none"
@@ -4532,6 +4719,15 @@
  "HOMLI": {
   "checked": "2026-12-07",
   "result": "none"
+ },
+ "HP": {
+  "board": {
+   "ats": "greenhouse",
+   "site": "",
+   "slug_or_tenant": "hp"
+  },
+  "checked": "2026-12-27",
+  "result": "found"
  },
  "HSBC": {
   "checked": "2026-12-13",
@@ -4622,6 +4818,10 @@
   },
   "checked": "2026-12-07",
   "result": "found"
+ },
+ "HarnessRouter": {
+  "checked": "2026-12-27",
+  "result": "none"
  },
  "Harper": {
   "board": {
@@ -4760,6 +4960,14 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Hewlett Packard": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
+ "Hewlett Packard Enterprise": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Hey Telo": {
   "checked": "2026-12-07",
   "result": "none"
@@ -4799,6 +5007,10 @@
  },
  "Hirebolt": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Hitachi": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Hobby Lobby": {
@@ -4885,6 +5097,10 @@
   "checked": "2026-12-07",
   "result": "found"
  },
+ "Humana": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Humwork": {
   "checked": "2026-12-07",
   "result": "none"
@@ -4967,6 +5183,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "IQVIA": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Icahn Enterprises": {
   "checked": "2026-12-07",
   "result": "none"
@@ -4994,6 +5214,10 @@
  },
  "Illinois Tool Works": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Illumina": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Imagine AI": {
@@ -5146,6 +5370,10 @@
   "checked": "2026-12-07",
   "result": "found"
  },
+ "Intel": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Intelligence Factory": {
   "checked": "2026-12-07",
   "result": "none"
@@ -5211,6 +5439,10 @@
   },
   "checked": "2026-12-07",
   "result": "found"
+ },
+ "Invesco": {
+  "checked": "2026-12-27",
+  "result": "none"
  },
  "Invopop": {
   "board": {
@@ -5278,6 +5510,10 @@
  },
  "JPMorgan Chase": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Jabil": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Jack Henry": {
@@ -5393,8 +5629,16 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "KBR": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "KKR": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "KLA": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "KPMG": {
@@ -5489,6 +5733,19 @@
  },
  "Kinro": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Kinter": {
+  "board": {
+   "ats": "lever",
+   "site": "",
+   "slug_or_tenant": "kinter"
+  },
+  "checked": "2026-12-27",
+  "result": "found"
+ },
+ "Kita": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Kivo Health": {
@@ -5786,6 +6043,10 @@
   "checked": "2026-12-07",
   "result": "found"
  },
+ "Leidos": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Lemma": {
   "checked": "2026-12-07",
   "result": "none"
@@ -6028,6 +6289,10 @@
   "checked": "2026-12-13",
   "result": "found"
  },
+ "M&T Bank": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "MGM Resorts International": {
   "board": {
    "ats": "smartrecruiters",
@@ -6170,6 +6435,14 @@
   "checked": "2026-12-13",
   "result": "none"
  },
+ "Marsh & McLennan": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
+ "Marvell": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "MasTec": {
   "checked": "2026-12-07",
   "result": "none"
@@ -6189,6 +6462,10 @@
  },
  "Mason": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Mass General Brigham": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Mass Mutual": {
@@ -6226,6 +6503,10 @@
  },
  "Mayo Clinic": {
   "checked": "2026-12-13",
+  "result": "none"
+ },
+ "Mayter": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Maywood": {
@@ -6291,6 +6572,10 @@
  },
  "Mercedes-Benz": {
   "checked": "2026-12-13",
+  "result": "none"
+ },
+ "Merck": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Mercura": {
@@ -6381,6 +6666,10 @@
  },
  "Micron": {
   "checked": "2026-12-13",
+  "result": "none"
+ },
+ "Micron Technology": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Microsoft": {
@@ -6601,8 +6890,16 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Morgan Stanley": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Moritz": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Morningstar": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "MorphoAI": {
@@ -6622,6 +6919,10 @@
   },
   "checked": "2026-12-07",
   "result": "found"
+ },
+ "Motorola Solutions": {
+  "checked": "2026-12-27",
+  "result": "none"
  },
  "Multifactor": {
   "checked": "2026-12-13",
@@ -6701,6 +7002,15 @@
  "NanoNets": {
   "checked": "2026-12-07",
   "result": "none"
+ },
+ "Nasdaq": {
+  "board": {
+   "ats": "greenhouse",
+   "site": "",
+   "slug_or_tenant": "nasdaq"
+  },
+  "checked": "2026-12-27",
+  "result": "found"
  },
  "Nash": {
   "board": {
@@ -6848,6 +7158,10 @@
   "checked": "2026-12-13",
   "result": "none"
  },
+ "Nike": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Nimble": {
   "checked": "2026-12-07",
   "result": "none"
@@ -6904,6 +7218,14 @@
  },
  "Nori": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Northern Trust": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
+ "Northrop Grumman": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Northwestern Mutual": {
@@ -7027,6 +7349,10 @@
   "checked": "2026-12-13",
   "result": "none"
  },
+ "Nvidia": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "O'Reilly Automotive": {
   "checked": "2026-12-07",
   "result": "none"
@@ -7058,6 +7384,10 @@
  },
  "OctaPulse": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Octolane AI": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Ocular AI": {
@@ -7189,6 +7519,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "OneText": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Oneleet": {
   "board": {
    "ats": "ashby",
@@ -7310,6 +7644,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Oshkosh": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Osium AI": {
   "checked": "2026-12-07",
   "result": "none"
@@ -7410,12 +7748,20 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "PPG Industries": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "PPL": {
   "checked": "2026-12-07",
   "result": "none"
  },
  "PRINCEPS": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "PVH": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Paccar": {
@@ -7455,6 +7801,10 @@
   },
   "checked": "2026-12-07",
   "result": "found"
+ },
+ "Palo Alto Networks": {
+  "checked": "2026-12-27",
+  "result": "none"
  },
  "Panasonic": {
   "checked": "2026-12-13",
@@ -7583,6 +7933,10 @@
   "checked": "2026-12-07",
   "result": "found"
  },
+ "PayPal": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Payflow": {
   "checked": "2026-12-07",
   "result": "none"
@@ -7675,6 +8029,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Pfizer": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "PgDog": {
   "checked": "2026-12-07",
   "result": "none"
@@ -7692,6 +8050,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Philips": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Phillips 66": {
   "checked": "2026-12-07",
   "result": "none"
@@ -7704,6 +8066,10 @@
   },
   "checked": "2026-12-07",
   "result": "found"
+ },
+ "Phone Harness": {
+  "checked": "2026-12-27",
+  "result": "none"
  },
  "Phonely": {
   "board": {
@@ -8038,6 +8404,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Procter & Gamble": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Prodigal": {
   "board": {
    "ats": "greenhouse",
@@ -8170,6 +8540,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "PwC": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "QFEX": {
   "checked": "2026-12-07",
   "result": "none"
@@ -8267,8 +8641,16 @@
   "checked": "2026-12-07",
   "result": "found"
  },
+ "RAND Corporation": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "RBC": {
   "checked": "2026-12-13",
+  "result": "none"
+ },
+ "RELX": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "REVER": {
@@ -8283,8 +8665,16 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "RSM": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "RTI International": {
   "checked": "2026-12-13",
+  "result": "none"
+ },
+ "RTX": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "RaceTrac": {
@@ -8458,6 +8848,10 @@
  },
  "Reframe": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Regeneron": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Regeneron Pharmaceuticals": {
@@ -8687,8 +9081,20 @@
   "checked": "2026-12-07",
   "result": "found"
  },
+ "Roche": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
+ "Rockwell Automation": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Roforco": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Rolls-Royce": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Rollstack": {
@@ -8754,6 +9160,10 @@
  },
  "Ryvn": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "S&P Global": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "S.C. Johnson": {
@@ -9108,6 +9518,10 @@
   "checked": "2026-12-13",
   "result": "none"
  },
+ "Sierra Space": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Sift": {
   "board": {
    "ats": "ashby",
@@ -9237,6 +9651,10 @@
  },
  "Smooth": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Snap": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "SnapMagic": {
@@ -9422,6 +9840,10 @@
  },
  "Spot Health": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Spotify": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Spott": {
@@ -9772,8 +10194,16 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Sysco": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "T. Rowe Price": {
   "checked": "2026-12-13",
+  "result": "none"
+ },
+ "TD Bank": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "TD Synnex": {
@@ -9782,6 +10212,14 @@
  },
  "THOR Industries": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "TIAA": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
+ "TJX": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "TSMC": {
@@ -9825,6 +10263,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Talos": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Tamarind Bio": {
   "board": {
    "ats": "ashby",
@@ -9840,6 +10282,10 @@
  },
  "Targa Resources": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Target": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Taskade": {
@@ -9994,6 +10440,19 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Thales": {
+  "board": {
+   "ats": "smartrecruiters",
+   "site": "",
+   "slug_or_tenant": "thales"
+  },
+  "checked": "2026-12-27",
+  "result": "found"
+ },
+ "The Aerospace Corporation": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "The Forecasting Company": {
   "board": {
    "ats": "ashby",
@@ -10039,6 +10498,10 @@
  },
  "Thermo Fisher": {
   "checked": "2026-12-13",
+  "result": "none"
+ },
+ "Thermo Fisher Scientific": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Theseus": {
@@ -10152,6 +10615,10 @@
   },
   "checked": "2026-12-07",
   "result": "found"
+ },
+ "Topos": {
+  "checked": "2026-12-27",
+  "result": "none"
  },
  "Torus": {
   "checked": "2026-12-07",
@@ -10544,6 +11011,10 @@
   "checked": "2026-12-13",
   "result": "none"
  },
+ "Vanguard": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Vanta": {
   "board": {
    "ats": "ashby",
@@ -10662,6 +11133,10 @@
   "checked": "2026-12-07",
   "result": "none"
  },
+ "Verily": {
+  "checked": "2026-12-27",
+  "result": "none"
+ },
  "Verisk": {
   "checked": "2026-12-13",
   "result": "none"
@@ -10681,6 +11156,10 @@
  },
  "Vernius Systems, Inc.": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Verno": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Versable": {
@@ -10733,6 +11212,10 @@
   },
   "checked": "2026-12-07",
   "result": "found"
+ },
+ "Visa": {
+  "checked": "2026-12-27",
+  "result": "none"
  },
  "Visibl Semiconductors": {
   "checked": "2026-12-07",
@@ -10992,6 +11475,10 @@
  },
  "Wellington Management": {
   "checked": "2026-12-13",
+  "result": "none"
+ },
+ "Wells Fargo": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Welltower": {
@@ -11292,6 +11779,10 @@
  },
  "Zolvo": {
   "checked": "2026-12-07",
+  "result": "none"
+ },
+ "Zoom": {
+  "checked": "2026-12-27",
   "result": "none"
  },
  "Zuddl": {
