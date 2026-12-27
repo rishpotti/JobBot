@@ -5,6 +5,9 @@ import type { JobRow } from '../data/api';
 import { errorMessage } from '../data/errors';
 import { useJob } from '../data/queries';
 import { Badge, cn, ErrorState, Spinner, StatusPill } from '../ui';
+
+/** Select mode: which jobs are ticked, and how to tick one. */
+export interface Selection { keys: ReadonlySet<string>; toggle: (jobKey: string) => void }
 import { age } from './format';
 import { JobDrawer } from './JobDrawer';
 
@@ -27,12 +30,16 @@ export function Loaded<T>({ q, children }: { q: UseQueryResult<T>; children: (da
   return <div className="p-6"><Spinner /></div>;
 }
 
-export function JobItem({ job, onOpen }: { job: JobRow; onOpen: () => void }) {
+export function JobItem({ job, onOpen, selection }: { job: JobRow; onOpen: () => void; selection?: Selection }) {
   const posted = age(job.posted_at);
   return (
-    <li>
+    <li className={selection ? 'flex items-center gap-2' : undefined}>
+      {selection && (
+        <input type="checkbox" aria-label={`Select ${job.company}: ${job.title}`} checked={selection.keys.has(job.job_key)}
+          onChange={() => selection.toggle(job.job_key)} className="size-6 shrink-0 accent-[var(--acc-solid)] md:size-4" />
+      )}
       <button type="button" data-row-key={job.job_key} onClick={onOpen}
-        className={cn('flex w-full cursor-pointer flex-col gap-1 rounded-lg border border-line bg-card p-3 text-left hover:border-link',
+        className={cn('flex w-full min-w-0 flex-1 cursor-pointer flex-col gap-1 rounded-lg border border-line bg-card p-3 text-left hover:border-link',
           'md:min-h-11 md:flex-row md:items-center md:gap-3 md:rounded-none md:border-0 md:border-b md:bg-transparent md:px-3 md:py-1.5')}>
         <span className="w-14 shrink-0 tabular-nums text-mut md:text-right">
           {job.fit_score === null ? 'Fit –' : `Fit ${job.fit_score}`}
@@ -53,10 +60,10 @@ export function JobItem({ job, onOpen }: { job: JobRow; onOpen: () => void }) {
   );
 }
 
-export function JobList({ rows, label, onOpen }: { rows: JobRow[]; label: string; onOpen: (key: string) => void }) {
+export function JobList({ rows, label, onOpen, selection }: { rows: JobRow[]; label: string; onOpen: (key: string) => void; selection?: Selection }) {
   return (
     <ul aria-label={label} className="flex flex-col gap-2 md:gap-0 md:overflow-hidden md:rounded-lg md:border md:border-line">
-      {rows.map((j) => <JobItem key={j.job_key} job={j} onOpen={() => onOpen(j.job_key)} />)}
+      {rows.map((j) => <JobItem key={j.job_key} job={j} onOpen={() => onOpen(j.job_key)} selection={selection} />)}
     </ul>
   );
 }

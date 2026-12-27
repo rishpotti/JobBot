@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { SignOutButton } from '../auth/AuthLayout';
 import { useAuth } from '../auth/AuthProvider';
-import { useQuestions, useRealtimeSync } from '../data/queries';
+import { useApprovals, useQuestions, useRealtimeSync } from '../data/queries';
 import { Button, cn, Count, Dialog } from '../ui';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NAV } from './nav';
@@ -15,9 +15,11 @@ export function Shell() {
   const online = useOnline();
   const [account, setAccount] = useState(false);
   const open = useQuestions({ openOnly: true });
+  const pendingApprovals = useApprovals({ pendingOnly: true });
   useRealtimeSync();
   const email = state.status === 'ready' ? state.session?.email ?? '' : '';
-  const inbox = open.data?.length ?? 0;
+  // Inbox badge = open questions + approvals waiting for a go.
+  const inbox = (open.data?.length ?? 0) + (pendingApprovals.data?.length ?? 0);
 
   return (
     <div className="flex h-full flex-col">
@@ -27,7 +29,7 @@ export function Shell() {
           {NAV.map(({ path, label }) => (
             <NavLink key={path} to={path} end={path === '/'}
               className={({ isActive }) => cn(LINK, isActive && 'bg-card text-fg')}>
-              {label}{path === '/inbox' && <Count n={inbox} label="open questions" />}
+              {label}{path === '/inbox' && <Count n={inbox} label="waiting for you" />}
             </NavLink>
           ))}
         </nav>
@@ -47,7 +49,7 @@ export function Shell() {
           <NavLink key={path} to={path} end={path === '/'}
             className={({ isActive }) => cn('relative flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px]', isActive ? 'text-link' : 'text-mut')}>
             <Icon />{label}
-            {path === '/inbox' && inbox > 0 && <span className="absolute right-2 top-1"><Count n={inbox} label="open questions" /></span>}
+            {path === '/inbox' && inbox > 0 && <span className="absolute right-2 top-1"><Count n={inbox} label="waiting for you" /></span>}
           </NavLink>
         ))}
       </nav>

@@ -1,8 +1,13 @@
-import { LEAN_FIELDS, toLean, type AuthApi, type ChangeInfo, type DataApi, type JobAction, type JobRow, type JobsQuery, type QuestionRow, type RunRow, type Section } from './api';
+import { LEAN_FIELDS, toLean, type AgentStatus, type ApprovalRow, type AuthApi, type ChangeInfo, type CommandKind, type CommandRow, type DataApi,
+  type DocumentRow, type JobAction, type JobRow, type JobsQuery, type QuestionRow, type RunRow, type Section, type Table } from './api';
 import { ApiError } from './errors';
 import { makeSeed, sectionOf, type Seed } from './seed';
 
-type Table = 'user_jobs' | 'questions' | 'runs';
+import { COMMANDS_LIMIT, isOnline } from './remote';
+
+const JOB_KEY_RE = /^[A-Za-z0-9:._\-/%?=~+]{1,300}$/;
+const MAX_QUEUED = 20;
+const VERDICTS: Record<ApprovalRow['kind'], string[]> = { submit: ['go', 'fix', 'skip'], question: ['answer', 'skip'], confirm: ['yes', 'no'] };
 
 // Same rules as jobbot/jobqueue.py and the SQL functions.
 const APPLY_FROM = ['ready', 'manual', 'rated', 'new', 'needs_human'];
@@ -29,6 +34,13 @@ export class FakeApi implements DataApi {
   private questions: QuestionRow[];
   private runs: RunRow[];
   private descriptions: Record<number, string>;
+  private approvals: ApprovalRow[];
+  private screenshots: Record<number, string>;
+  private commands: CommandRow[];
+  private agent: AgentStatus;
+  private documents: DocumentRow[];
+  private documentContents: Record<number, string>;
+  private heartbeat: ReturnType<typeof setInterval> | undefined;
   private events = new Map<string, Event[]>();
   private listeners = new Set<(t: Table, info?: ChangeInfo) => void>();
   private latencyMs: number;
@@ -42,6 +54,12 @@ export class FakeApi implements DataApi {
     this.questions = seed.questions.map((q) => ({ ...q }));
     this.runs = seed.runs.map((r) => ({ ...r }));
     this.descriptions = { ...seed.descriptions };
+    this.approvals = seed.approvals.map((a) => ({ ...a, options: [...a.options] }));
+    this.screenshots = { ...seed.screenshots };
+    this.commands = seed.commands.map((c) => ({ ...c, payload: { ...c.payload } }));
+    this.agent = { ...seed.agent, running: seed.agent.running.map((r) => ({ ...r })) };
+    this.documents = seed.documents.map((d) => ({ ...d }));
+    this.documentContents = { ...seed.documentContents };
     this.latencyMs = opts.latencyMs ?? 0;
   }
 
@@ -189,6 +207,137 @@ export class FakeApi implements DataApi {
     return [...this.runs].sort((a, b) => b.run_at.localeCompare(a.run_at)).slice(0, limit).map((r) => ({ ...r }));
   }
 
+  // ── laptop agent: queue, approvals, documents (same rules as the SQL functions) ─────────────────────────────────
+
+  /** Test hook: the laptop goes offline / comes back (the heartbeat stops / resumes). */
+  setAgentOnline(online: boolean) {
+    this.agent = { ...this.agent, online, last_seen_at: new Date(Date.now() - (online ? 0 : 10 * 60_000)).toISOString() };
+    this.emit('agents', { event: 'UPDATE', row: { ...this.agent } });
+  }
+
+  /** Test hook: a command changes state elsewhere (the agent starts, finishes or fails it). */
+  externalCommand(id: number, patch: Partial<CommandRow>) {
+    const c = this.commands.find((x) => x.id === id)!;
+    Object.assign(c, patch);
+    this.emit('commands', { event: 'UPDATE', row: { ...c } });
+  }
+
+  /** Test hook: the applier asks something (a new approval row). */
+  externalApproval(a: Partial<ApprovalRow> & { job_key: string; kind: ApprovalRow['kind']; title: string }): ApprovalRow {
+    const now = Date.now();
+    const row: ApprovalRow = { id: Math.max(0, ...this.approvals.map((x) => x.id)) + 1, command_id: null, body: '', options: [],
+      has_screenshot: false, status: 'pending', verdict: null, answer: '', answered_at: null,
+      created_at: new Date(now).toISOString(), expires_at: new Date(now + 2 * 3_600_000).toISOString(), ...a };
+    this.approvals.push(row);
+    this.emit('approvals', { event: 'INSERT', row: { ...row } });
+    return { ...row };
+  }
+
+  async queueCommand(kind: CommandKind, payload: Record<string, unknown>): Promise<CommandRow> {
+    await this.tick();
+    this.consumeFailure();
+    const bad = (m: string) => new ApiError(m, '22023');
+    if (!['apply', 'tailor', 'rate', 'pause', 'resume'].includes(kind)) throw bad(`unknown command kind ${kind}`);
+    const keys = (payload.job_keys ?? []) as unknown[];
+    if (!Array.isArray(keys)) throw bad('job_keys must be a list');
+    if (kind === 'apply') {
+      const n = Number(payload.n);
+      if (!Number.isInteger(n) || n < 1 || n > 10) throw bad('n must be 1 to 10');
+      if (keys.length > 10) throw bad('at most 10 job_keys');
+      if (n < keys.length) throw bad('n must be at least the number of job_keys');
+    } else if (kind === 'tailor') {
+      if (keys.length < 1 || keys.length > 25) throw bad('job_keys must hold 1 to 25 keys');
+    } else if (kind === 'pause') {
+      const h = payload.hours;
+      if (h !== null && h !== undefined && !(typeof h === 'number' && h >= 0.5 && h <= 168)) throw bad('hours must be 0.5 to 168 or null');
+    }
+    for (const k of keys) {
+      if (typeof k !== 'string' || !JOB_KEY_RE.test(k)) throw bad('invalid job_key');
+      if (!this.jobs.some((j) => j.job_key === k && !j.archived)) throw new ApiError(`job_key ${k} not found`, 'P0002');
+    }
+    const dupe = this.commands.find((c) => c.status === 'queued' && c.kind === kind && JSON.stringify(c.payload) === JSON.stringify(payload));
+    if (dupe) return { ...dupe };
+    if (this.commands.filter((c) => c.status === 'queued').length >= MAX_QUEUED) throw new ApiError('too many queued commands', '54000');
+    const row: CommandRow = { id: Math.max(0, ...this.commands.map((c) => c.id)) + 1, kind, payload: { ...payload }, status: 'queued',
+      created_at: new Date().toISOString(), picked_at: null, finished_at: null, result: null, error: '', cancel_requested: false };
+    this.commands.push(row);
+    this.emit('commands', { event: 'INSERT', row: { ...row } });
+    return this.rec('queueCommand', { ...row });
+  }
+
+  async listCommands(limit = COMMANDS_LIMIT): Promise<CommandRow[]> {
+    await this.tick();
+    return this.rec('listCommands', [...this.commands].sort((a, b) => b.id - a.id).slice(0, Math.min(limit, COMMANDS_LIMIT)).map((c) => ({ ...c })));
+  }
+
+  async cancelCommand(id: number): Promise<CommandRow> {
+    await this.tick();
+    this.consumeFailure();
+    const c = this.commands.find((x) => x.id === id);
+    if (!c) throw new ApiError(`command ${id} not found`, 'P0002');
+    if (c.status === 'queued') { c.status = 'cancelled'; c.finished_at = new Date().toISOString(); }
+    else if (c.status === 'running') c.cancel_requested = true;
+    else throw new ApiError(`command is ${c.status}; only queued or running commands can be cancelled`, '55000');
+    this.emit('commands', { event: 'UPDATE', row: { ...c } });
+    return this.rec('cancelCommand', { ...c });
+  }
+
+  async agentStatus(): Promise<AgentStatus> {
+    await this.tick();
+    const online = isOnline(this.agent.last_seen_at);
+    return this.rec('agentStatus', { ...this.agent, online, running: this.agent.running.map((r) => ({ ...r })) });
+  }
+
+  async listApprovals(opts: { pendingOnly?: boolean } = {}): Promise<ApprovalRow[]> {
+    await this.tick();
+    this.expireDue();
+    return this.rec('listApprovals', this.approvals.filter((a) => !opts.pendingOnly || a.status === 'pending')
+      .sort((a, b) => b.id - a.id).slice(0, COMMANDS_LIMIT).map((a) => ({ ...a, options: [...a.options] })));
+  }
+
+  async approvalScreenshot(id: number): Promise<string | null> {
+    await this.tick();
+    if (!this.approvals.some((a) => a.id === id)) return null;
+    return this.rec('approvalScreenshot', this.screenshots[id] ?? null);
+  }
+
+  async answerApproval(id: number, verdict: string, answer = ''): Promise<ApprovalRow> {
+    await this.tick();
+    this.consumeFailure();
+    const a = this.approvals.find((x) => x.id === id);
+    if (!a) throw new ApiError(`approval ${id} not found`, 'P0002');
+    this.expireDue();
+    if (a.status !== 'pending') throw new ApiError(`approval is ${a.status}`, '55000');
+    if (!VERDICTS[a.kind].includes(verdict)) throw new ApiError(`verdict ${verdict} is not allowed for a ${a.kind} approval`, '22023');
+    const text = answer.trim();
+    if ((verdict === 'fix' || verdict === 'answer') && !text) throw new ApiError('answer is empty', '22023');
+    if (text.length > 2000) throw new ApiError('answer is longer than 2000 characters', '22023');
+    Object.assign(a, { status: 'answered', verdict, answer: text, answered_at: new Date().toISOString() });
+    this.emit('approvals', { event: 'UPDATE', row: { ...a } });
+    return this.rec('answerApproval', { ...a, options: [...a.options] });
+  }
+
+  /** Past `expires_at` a pending approval becomes expired (the SQL function does this when it is asked). */
+  private expireDue() {
+    for (const a of this.approvals) {
+      if (a.status === 'pending' && Date.parse(a.expires_at) <= Date.now()) {
+        a.status = 'expired';
+        this.emit('approvals', { event: 'UPDATE', row: { ...a } });
+      }
+    }
+  }
+
+  async listDocuments(jobKey: string): Promise<DocumentRow[]> {
+    await this.tick();
+    return this.rec('listDocuments', this.documents.filter((d) => d.job_key === jobKey).map((d) => ({ ...d })));
+  }
+
+  async documentContent(id: number): Promise<string> {
+    await this.tick();
+    if (!this.documents.some((d) => d.id === id)) throw new ApiError(`document ${id} not found`, 'P0002');
+    return this.rec('documentContent', this.documentContents[id] ?? '');
+  }
+
   private resyncs = new Set<() => void>();
   /** Test hook: the live connection came back after a gap. */
   emitResync() { for (const r of this.resyncs) r(); }
@@ -196,7 +345,20 @@ export class FakeApi implements DataApi {
   subscribe(onChange: (table: Table, info?: ChangeInfo) => void, onResync?: () => void): () => void {
     this.listeners.add(onChange);
     if (onResync) this.resyncs.add(onResync);
-    return () => { this.listeners.delete(onChange); if (onResync) this.resyncs.delete(onResync); };
+    // The laptop's heartbeat (every 30 s) while someone is listening and the agent is up, so a long demo stays online.
+    if (!this.heartbeat) {
+      this.heartbeat = setInterval(() => {
+        if (!this.agent.online) return;
+        this.agent = { ...this.agent, last_seen_at: new Date().toISOString() };
+        this.emit('agents', { event: 'UPDATE', row: { ...this.agent } });
+      }, 30_000);
+      (this.heartbeat as { unref?: () => void }).unref?.();
+    }
+    return () => {
+      this.listeners.delete(onChange);
+      if (onResync) this.resyncs.delete(onResync);
+      if (this.listeners.size === 0) { clearInterval(this.heartbeat); this.heartbeat = undefined; }
+    };
   }
 
   private consumeFailure() {

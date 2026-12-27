@@ -1,9 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useJobCounts, useJobs, useQuestions } from '../data/queries';
-import { Card, EmptyState } from '../ui';
+import { INPUT } from '../auth/AuthLayout';
+import { useApprovals, useJobCounts, useJobs, useQuestions } from '../data/queries';
+import { Button, Card, Checkbox, EmptyState } from '../ui';
 import { SECTION_CHIPS, sortJobs } from './jobsView';
 import { DrawerHost, JobList, Loaded, Page, useDrawerParam } from './parts';
+import { useQueue } from './queue';
 import { useTriageKeys } from './useTriageKeys';
 
 const TILES = ['hot', 'top_fit', 'ready', 'manual', 'needs', 'applied', 'below', 'new'] as const;
@@ -13,6 +15,7 @@ export function Today() {
   const q = useJobs({ sections: ['hot', 'top_fit', 'needs'] });
   const counts = useJobCounts();
   const open = useQuestions({ openOnly: true });
+  const approvals = useApprovals({ pendingOnly: true }).data ?? [];
   const drawer = useDrawerParam();
   const live = useMemo(() => (q.data ?? []).filter((j) => !j.archived), [q.data]);
   const lists = useMemo(() => ({
@@ -28,6 +31,15 @@ export function Today() {
 
   return (
     <Page title="Today">
+      {approvals.length > 0 && (
+        <div role="status" className="rounded-lg border border-hot bg-card p-3">
+          <Link to={approvals.length === 1 ? `/approvals/${approvals[0]!.id}` : '/inbox'} className="font-semibold">
+            {approvals.length} waiting for you
+          </Link>
+          <p className="text-mut">{approvals[0]!.title}{approvals.length > 1 ? ` and ${approvals.length - 1} more` : ''}</p>
+        </div>
+      )}
+      <QuickActions />
       <Loaded q={q}>{() => (
         <>
           <section aria-label="Counts" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -77,6 +89,34 @@ export function Today() {
       )}</Loaded>
       <DrawerHost jobKey={drawer.jobKey} onClose={drawer.close} />
     </Page>
+  );
+}
+
+/** Queue work for the laptop: an apply session on the best ready jobs, or a rating run. */
+function QuickActions() {
+  const { queue, pending } = useQueue();
+  const [n, setN] = useState(3);
+  const [dry, setDry] = useState(false);
+  const count = Math.min(10, Math.max(1, Math.round(n) || 1));
+  return (
+    <section aria-labelledby="qa-h" className="flex flex-col gap-2">
+      <h2 id="qa-h" className="text-lg font-semibold">Run from here</h2>
+      <Card className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex flex-col gap-1">Jobs to apply to (1 to 10)
+            <input type="number" min={1} max={10} value={n} onChange={(e) => setN(Number(e.target.value))} className={`${INPUT} w-28`} />
+          </label>
+          <Checkbox label="Dry run (never submits)" checked={dry} onChange={(e) => setDry(e.target.checked)} />
+          <Button variant="primary" disabled={pending}
+            onClick={() => void queue('apply', { n: count, dry }, `${dry ? 'dry run of ' : ''}apply to the top ${count}`)}>
+            Apply to top {count}
+          </Button>
+        </div>
+        <div>
+          <Button disabled={pending} onClick={() => void queue('rate', { fresh: false }, 'rate new jobs')}>Rate new jobs now</Button>
+        </div>
+      </Card>
+    </section>
   );
 }
 

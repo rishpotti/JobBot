@@ -116,14 +116,14 @@ describe('SupabaseApi', () => {
     expect(c.needs).toBe(0);
   });
 
-  it('uses a unique channel per subscribe, listens to the three tables, and removes it on unsubscribe', () => {
+  it('uses a unique channel per subscribe, listens to the six tables, and removes it on unsubscribe', () => {
     const s = stub();
     const api = new SupabaseApi(s.sb);
     const seen: unknown[] = [];
     const off1 = api.subscribe((t, i) => seen.push([t, i]));
     const off2 = api.subscribe(() => {});
     expect(new Set(s.channels.map((c) => c.topic)).size).toBe(2);
-    expect(s.channels[0]!.tables).toEqual(['user_jobs', 'questions', 'runs']);
+    expect(s.channels[0]!.tables).toEqual(['user_jobs', 'questions', 'runs', 'commands', 'approvals', 'agents']);
     expect(s.channels.every((c) => c.subscribed)).toBe(true);
     s.channels[0]!.callbacks.user_jobs!({ new: { posting_id: 7, version: 3 } });
     s.channels[0]!.callbacks.user_jobs!({ old: { posting_id: 8 } });
@@ -131,6 +131,105 @@ describe('SupabaseApi', () => {
     expect(seen).toEqual([['user_jobs', { postingId: 7, version: 3 }], ['user_jobs', { postingId: 8 }], ['runs', undefined]]);
     off1(); off2();
     expect(s.removed).toHaveLength(2);
+  });
+
+  it('small tables pass the changed row from the payload (a delete passes the old key)', () => {
+    const s = stub();
+    const seen: unknown[] = [];
+    new SupabaseApi(s.sb).subscribe((t, i) => seen.push([t, i]));
+    const cb = s.channels[0]!.callbacks;
+    cb.commands!({ eventType: 'INSERT', new: { id: 3, kind: 'apply' } });
+    cb.approvals!({ eventType: 'UPDATE', new: { id: 4, status: 'answered' } });
+    cb.agents!({ eventType: 'UPDATE', new: { host: 'H' } });
+    cb.commands!({ eventType: 'DELETE', old: { id: 3 } });
+    expect(seen).toEqual([
+      ['commands', { event: 'INSERT', row: { id: 3, kind: 'apply' } }],
+      ['approvals', { event: 'UPDATE', row: { id: 4, status: 'answered' } }],
+      ['agents', { event: 'UPDATE', row: { host: 'H' } }],
+      ['commands', { event: 'DELETE', row: { id: 3 } }],
+    ]);
+  });
+});
+
+describe('SupabaseApi: laptop agent', () => {
+  const cmd = { id: 5, kind: 'apply', payload: { n: 1 }, status: 'queued', created_at: 't', picked_at: null, finished_at: null, result: null, error: '', cancel_requested: false };
+  const approval = { id: 9, command_id: null, job_key: 'k', kind: 'submit', title: 'T', body: 'B', options: ['a'], has_screenshot: true,
+    status: 'pending', verdict: null, answer: '', answered_at: null, created_at: 't', expires_at: 't2', user_id: 'secret-user' };
+
+  it('queue_command / cancel_command / answer_approval go through the RPCs and map the row', async () => {
+    const s = stub({ rpc: [{ data: cmd, error: null }, { data: { ...cmd, status: 'cancelled' }, error: null }, { data: { ...approval, status: 'answered', verdict: 'go' }, error: null }] });
+    const api = new SupabaseApi(s.sb);
+    expect((await api.queueCommand('apply', { n: 1, dry: true })).id).toBe(5);
+    expect((await api.cancelCommand(5)).status).toBe('cancelled');
+    const a = await api.answerApproval(9, 'go');
+    expect(a.verdict).toBe('go');
+    expect(a).not.toHaveProperty('user_id');
+    expect(s.rpcs).toEqual([
+      ['queue_command', { p_kind: 'apply', p_payload: { n: 1, dry: true } }],
+      ['cancel_command', { p_id: 5 }],
+      ['answer_approval', { p_id: 9, p_verdict: 'go', p_answer: '' }],
+    ]);
+  });
+
+  it('turns a refused queue into an ApiError with the SQLSTATE', async () => {
+    const s = stub({ rpc: [{ data: null, error: { message: 'too many queued', code: '54000' } }] });
+    await expect(new SupabaseApi(s.sb).queueCommand('rate', {})).rejects.toMatchObject({ code: '54000' });
+  });
+
+  it('lists commands newest first, capped at 30, with explicit columns', async () => {
+    const s = stub({ commands: [{ data: [cmd], error: null }] });
+    const out = await new SupabaseApi(s.sb).listCommands(500);
+    expect(out[0]!.id).toBe(5);
+    const e = s.log[0]!;
+    expect(ops(e, 'order')).toEqual([['id', { ascending: false }]]);
+    expect(ops(e, 'limit')).toEqual([[30]]);
+    expect(String(ops(e, 'select')[0]![0])).not.toContain('*');
+  });
+
+  it('agent status: newest row, online only within 90 s', async () => {
+    const fresh = new Date(Date.now() - 20_000).toISOString();
+    const old = new Date(Date.now() - 200_000).toISOString();
+    const s = stub({ agents: [
+      { data: { last_seen_at: fresh, host: 'H', paused: true, paused_until: null, running: [{ command_id: 2, kind: 'apply', started_at: 's', job_keys: ['k'] }] }, error: null },
+      { data: { last_seen_at: old, host: 'H', paused: false, paused_until: null, running: [] }, error: null },
+      { data: null, error: null },
+    ] });
+    const api = new SupabaseApi(s.sb);
+    const a = await api.agentStatus();
+    expect(a).toMatchObject({ online: true, host: 'H', paused: true });
+    expect(a.running[0]!.job_keys).toEqual(['k']);
+    expect(ops(s.log[0]!, 'order')).toEqual([['last_seen_at', { ascending: false }]]);
+    expect((await api.agentStatus()).online).toBe(false);
+    expect(await api.agentStatus()).toMatchObject({ online: false, last_seen_at: null });
+  });
+
+  it('lists approvals without bytes, pending only on request', async () => {
+    const s = stub({ approvals: [{ data: [approval], error: null }, { data: [], error: null }] });
+    const api = new SupabaseApi(s.sb);
+    const all = await api.listApprovals();
+    expect(all[0]).toMatchObject({ id: 9, options: ['a'], has_screenshot: true });
+    expect(all[0]).not.toHaveProperty('user_id');
+    await api.listApprovals({ pendingOnly: true });
+    expect(ops(s.log[0]!, 'eq')).toEqual([]);
+    expect(ops(s.log[1]!, 'eq')).toEqual([['status', 'pending']]);
+    expect(String(ops(s.log[0]!, 'select')[0]![0])).not.toMatch(/\*|content|\bscreenshot\b/);
+  });
+
+  it('screenshot and document content come from RPCs; documents are listed without the content column', async () => {
+    const s = stub({
+      rpc: [{ data: 'data:image/png;base64,AAA', error: null }, { data: null, error: null }, { data: 'JVBERi0=', error: null }],
+      documents: [{ data: [{ id: 1, job_key: 'k', kind: 'resume', file_name: 'r.pdf', size: 10, updated_at: 'u', content: 'NO' }], error: null }],
+    });
+    const api = new SupabaseApi(s.sb);
+    expect(await api.approvalScreenshot(9)).toBe('data:image/png;base64,AAA');
+    expect(await api.approvalScreenshot(10)).toBeNull();
+    expect(await api.documentContent(1)).toBe('JVBERi0=');
+    const docs = await api.listDocuments('k');
+    expect(docs[0]).toEqual({ id: 1, job_key: 'k', kind: 'resume', file_name: 'r.pdf', size: 10, updated_at: 'u' });
+    const sel = String(ops(s.log[0]!, 'select')[0]![0]);
+    expect(sel).not.toContain('*');
+    expect(sel).not.toContain('content');
+    expect(s.rpcs.map(([n]) => n)).toEqual(['approval_screenshot', 'approval_screenshot', 'document_content']);
   });
 });
 

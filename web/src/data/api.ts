@@ -34,7 +34,23 @@ export function toLean(row: JobRow): JobRow {
 }
 export const SEARCH_MIN = 2;
 export const SEARCH_LIMIT = 100;
-export type ChangeInfo = { postingId?: number; version?: number };
+export type CommandKind = 'apply' | 'tailor' | 'rate' | 'pause' | 'resume';
+export type CommandStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'expired';
+export interface CommandRow { id: number; kind: CommandKind; payload: Record<string, unknown>; status: CommandStatus;
+  created_at: string; picked_at: string | null; finished_at: string | null; result: Record<string, unknown> | null;
+  error: string; cancel_requested: boolean }
+export interface AgentStatus { online: boolean; last_seen_at: string | null; host: string; paused: boolean;
+  paused_until: string | null; running: { command_id: number; kind: string; started_at: string; job_keys: string[] }[] }
+export type ApprovalKind = 'submit' | 'question' | 'confirm';
+export interface ApprovalRow { id: number; command_id: number | null; job_key: string; kind: ApprovalKind; title: string;
+  body: string; options: string[]; has_screenshot: boolean; status: 'pending' | 'answered' | 'expired' | 'cancelled';
+  verdict: string | null; answer: string; answered_at: string | null; created_at: string; expires_at: string }
+export interface DocumentRow { id: number; job_key: string; kind: 'resume' | 'cover_letter'; file_name: string;
+  size: number; updated_at: string }
+export type Table = 'user_jobs' | 'questions' | 'runs' | 'commands' | 'approvals' | 'agents';
+/** Per-event info. Jobs carry the id/version (the row is fetched lean); the small tables carry the changed row itself
+ *  (`row` = the new row, or the old key for a delete), so the cache is patched from the payload without a refetch. */
+export type ChangeInfo = { postingId?: number; version?: number; event?: 'INSERT' | 'UPDATE' | 'DELETE'; row?: Record<string, unknown> };
 export interface DataApi {
   listJobs(opts?: JobsQuery): Promise<JobRow[]>;                    // lean rows (LEAN_FIELDS)
   jobsByPostingIds(ids: number[]): Promise<JobRow[]>;               // lean rows, archived included
@@ -46,7 +62,17 @@ export interface DataApi {
   answerQuestion(id: number, answer: string): Promise<QuestionRow>;
   listRuns(limit?: number): Promise<RunRow[]>;
   /** `onResync` fires when the live connection came back after a gap (events may have been missed). Returns unsubscribe. */
-  subscribe(onChange: (table: 'user_jobs' | 'questions' | 'runs', info?: ChangeInfo) => void, onResync?: () => void): () => void;
+  subscribe(onChange: (table: Table, info?: ChangeInfo) => void, onResync?: () => void): () => void;
+  // Phase 3b: the laptop agent's queue, approvals and documents.
+  queueCommand(kind: CommandKind, payload: Record<string, unknown>): Promise<CommandRow>;   // rpc queue_command
+  listCommands(limit?: number): Promise<CommandRow[]>;                                      // newest first, <= 30
+  cancelCommand(id: number): Promise<CommandRow>;
+  agentStatus(): Promise<AgentStatus>;            // online = last_seen_at within 90 s; newest agent row
+  listApprovals(opts?: { pendingOnly?: boolean }): Promise<ApprovalRow[]>;   // no bytes
+  approvalScreenshot(id: number): Promise<string | null>;                    // data URL
+  answerApproval(id: number, verdict: string, answer?: string): Promise<ApprovalRow>;
+  listDocuments(jobKey: string): Promise<DocumentRow[]>;
+  documentContent(id: number): Promise<string>;                              // base64
 }
 export interface AuthApi {
   session(): Promise<{ email: string; aal: 'aal1' | 'aal2'; hasTotp: boolean } | null>;

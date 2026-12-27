@@ -7,6 +7,6 @@ export const NAV: NavItem[] = [
   { path: '/jobs', label: 'Jobs', Icon: JobsIcon },
   { path: '/inbox', label: 'Inbox', Icon: InboxIcon },
   { path: '/applied', label: 'Applied', Icon: AppliedIcon },
-  { path: '/health', label: 'Health', Icon: HealthIcon },
+  { path: '/activity', label: 'Activity', Icon: HealthIcon },
   { path: '/settings', label: 'Settings', Icon: SettingsIcon },
 ];

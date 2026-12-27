@@ -5,7 +5,8 @@ import { useJobCounts, useJobs } from '../data/queries';
 import { Button, Checkbox, EmptyState, Kbd, cn } from '../ui';
 import { INPUT } from '../auth/AuthLayout';
 import { ALL_LIMIT, ALL_SECTIONS, BELOW_TOP, SECTION_CHIPS, SORTS, parseSection, parseSort, viewJobs } from './jobsView';
-import { DrawerHost, JobList, Loaded, Page, useDrawerParam } from './parts';
+import { DrawerHost, JobList, Loaded, Page, useDrawerParam, type Selection } from './parts';
+import { SelectBar } from './SelectBar';
 import { useTriageKeys } from './useTriageKeys';
 
 export function Jobs() {
@@ -19,6 +20,13 @@ export function Jobs() {
   const [text, setText] = useState(() => params.get('q') ?? '');
   const archived = params.get('archived') === '1';
   const showAll = params.get('all') === '1';
+  // Select mode: tick jobs, then queue tailoring or an apply session for them on the laptop.
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  const selection: Selection = {
+    keys: picked,
+    toggle: (k) => setPicked((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; }),
+  };
 
   const set = (k: string, v: string | null) => setParams((p) => {
     const n = new URLSearchParams(p);
@@ -68,6 +76,9 @@ export function Jobs() {
           </select>
         </label>
         <Checkbox label="Show archived" checked={archived} onChange={(e) => set('archived', e.target.checked ? '1' : null)} />
+        <Button onClick={() => { setSelecting((s) => !s); setPicked(new Set()); }}>
+          {selecting ? 'Done selecting' : 'Select'}
+        </Button>
       </div>
       <div role="group" aria-label="Section" className="flex flex-wrap gap-2">
         {SECTION_CHIPS.map((c) => (
@@ -91,7 +102,7 @@ export function Jobs() {
           {serverSearch && view.rows.length >= SEARCH_LIMIT && (
             <p className="text-mut">Showing the first {SEARCH_LIMIT} matches by priority. Type more to narrow it.</p>
           )}
-          <JobList rows={view.rows} label="Jobs" onOpen={drawer.open} />
+          <JobList rows={view.rows} label="Jobs" onOpen={drawer.open} selection={selecting ? selection : undefined} />
           {!serverSearch && section === 'below' && total > BELOW_TOP && (
             <Button onClick={() => set('all', showAll ? null : '1')}>
               {showAll ? `Show only the top ${BELOW_TOP}` : `Showing the top ${BELOW_TOP} of ${total}. Show all`}
@@ -103,6 +114,7 @@ export function Jobs() {
           </p>
         </>
       )}</Loaded>
+      {selecting && <SelectBar keys={[...picked]} onClear={() => setPicked(new Set())} />}
       <DrawerHost jobKey={drawer.jobKey} onClose={drawer.close} />
     </Page>
   );

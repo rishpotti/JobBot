@@ -1,8 +1,9 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { EMPTY_JOB, LEAN_FIELDS, type AuthApi, type ChangeInfo, type DataApi, type JobAction, type JobRow, type JobsQuery,
-  type QuestionRow, type RunRow, type Section } from './api';
+import { EMPTY_JOB, LEAN_FIELDS, type AgentStatus, type ApprovalRow, type AuthApi, type ChangeInfo, type CommandKind, type CommandRow,
+  type DataApi, type DocumentRow, type JobAction, type JobRow, type JobsQuery, type QuestionRow, type RunRow, type Section, type Table } from './api';
 import type { FunctionName, JobsBoardRow, QuestionsRow, RunsRow } from './db-types';
 import { ApiError } from './errors';
+import { AGENT_FIELDS, APPROVAL_FIELDS, COMMAND_FIELDS, COMMANDS_LIMIT, DOCUMENT_FIELDS, toAgent, toApproval, toCommand, toDocument } from './remote';
 
 // Typed against the generated db-types.ts: a renamed or dropped column or function fails `tsc`.
 const RPC: Record<JobAction, FunctionName> = {
@@ -150,18 +151,84 @@ export class SupabaseApi implements DataApi {
     return (data ?? []) as unknown as RunRow[];
   }
 
+  async queueCommand(kind: CommandKind, payload: Record<string, unknown>): Promise<CommandRow> {
+    const { data, error } = await this.sb.rpc('queue_command', { p_kind: kind, p_payload: payload });
+    if (error) fail(error);
+    return toCommand(data as Record<string, unknown>);
+  }
+
+  async listCommands(limit = COMMANDS_LIMIT): Promise<CommandRow[]> {
+    const { data, error } = await this.sb.from('commands').select(COMMAND_FIELDS.join(', '))
+      .order('id', { ascending: false }).limit(Math.min(limit, COMMANDS_LIMIT));
+    if (error) fail(error);
+    return ((data ?? []) as unknown as Record<string, unknown>[]).map(toCommand);
+  }
+
+  async cancelCommand(id: number): Promise<CommandRow> {
+    const { data, error } = await this.sb.rpc('cancel_command', { p_id: id });
+    if (error) fail(error);
+    return toCommand(data as Record<string, unknown>);
+  }
+
+  /** The newest heartbeat row; online when it is under 90 s old. */
+  async agentStatus(): Promise<AgentStatus> {
+    const { data, error } = await this.sb.from('agents').select(AGENT_FIELDS.join(', '))
+      .order('last_seen_at', { ascending: false }).limit(1).maybeSingle();
+    if (error) fail(error);
+    return toAgent(data as Record<string, unknown> | null);
+  }
+
+  async listApprovals(opts: { pendingOnly?: boolean } = {}): Promise<ApprovalRow[]> {
+    let q = this.sb.from('approvals').select(APPROVAL_FIELDS.join(', '));
+    if (opts.pendingOnly) q = q.eq('status', 'pending');
+    const { data, error } = await q.order('id', { ascending: false }).limit(COMMANDS_LIMIT);
+    if (error) fail(error);
+    return ((data ?? []) as unknown as Record<string, unknown>[]).map(toApproval);
+  }
+
+  async approvalScreenshot(id: number): Promise<string | null> {
+    const { data, error } = await this.sb.rpc('approval_screenshot', { p_id: id });
+    if (error) fail(error);
+    return typeof data === 'string' && data ? data : null;
+  }
+
+  async answerApproval(id: number, verdict: string, answer = ''): Promise<ApprovalRow> {
+    const { data, error } = await this.sb.rpc('answer_approval', { p_id: id, p_verdict: verdict, p_answer: answer });
+    if (error) fail(error);
+    return toApproval(data as Record<string, unknown>);
+  }
+
+  /** Never `select('*')`: `content` is a bytea column, fetched only through `document_content`. */
+  async listDocuments(jobKey: string): Promise<DocumentRow[]> {
+    const { data, error } = await this.sb.from('documents').select(DOCUMENT_FIELDS.join(', ')).eq('job_key', jobKey).order('kind');
+    if (error) fail(error);
+    return ((data ?? []) as unknown as Record<string, unknown>[]).map(toDocument);
+  }
+
+  async documentContent(id: number): Promise<string> {
+    const { data, error } = await this.sb.rpc('document_content', { p_id: id });
+    if (error) fail(error);
+    return typeof data === 'string' ? data : '';
+  }
+
   /** One channel per call (unique topic) so a remount never meets a half-closed channel; the returned function
    *  removes it (supabase-js resolves that asynchronously, which is why the topic must not be reused). */
-  subscribe(onChange: (table: 'user_jobs' | 'questions' | 'runs', info?: ChangeInfo) => void, onResync?: () => void): () => void {
+  subscribe(onChange: (table: Table, info?: ChangeInfo) => void, onResync?: () => void): () => void {
     let ch = this.sb.channel(`jobbot-changes-${++channelSeq}`);
-    for (const table of ['user_jobs', 'questions', 'runs'] as const) {
+    for (const table of ['user_jobs', 'questions', 'runs', 'commands', 'approvals', 'agents'] as const) {
       ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, (payload) => {
-        const rec = ((payload as { new?: Record<string, unknown> }).new?.posting_id !== undefined
-          ? (payload as { new: Record<string, unknown> }).new : (payload as { old?: Record<string, unknown> }).old) ?? {};
+        const p = payload as { new?: Record<string, unknown>; old?: Record<string, unknown>; eventType?: ChangeInfo['event'] };
+        if (table === 'commands' || table === 'approvals' || table === 'agents') {
+          // Small rows: the payload is the new row (a delete carries only the old key). No bytea ever travels here.
+          const row = p.eventType === 'DELETE' ? p.old : p.new;
+          onChange(table, row ? { event: p.eventType, row } : undefined);
+          return;
+        }
+        const rec = (p.new?.posting_id !== undefined ? p.new : p.old) ?? {};
         const id = Number(rec.posting_id);
         const v = Number(rec.version);
         onChange(table, table === 'user_jobs' && Number.isFinite(id)
-          ? { postingId: id, ...(Number.isFinite(v) && (payload as { new?: unknown }).new ? { version: v } : {}) } : undefined);
+          ? { postingId: id, ...(Number.isFinite(v) && p.new ? { version: v } : {}) } : undefined);
       });
     }
     let down = false;

@@ -14,7 +14,7 @@ test('desktop: sign in on the fake backend shows the shell and nav', async ({ pa
   await signIn(page);
   const nav = page.getByRole('navigation', { name: 'Main', exact: true });
   await expect(nav).toBeVisible();
-  for (const name of ['Today', 'Jobs', 'Inbox', 'Applied', 'Health', 'Settings']) {
+  for (const name of ['Today', 'Jobs', 'Inbox', 'Applied', 'Activity', 'Settings']) {
     await expect(nav.getByRole('link', { name: new RegExp(`^${name}`) })).toBeVisible();
   }
   await nav.getByRole('link', { name: /^Jobs/ }).click();

@@ -1,12 +1,16 @@
 import { useState, type ReactNode } from 'react';
 import type { JobAction, JobRow } from '../data/api';
 import { errorMessage } from '../data/errors';
-import { useJobDescription } from '../data/queries';
-import { Badge, Button, Drawer, ExternalLink, Spinner, StatusPill } from '../ui';
+import { useDocuments, useJobDescription } from '../data/queries';
+import { Badge, Button, Drawer, ExternalLink, Spinner, StatusPill, useToast } from '../ui';
+import { useBackend } from '../data/backend';
+import { openPdf } from './documents';
+import { useQueue } from './queue';
 import { useJobActions } from './actions';
 import { dateOnly, salary } from './format';
 import { canAct } from './jobsView';
 
+const QUEUEABLE = ['ready', 'manual', 'rated'];
 const ACTIONS: { action: JobAction; label: string }[] = [
   { action: 'applied', label: 'Mark applied' },
   { action: 'skip', label: 'Not interested' },
@@ -31,9 +35,40 @@ function Description({ postingId }: { postingId: number }) {
   return <pre className="max-h-96 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-line bg-card p-3 font-sans">{q.data || 'No description saved.'}</pre>;
 }
 
+const KIND_LABEL = { resume: 'Resume (PDF)', cover_letter: 'Cover letter (PDF)' } as const;
+
+/** Buttons for the stored PDFs: tap fetches the content and opens it in a new tab. */
+function Documents({ jobKey }: { jobKey: string }) {
+  const docs = useDocuments(jobKey);
+  const { data } = useBackend();
+  const toast = useToast();
+  const [busy, setBusy] = useState<number | null>(null);
+  if (!docs.data?.length) return null;
+  const open = async (id: number) => {
+    setBusy(id);
+    try {
+      const b64 = await data.documentContent(id);
+      if (!b64) throw new Error('The document is empty.');
+      if (!openPdf(b64)) toast.show({ message: 'The browser blocked the new tab. Allow pop-ups for this site and tap again.', tone: 'error' });
+    } catch (e) {
+      toast.show({ message: errorMessage(e), tone: 'error' });
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Documents">
+      {docs.data.map((d) => (
+        <Button key={d.id} disabled={busy === d.id} onClick={() => void open(d.id)} title={d.file_name}>{KIND_LABEL[d.kind]}</Button>
+      ))}
+    </div>
+  );
+}
+
 /** Everything about one job. All posting-derived text renders as text only. */
 export function JobDrawer({ job, loading, onClose }: { job: JobRow | null; loading: boolean; onClose: () => void }) {
   const { act, canUndo, pending } = useJobActions();
+  const { queue, pending: queuing } = useQueue();
   const [shown, setShown] = useState<number | null>(null);
   const open = loading || !!job;
   return (
@@ -55,6 +90,20 @@ export function JobDrawer({ job, loading, onClose }: { job: JobRow | null; loadi
             ))}
             <Button variant="ghost" disabled={pending || !canUndo(job.job_key)} onClick={() => void act(job.job_key, 'undo')}>Undo</Button>
           </div>
+          {!job.archived && QUEUEABLE.includes(job.status) && (
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Run on the laptop">
+              <Button disabled={queuing} onClick={() => void queue('tailor', { job_keys: [job.job_key], force: !!job.resume_file }, `${job.resume_file ? 're-tailor' : 'tailor'} ${job.company}`)}>
+                {job.resume_file ? 'Re-tailor' : 'Tailor'}
+              </Button>
+              {job.status === 'ready' && (
+                <>
+                  <Button disabled={queuing} onClick={() => void queue('apply', { n: 1, job_keys: [job.job_key], dry: false }, `apply to ${job.company}`)}>Apply</Button>
+                  <Button variant="ghost" disabled={queuing} onClick={() => void queue('apply', { n: 1, job_keys: [job.job_key], dry: true }, `dry run for ${job.company}`)}>Dry run</Button>
+                </>
+              )}
+            </div>
+          )}
+          <Documents jobKey={job.job_key} />
           <dl className="grid gap-3">
             <Field name="Needs you">{job.needs_human_reason}</Field>
             <Field name="Fit / pay / priority">

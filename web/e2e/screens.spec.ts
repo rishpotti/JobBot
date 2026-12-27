@@ -55,6 +55,33 @@ test('phone: tabs navigate between screens and cards open the drawer', async ({ 
   await page.keyboard.press('Escape');
   await tabs.getByRole('link', { name: /^Inbox/ }).click();
   await expect(page.getByRole('heading', { name: 'Questions' })).toBeVisible();
-  await tabs.getByRole('link', { name: /^Health/ }).click();
+  await tabs.getByRole('link', { name: /^Activity/ }).click();
   await expect(page.getByText(/Last scraper run/)).toBeVisible();
+});
+
+test('desktop: approve Go on the seeded submit approval through the confirm dialog', async ({ page }) => {
+  await signIn(page, '/inbox');
+  await expect(page.getByRole('heading', { name: 'Approvals' })).toBeVisible();
+  await page.getByRole('link', { name: /Northwind Labs: ML Engineer/ }).click();
+  await expect(page.getByRole('img', { name: /Screenshot of the filled application form/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Go', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(/Submit the application to Northwind Labs/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Yes, submit' }).click();
+  await expect(page.getByText(/Answered: Go/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Go', exact: true })).toHaveCount(0);
+});
+
+test('phone: queue Apply (1) from Select mode and see it in Activity', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 });
+  await signIn(page, '/jobs?section=ready');
+  await page.getByRole('button', { name: 'Select' }).click();
+  await page.getByRole('checkbox', { name: /^Select / }).first().check();
+  await page.getByRole('button', { name: 'Apply (1)' }).click();
+  await expect(page.getByText(/Queued: apply to 1 job/)).toBeVisible();
+  await page.getByRole('navigation', { name: 'Main (phone)' }).getByRole('link', { name: /^Activity/ }).click();
+  await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible();
+  const queue = page.getByRole('list', { name: 'Commands' });
+  await expect(queue.getByRole('listitem').first()).toContainText('queued');
+  await expect(queue.getByRole('listitem').first()).toContainText('Apply');
 });

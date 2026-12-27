@@ -1,7 +1,7 @@
 import { useRuns } from '../data/queries';
 import { Badge, Card, EmptyState } from '../ui';
 import { age, nowMs } from './format';
-import { Loaded, Page } from './parts';
+import { Loaded } from './parts';
 
 const STALE_H = 36;
 
@@ -22,10 +22,11 @@ export function runOutcome(r: { mode: string; status: string }): 'ok' | 'source_
   return isScrapeMode(r.mode) ? 'source_errors' : 'failed';
 }
 
-export function Health() {
+/** The scraper/run health cards and tables; shown on the Activity screen under the laptop's queue. */
+export function HealthSections() {
   const q = useRuns(50);
   return (
-    <Page title="Health">
+    <>
       <Loaded q={q}>{(runs) => {
         const lastScrape = runs.find((r) => isScrapeMode(r.mode));
         const hours = lastScrape ? (nowMs() - Date.parse(lastScrape.run_at)) / 3_600_000 : Infinity;
@@ -86,7 +87,7 @@ export function Health() {
           </>
         );
       }}</Loaded>
-    </Page>
+    </>
   );
 }
 
