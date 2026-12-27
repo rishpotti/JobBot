@@ -132,7 +132,8 @@ export class SupabaseApi implements DataApi {
 
   async listQuestions(opts: { openOnly?: boolean } = {}): Promise<QuestionRow[]> {
     let q = this.sb.from('questions').select('*');
-    if (opts.openOnly) q = q.is('answered_at', null);
+    // Open = no answer yet, as in the dashboard and jobbot (answered_at is empty on rows answered before phase 1).
+    if (opts.openOnly) q = q.eq('answer', '');
     const { data, error } = await q.order('asked_at', { ascending: false });
     if (error) fail(error);
     return ((data ?? []) as QuestionsRow[]).map(toQuestion);

@@ -72,6 +72,15 @@ describe('FakeApi questions and runs', () => {
     expect((await api.listQuestions({ openOnly: true })).length).toBe(1);
   });
 
+  it('a question answered before phase 1 (answer set, no answered_at) is not open', async () => {
+    const api = new FakeApi();
+    const before = (await api.listQuestions({ openOnly: true })).length;
+    const answered = (await api.listQuestions()).find((q) => q.answer !== '')!;
+    answered.answered_at = null;
+    (api as unknown as { questions: typeof answered[] }).questions.push({ ...answered, id: 999 });
+    expect((await api.listQuestions({ openOnly: true })).length).toBe(before);
+  });
+
   it('lists runs newest first with a limit', async () => {
     const runs = await new FakeApi().listRuns(2);
     expect(runs).toHaveLength(2);

@@ -165,7 +165,7 @@ export class FakeApi implements DataApi {
 
   async listQuestions(opts: { openOnly?: boolean } = {}): Promise<QuestionRow[]> {
     await this.tick();
-    return this.rec('listQuestions', this.questions.filter((q) => !opts.openOnly || q.answered_at === null).map((q) => ({ ...q }))
+    return this.rec('listQuestions', this.questions.filter((q) => !opts.openOnly || q.answer.trim() === '').map((q) => ({ ...q }))
       .sort((a, b) => b.asked_at.localeCompare(a.asked_at)));
   }
 

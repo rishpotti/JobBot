@@ -14,7 +14,9 @@ export function Jobs() {
   const search = useRef<HTMLInputElement>(null);
   const section = parseSection(params.get('section'));
   const sort = parseSort(params.get('sort'));
-  const text = params.get('q') ?? '';
+  // The box keeps its own text and copies it to ?q= after a pause: bound straight to the URL, whose updates land as
+  // a transition, React reset the box between fast keystrokes and dropped characters.
+  const [text, setText] = useState(() => params.get('q') ?? '');
   const archived = params.get('archived') === '1';
   const showAll = params.get('all') === '1';
 
@@ -29,9 +31,17 @@ export function Jobs() {
   // Two or more characters (after a short pause) search the whole database on the server; one character filters locally.
   const [debounced, setDebounced] = useState(text.trim());
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(text.trim()), 300);
+    const t = setTimeout(() => {
+      setDebounced(text.trim());
+      setParams((p) => {
+        if ((p.get('q') ?? '') === text) return p;
+        const n = new URLSearchParams(p);
+        if (text) n.set('q', text); else n.delete('q');
+        return n;
+      }, { replace: true });
+    }, 300);
     return () => clearTimeout(t);
-  }, [text]);
+  }, [text, setParams]);
   const serverSearch = debounced.length >= SEARCH_MIN ? debounced : '';
   const query: JobsQuery = serverSearch
     ? { sections: section === 'all' ? undefined : [section], includeArchived: archived, limit: SEARCH_LIMIT, search: serverSearch }
@@ -49,7 +59,7 @@ export function Jobs() {
     <Page title="Jobs">
       <div className="flex flex-wrap items-center gap-2">
         <input ref={search} type="search" aria-label="Search jobs" placeholder="Search company, title, place, notes ( / )"
-          value={text} onChange={(e) => set('q', e.target.value)}
+          value={text} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Escape') search.current?.blur(); }}
           className={cn(INPUT, 'max-w-sm flex-1')} />
         <label className="flex items-center gap-2 text-mut">Sort

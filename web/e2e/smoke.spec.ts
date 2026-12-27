@@ -30,3 +30,9 @@ test('phone: bottom tabs are shown', async ({ page }) => {
   await expect(tabs.getByRole('link')).toHaveCount(6);
   await expect(page.getByRole('navigation', { name: 'Main', exact: true })).toBeHidden();
 });
+
+test('service worker takes over at once: a release is not stuck waiting for every tab to close', async ({ request }) => {
+  const sw = await (await request.get('/sw.js')).text();
+  expect(sw).toMatch(/self\.skipWaiting\(\)/);
+  expect(sw).toMatch(/clientsClaim\(\)/);
+});

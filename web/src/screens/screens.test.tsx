@@ -34,6 +34,18 @@ describe('Jobs', () => {
     expect(rowNames()[0]).toContain('Acme Robotics');
   });
 
+  it('fast typing in search keeps every character and reaches the URL after a pause', async () => {
+    mount('/jobs');
+    await screen.findByRole('list', { name: 'Jobs' });
+    const box = screen.getByLabelText('Search jobs') as HTMLInputElement;
+    await userEvent.setup({ delay: null }).type(box, 'acme');   // no pause between keys, like a fast typist
+    expect(box.value).toBe('acme');
+    await waitFor(() => expect(rowNames()).toHaveLength(1));
+    expect(box.value).toBe('acme');
+    await userEvent.clear(box);
+    await waitFor(() => expect(rowNames().length).toBeGreaterThan(1));
+  });
+
   it('keyboard triage: j moves, x acts with an Undo toast, z undoes, typing is ignored', async () => {
     const data = mount('/jobs?section=ready');
     await screen.findByRole('list', { name: 'Jobs' });

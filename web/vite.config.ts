@@ -70,6 +70,10 @@ export default defineConfig(({ command, mode }) => {
           navigateFallback: '/index.html',
           runtimeCaching: [],
           cleanupOutdatedCaches: true,
+          // A new release takes over at once (next open or reload gets it); without these it waited until every
+          // tab and the installed app were closed.
+          skipWaiting: true,
+          clientsClaim: true,
         },
       }),
       headersPlugin,
