@@ -130,7 +130,7 @@ off`. Rollback: `scripts.sheet_mirror --force --tabs Jobs,Archive` (Postgres →
 
 **Web app (phase 3a, `web/`)**: React + TypeScript + Vite PWA that talks to Supabase directly (publishable key
 only; RLS + aal2 protect the data). Sign-in: email + password + TOTP (enrolled on first sign-in). Screens: Today, Jobs,
-Inbox (questions + blocked jobs), Applied, Health, Settings; job actions call SQL functions (`mark_applied`,
+Inbox (approvals, questions, blocked jobs), Applied, Activity (laptop, queue, health), Settings; job actions call SQL functions (`mark_applied`,
 `mark_not_interested`, `mark_manual_only`, `back_to_ready`, `undo_last`, migration `20261227000200_web.sql`) that
 mirror `jobqueue.py` exactly (parity tests in `tests/test_web_sql.py`) and log the same events as the dashboard, so
 Undo works across both; sections come from the `jobs_board` view (mirrors `dashboard.collect`; `top_fit_min` from
@@ -143,6 +143,25 @@ the repo `.env` (`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`). Types: `python -m 
 `web/src/data/db-types.ts` after a migration. Release: `python -m scripts.release_web` (on a clean, pushed main: lint,
 tests, build, then fast-forwards the `release` branch, which is Cloudflare Pages' production branch; pushes to main
 never spend a build). CI: `.github/workflows/web.yml` (web/** only).
+
+**Phone control (phase 3b): the laptop agent and in-app approvals.** The web app queues commands (`apply`, `tailor`,
+`rate`, `pause`, `resume`) through the SQL function `queue_command` (migration `20261228000200_agent.sql`; validated
+payloads, owned job keys, caps 10 to apply / 25 to tailor, at most 20 queued). `python -m scripts.agent run` (Task
+Scheduler task "JobBot Agent" at logon, hidden; install with `powershell -ExecutionPolicy Bypass -File
+scripts\install_agent.ps1`, remove with `scripts\uninstall_agent.ps1`, both with `-DryRun`) heartbeats to `agents`,
+claims one command at a time, re-validates it and starts the same session scripts as the dashboard with `-Phone
+-CommandId N` (apply/tailor/rate are exclusive; pause/resume are applied at once even while a session runs; cancel
+from the app kills the session window). `python -m scripts.agent status`; log `logs/agent.log`; state
+`work/agent_state.json` (a session that outlives an agent restart is adopted, unwritten outcomes are retried).
+In phone mode the apply-batch skill never asks in the chat: every question and every Submit becomes an **approval**
+(`python -m scripts.approvals ask|wait|show`, ntfy push with a link when `JOBBOT_APP_URL` is set in `.env`). The user
+answers in the app (Go / Fix / Skip, with the applier's screenshot of the filled form). The submit gate allows the one
+Submit click only after `consume_go`: an answered-in-the-app `go` on that exact job, kind submit, at most 15 minutes old,
+not voided (session end voids unused goes), used once. The agent's database role cannot answer, alter or forge an
+approval (trigger `approvals_guard` + column grants), and the applier cannot call `scripts.approvals`. Resume and
+cover-letter PDFs are stored in Postgres (`documents`, synced by `python -m scripts.docs_sync`, pruned when a job is
+skipped or archived) and opened from the job panel; approval screenshots live in `approval_media`. Realtime carries
+`commands` and `approvals` only (no bytes; the agent row is polled on Activity/Settings).
 
 **Apply sessions** (interactive, need Chrome with the Claude extension connected and the user at hand or on Remote
 Control): `powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 3 [-Ats ashby] [-Job KEY[,KEY]] [-Dry]
