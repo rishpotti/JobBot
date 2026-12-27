@@ -465,6 +465,12 @@ Summary of the review:
    revisit it only after phases 1-4 are built.
 
 7. **Phase 2 approach (2026-12-26):** Jobs/Archive are served from Postgres behind the existing worksheet interface (Sheet-shaped text columns, a delta-sync local cache for egress), not a SQL port of `jobqueue.py`; typed columns and SQL functions for user-facing transitions move to phase 3 (spec: `docs/phases/phase2.md`).
+8. **Run everything from the phone (2026-12-27):** the user wants every laptop job startable and completable from the
+   phone, including each application's Submit approval. Phase 3b (spec `docs/phases/phase3b.md`) replaces "Submit
+   needs the user at the laptop" with an in-app approval that the submit gate verifies in the database (the agent's
+   role cannot answer approvals; one go = one click). The laptop agent is registered in Task Scheduler (approved).
+   PDFs and approval screenshots are stored in Postgres (`bytea`, RLS RPCs), not Supabase Storage, so no Supabase
+   secret key is needed on the laptop. Actions moves, encrypted backups and web push move to phase 3c.
 
 Build order from here: dashboard quick wins → phase 1 → phase 2 → phase 3 → phase 4 → revisit the API option.
 
