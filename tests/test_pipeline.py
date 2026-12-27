@@ -167,3 +167,33 @@ def test_digest_shows_top_rows_and_mentions_the_rest():
     assert top[0]["company"] == "Prio" and len(top) == 3
     html = digest_email.build_html(top, "Dec 7", total=len(jobs))
     assert "11 new roles" in html and "other 8 are in the Sheet" in html
+
+
+# ── where the scraper records its run (JOBBOT_STORE_RUNS) ─────────────────────
+
+_RUN_ROW = {"run_at": "2026-12-27T06:16:32Z", "mode": "ats", "slot": "all", "sources": "greenhouse=5",
+            "filters": "raw=5", "rows_written": 2, "errors": "", "duration_s": 30}
+
+
+def test_record_run_on_sheet_appends_the_row_unchanged(monkeypatch):
+    got: list = []
+    monkeypatch.setattr(sheet, "append_run", lambda sh, row: got.append((sh, row)))
+    pipeline.record_run("SH", dict(_RUN_ROW))
+    assert got == [("SH", _RUN_ROW)]
+
+
+@pytest.mark.parametrize("errors, status", [("", "ok"), ("ashby/x: 404", "error")])
+def test_record_run_off_sheet_goes_to_the_run_store(monkeypatch, errors, status):
+    from jobbot.store import make_store, reset_memory
+
+    monkeypatch.setenv("JOBBOT_STORE_RUNS", "memory")
+    monkeypatch.setattr(sheet, "append_run", lambda sh, row: pytest.fail("wrote to the Sheet"))
+    reset_memory()
+    row = dict(_RUN_ROW, errors=errors)
+    pipeline.record_run(None, row)
+    pipeline.record_run(None, row)                       # same run twice: stored once
+    runs = make_store("runs", "memory").recent(5)
+    assert len(runs) == 1
+    r = runs[0]
+    assert (r.mode, r.status, r.run_at, r.slot, r.sources, r.errors, r.rows_written, r.duration_s) == (
+        "ats", status, "2026-12-27T06:16:32Z", "all", "greenhouse=5", errors, 2, 30)

@@ -294,6 +294,24 @@ def run_digest(dry_run: bool) -> int:
     return 0 if digest_email.send_digest(rows) else 1
 
 
+def record_run(sh, row: dict) -> None:
+    """Records one scraper run (a Runs-tab row from RunLog.runs_row) where Runs live: the Sheet's Runs tab, written
+    exactly as before, unless JOBBOT_STORE_RUNS (or JOBBOT_STORE) names another backend, which gets it through the
+    run store's import path, the same one `scripts.migrate runs` uses, so its rows match the migrated ones."""
+    from jobbot.store import Run, backend_for, make_store
+
+    backend = backend_for("runs")
+    if backend == "sheet":
+        sheet.append_run(sh, row)
+        return
+    errors, sources = str(row.get("errors") or ""), str(row.get("sources") or "")
+    run = Run(mode=str(row.get("mode") or ""), status="error" if errors or "status=error" in sources else "ok",
+              run_at=str(row.get("run_at") or ""), slot=str(row.get("slot") or ""), sources=sources,
+              filters=str(row.get("filters") or ""), rows_written=int(row.get("rows_written") or 0), errors=errors,
+              duration_s=int(row.get("duration_s") or 0))
+    make_store("runs", backend, sh=sh).import_many([run])
+
+
 # ── main run ─────────────────────────────────────────────────────────────────
 
 def run(modes: list[str], slot: str = "all", dry_run: bool = False, email: bool = False,
@@ -406,7 +424,7 @@ def run(modes: list[str], slot: str = "all", dry_run: bool = False, email: bool 
                 if sb_client is not None and jobs:
                     supabase.write_history(sb_client, jobs)
                 if sh is not None:
-                    sheet.append_run(sh, log.runs_row(written))
+                    record_run(sh, log.runs_row(written))
             except Exception as e:  # noqa: BLE001
                 log.error(f"write failed: {e}")
                 fatal = True
