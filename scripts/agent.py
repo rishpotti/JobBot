@@ -36,7 +36,10 @@ LOG_FILE = ROOT / "logs" / "agent.log"
 VERSION = "1"
 HEARTBEAT_S = 30
 DOCS_EVERY_S = 30 * 60
-KEY_RE = re.compile(r"[A-Za-z0-9:._\-/%?=~+]{1,300}")
+DOCS_TIMEOUT_S = 15 * 60       # one documents-sync subprocess may run this long, then it is killed
+FINISH_RETRY_MAX_S = 300      # backoff cap for an unwritten finished outcome / heartbeat
+INSTANT_KINDS = ("pause", "resume")  # claimed and applied even while a session runs
+KEY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._\-/%?=~+]{0,299}")  # never a leading "-" (it would parse as a parameter)
 KINDS = ("apply", "tailor", "rate", "pause", "resume")
 SESSION_KINDS = ("apply", "tailor", "rate")  # one at a time
 log = logging.getLogger("jobbot.agent")
@@ -56,6 +59,18 @@ class Session:
     dry: bool = False
     skipped: list[dict] = field(default_factory=list)
     cancelled: bool = False
+    ctime: int | None = None   # process creation time (FILETIME); with the pid it identifies the console
+    adopted: bool = False
+
+
+class Adopted:
+    """Stands in for the Popen of a session console started by a previous agent process (poll() is None while alive)."""
+
+    def __init__(self, pid: int, ctime: int | None, alive):
+        self.pid, self.ctime, self._alive = pid, ctime, alive
+
+    def poll(self):
+        return None if self._alive(self.pid, self.ctime) else 0
 
 
 def utc_iso(ts: datetime | None = None) -> str:
@@ -64,6 +79,30 @@ def utc_iso(ts: datetime | None = None) -> str:
 
 def _taskkill(pid: int) -> None:
     subprocess.run(["taskkill", "/T", "/F", "/PID", str(int(pid))], capture_output=True, check=False)  # noqa: S603,S607
+
+
+def _peek_alive(pid: int, ctime: int | None, proc_start=None) -> bool:
+    """True when `pid` is alive and (when a creation time was recorded) is still the same process (not a reused pid)."""
+    from scripts import runlock
+
+    start = (proc_start or runlock.process_start)(int(pid))
+    if start is None:
+        return False
+    if not ctime:
+        return True
+    return abs(start - int(ctime)) <= runlock.START_TOLERANCE
+
+
+def _claim_instant(agent_id: str) -> dict | None:
+    """Claims the oldest queued pause/resume command (any age, even behind a queued apply). Kind-filtered, so a
+    session command is never touched; used only while a session runs (the store's claim has no kind filter)."""
+    from jobbot.store import pg, remote
+
+    rows = pg._run("with c as (select id from public.commands where status = 'queued' and kind = any(%s) "
+                   "order by created_at, id for update skip locked limit 1) "
+                   "update public.commands m set status = 'running', picked_at = now(), agent_id = %s "
+                   "from c where m.id = c.id returning m.*", (list(INSTANT_KINDS), agent_id))
+    return remote._clean(rows[0]) if rows else None
 
 
 def setup_logging(path: Path = LOG_FILE) -> None:
@@ -161,7 +200,8 @@ class Agent:
     def __init__(self, *, store=None, agent_id: str | None = None, root: Path = ROOT, popen=subprocess.Popen,
                  kill=_taskkill, clock=time.monotonic, sleep=time.sleep, push=None, rows=None, docs=None,
                  pause=None, runlock=None, claude_path: str | None = None, powershell: str | None = None,
-                 app_url: str | None = None, poll: float = 5.0, host: str | None = None):
+                 app_url: str | None = None, poll: float = 5.0, host: str | None = None,
+                 state_path: Path | None = None, proc_start=None, claim_instant=None, docs_popen=None):
         if store is None:
             from jobbot.store import remote as store
         if pause is None:
@@ -181,6 +221,13 @@ class Agent:
         self._beat_at = -1e9
         self._docs_at = self.clock()
         self._dirty = True
+        self.state_path = Path(state_path) if state_path else root / "work" / "agent_state.json"
+        self._proc_start = proc_start
+        self._claim_instant = claim_instant or _claim_instant
+        self._docs_popen = docs_popen or subprocess.Popen
+        self.pending: list[dict] = []          # finished outcomes not yet written to the database
+        self._beat_retry_at, self._beat_fails = -1e9, 0
+        self._docs_proc, self._docs_started, self._docs_want = None, 0.0, False  # want: False | None (all) | set
 
     # -- helpers
     def rows(self) -> dict[str, dict]:
@@ -205,19 +252,50 @@ class Agent:
             log.warning("push failed", exc_info=True)
 
     def sync_docs(self, keys: list[str] | None) -> None:
-        try:
-            if self._docs is not None:
+        """Asks for a documents sync. With no injected `docs` it runs as `python -m scripts.docs_sync` in a subprocess,
+        never in the tick: at most one at a time, requests made meanwhile are merged and started when it ends."""
+        if self._docs is not None:
+            try:
                 self._docs(keys)
-                return
-            from scripts import docs_sync
+            except Exception:  # noqa: BLE001
+                log.warning("documents sync failed", exc_info=True)
+            return
+        if keys is None or self._docs_want is None:
+            self._docs_want = None
+        else:
+            self._docs_want = (self._docs_want or set()) | {k for k in keys if KEY_RE.fullmatch(k)}
+        self.pump_docs()
 
-            res = docs_sync.sync(keys, store=self.store, root=self.root)
-            log.info("documents: %s", {k: v for k, v in res.items() if k != "files"})
+    def pump_docs(self) -> None:
+        proc = self._docs_proc
+        if proc is not None:
+            code = proc.poll()
+            if code is None:
+                if self.clock() - self._docs_started > DOCS_TIMEOUT_S:
+                    log.warning("documents sync timed out; killing it")
+                    with contextlib.suppress(Exception):
+                        self.kill(proc.pid)
+                return
+            log.info("documents sync finished (exit %s)", code)
+            self._docs_proc = None
+        want = self._docs_want
+        if want is False or (isinstance(want, set) and not want):
+            self._docs_want = False
+            return
+        self._docs_want = False
+        scope = ["--all"] if want is None else ["--keys=" + ",".join(sorted(want))]
+        args = [sys.executable, "-m", "scripts.docs_sync", *scope]
+        try:
+            self._docs_proc = self._docs_popen(args, cwd=str(self.root), stdin=subprocess.DEVNULL,
+                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # noqa: S603
+            self._docs_started = self.clock()
         except Exception:  # noqa: BLE001
-            log.warning("documents sync failed", exc_info=True)
+            log.warning("could not start the documents sync", exc_info=True)
 
     def running_entries(self) -> list[dict]:
         return [{"command_id": s.command_id, "kind": s.kind, "started_at": s.started_at, "job_keys": s.job_keys,
+                 "pid": getattr(s.proc, "pid", None), "proc_start": s.ctime,
                  **({"dry": True} if s.dry else {})} for s in self.sessions.values()]
 
     def heartbeat(self) -> None:
@@ -226,6 +304,53 @@ class Agent:
                              paused_until=utc_iso(until.astimezone(UTC)) if until else None,
                              running=self.running_entries(), info={"pid": os.getpid()})
         self._beat_at, self._dirty = self.clock(), False
+
+    def beat_if_due(self) -> None:
+        """Heartbeat when changed or every HEARTBEAT_S; a failure is retried with backoff and never stops the tick."""
+        now = self.clock()
+        if not (self._dirty or now - self._beat_at >= HEARTBEAT_S) or now < self._beat_retry_at:
+            return
+        try:
+            self.heartbeat()
+            self._beat_fails = 0
+        except Exception:  # noqa: BLE001
+            self._beat_fails += 1
+            self._beat_retry_at = now + min(FINISH_RETRY_MAX_S, 2 ** self._beat_fails)
+            log.warning("heartbeat failed (retry in %ss)", min(FINISH_RETRY_MAX_S, 2 ** self._beat_fails),
+                        exc_info=True)
+
+    # -- local state (work/agent_state.json): live session consoles and unwritten outcomes
+    def _alive(self, pid: int, ctime: int | None) -> bool:
+        return _peek_alive(pid, ctime, self._proc_start)
+
+    def _start_time(self, pid: int) -> int | None:
+        from scripts import runlock
+
+        try:
+            return (self._proc_start or runlock.process_start)(int(pid))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def save_state(self) -> None:
+        data = {"sessions": [{"command_id": s.command_id, "kind": s.kind, "started_at": s.started_at,
+                              "job_keys": s.job_keys, "dry": s.dry, "skipped": s.skipped,
+                              "pid": getattr(s.proc, "pid", None), "proc_start": s.ctime}
+                             for s in self.sessions.values()],
+                "pending": [{k: p[k] for k in ("command_id", "status", "result", "error")} for p in self.pending]}
+        try:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.state_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(tmp, self.state_path)
+        except OSError:
+            log.warning("could not write %s", self.state_path, exc_info=True)
+
+    def load_state(self) -> dict:
+        try:
+            data = json.loads(self.state_path.read_text(encoding="utf-8-sig"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
 
     def busy(self) -> bool:
         return bool(self.sessions)
@@ -285,10 +410,32 @@ class Agent:
         return args, eligible, skipped
 
     def finish(self, command_id: int, status: str, *, result: dict | None = None, error: str = "") -> None:
-        try:
-            self.store.finish_command(command_id, status, result=result, error=error)
-        except Exception:  # noqa: BLE001
-            log.warning("could not finish command %s", command_id, exc_info=True)
+        """Records the outcome locally first, then writes it; a failed write is retried with backoff (flush_pending)
+        until it succeeds, across agent restarts too (work/agent_state.json). An outcome is never dropped."""
+        self.pending.append({"command_id": int(command_id), "status": status, "result": result, "error": error,
+                             "attempts": 0, "next_at": 0.0})
+        self.save_state()
+        self.flush_pending()
+
+    def flush_pending(self) -> None:
+        if not self.pending:
+            return
+        now, changed = self.clock(), False
+        for p in list(self.pending):
+            if p["next_at"] > now:
+                continue
+            try:
+                self.store.finish_command(p["command_id"], p["status"], result=p["result"], error=p["error"])
+            except Exception:  # noqa: BLE001
+                p["attempts"] += 1
+                p["next_at"] = now + min(FINISH_RETRY_MAX_S, 2 ** p["attempts"])
+                log.warning("could not finish command %s (attempt %d); retrying", p["command_id"], p["attempts"],
+                            exc_info=p["attempts"] == 1)
+                continue
+            self.pending.remove(p)
+            changed = True
+        if changed:
+            self.save_state()
 
     def dispatch(self, cmd: dict) -> None:
         cid, kind = int(cmd["id"]), str(cmd.get("kind", ""))
@@ -318,7 +465,9 @@ class Agent:
             self.push(f"JobBot: {kind} failed", "could not start")
             return
         dry = bool(p.get("dry"))
-        self.sessions[cid] = Session(cid, kind, proc, utc_iso(), keys, dry, skipped)
+        self.sessions[cid] = Session(cid, kind, proc, utc_iso(), keys, dry, skipped,
+                                     ctime=self._start_time(getattr(proc, "pid", 0)))
+        self.save_state()
         log.info("command %s: started %s%s for %d job(s)", cid, kind, " (DRY RUN)" if dry else "", len(keys))
         self._dirty = True
 
@@ -343,14 +492,14 @@ class Agent:
                 continue
             del self.sessions[cid]
             self._dirty = True
-            self.close(s, code)
+            self.close(s, code)  # records the outcome (pending + state) before the session leaves the state file
 
     def close(self, s: Session, code: int) -> None:
         with contextlib.suppress(Exception):
             self.store.close_approvals(s.command_id, "expired")
         label = f"{s.kind}{' (dry run)' if s.dry else ''}"
         result = {"job_keys": s.job_keys, **({"skipped": s.skipped} if s.skipped else {}),
-                  **({"dry": True} if s.dry else {})}
+                  **({"dry": True} if s.dry else {}), **({"adopted": True} if s.adopted else {})}
         if s.cancelled:
             self.finish(s.command_id, "cancelled", result=result)
             log.info("command %s: cancelled", s.command_id)
@@ -365,6 +514,40 @@ class Agent:
 
     # -- loop
     def start(self) -> None:
+        """Re-adopts a session console of a previous agent process that is still alive (same pid and creation time),
+        retries outcomes that were never written, then fails what is left of this agent's `running` commands. While
+        an adopted session lives, fail_stale_running is skipped (it would fail the adopted command too)."""
+        state = self.load_state()
+        for p in state.get("pending", []):
+            if isinstance(p, dict) and isinstance(p.get("command_id"), int) and p.get("status"):
+                self.pending.append({"command_id": p["command_id"], "status": p["status"], "result": p.get("result"),
+                                     "error": str(p.get("error", "")), "attempts": 0, "next_at": 0.0})
+        dead = []
+        for e in state.get("sessions", []):
+            try:
+                cid, pid = int(e["command_id"]), int(e["pid"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if self._alive(pid, e.get("proc_start")):
+                proc = Adopted(pid, e.get("proc_start"), self._alive)
+                self.sessions[cid] = Session(cid, str(e.get("kind", "")), proc,
+                                             str(e.get("started_at", utc_iso())), list(e.get("job_keys", [])),
+                                             bool(e.get("dry")), list(e.get("skipped", [])), ctime=e.get("proc_start"),
+                                             adopted=True)
+                log.info("command %s: adopted the session console still running (pid %s)", cid, pid)
+            else:
+                dead.append(cid)
+        for cid in dead:
+            try:
+                if self.store.command_state(cid)["status"] == "running":
+                    self.finish(cid, "failed", error="the session ended while the agent was not running")
+            except Exception:  # noqa: BLE001
+                log.warning("could not check command %s", cid, exc_info=True)
+        self.flush_pending()
+        self.save_state()
+        if self.sessions:
+            log.info("%d adopted session(s): not failing stale running commands", len(self.sessions))
+            return
         n = self.store.fail_stale_running(self.agent_id, "the agent restarted; the session is no longer tracked")
         if n:
             log.info("marked %d stale running command(s) failed", n)
@@ -373,14 +556,16 @@ class Agent:
         """One pass; True when a command was claimed."""
         claimed = False
         try:
+            self.flush_pending()
             self.track()
-            if not self.busy():
-                cmd = self.store.claim_next_command(self.agent_id)
-                if cmd:
-                    claimed = True
-                    self.dispatch(cmd)
-            if self._dirty or self.clock() - self._beat_at >= HEARTBEAT_S:
-                self.heartbeat()
+            # Idle: the oldest queued command. Busy: only pause/resume (instant, spawn nothing), kind-filtered.
+            cmd = self.store.claim_next_command(self.agent_id) if not self.busy() \
+                else self._claim_instant(self.agent_id)
+            if cmd:
+                claimed = True
+                self.dispatch(cmd)
+            self.beat_if_due()
+            self.pump_docs()
             if self.clock() - self._docs_at >= DOCS_EVERY_S:
                 self._docs_at = self.clock()
                 self.sync_docs(None)
@@ -393,7 +578,7 @@ class Agent:
         self.heartbeat()
         while True:
             claimed = self.tick()
-            if once and not claimed and not self.busy():
+            if once and not claimed and not self.busy() and not self.pending:
                 return
             self.sleep(self.poll)
 

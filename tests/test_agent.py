@@ -100,7 +100,7 @@ OWNED = {r["job_key"] for r in ROWS}
 
 
 @pytest.fixture
-def env():
+def env(tmp_path):
     spawned, killed, pushes, docs = [], [], [], []
     store = FakeStore(OWNED)
     now = [0.0]
@@ -110,7 +110,18 @@ def env():
         spawned.append(p)
         return p
 
+    alive = set()  # (pid) the fake process table says are alive; tests add to it
+
+    def instant(agent_id):
+        for i, c in enumerate(store.queue):
+            if c["kind"] in ("pause", "resume"):
+                return store.queue.pop(i)
+        return None
+
     def make(paused=False, lock_live=False, **kw):
+        kw.setdefault("state_path", tmp_path / "agent_state.json")
+        kw.setdefault("proc_start", lambda pid: 5000 + pid if pid in alive or pid > 1000 else None)
+        kw.setdefault("claim_instant", instant)
         ag = Agent(store=store, agent_id="PC", root=ROOT, popen=popen, kill=killed.append, clock=lambda: now[0],
                    sleep=lambda s: None, push=lambda t, m, u: pushes.append((t, m, u)), rows=lambda: ROWS,
                    docs=docs.append, pause=FakePause(paused), runlock=FakeLock(lock_live), claude_path=CLAUDE,
@@ -118,7 +129,8 @@ def env():
         return ag
 
     return type("E", (), {"store": store, "spawned": spawned, "killed": killed, "pushes": pushes, "docs": docs,
-                          "now": now, "make": staticmethod(make)})
+                          "now": now, "make": staticmethod(make), "alive": alive,
+                          "state": tmp_path / "agent_state.json"})
 
 
 def cmd(cid, kind, payload):
@@ -451,7 +463,8 @@ def test_heartbeat_content_and_cadence(env):
     ag.tick()  # a state change beats at once
     run = env.store.beats[-1]["running"]
     assert len(env.store.beats) == n + 2
-    assert run == [{"command_id": 1, "kind": "tailor", "started_at": run[0]["started_at"], "job_keys": ["rated1"]}]
+    assert run == [{"command_id": 1, "kind": "tailor", "started_at": run[0]["started_at"], "job_keys": ["rated1"],
+                    "pid": env.spawned[-1].pid, "proc_start": 5000 + env.spawned[-1].pid}]
     assert run[0]["started_at"].endswith("Z")
 
 
@@ -558,3 +571,259 @@ def test_install_scripts_text():
     assert "JobBot Agent" in inst and "-AtLogOn" in inst and "-RestartCount 3" in inst and "scripts.agent run" in inst
     assert "[switch]$DryRun" in inst and "[switch]$DryRun" in un and "Unregister-ScheduledTask" in un
     assert "-Hidden" in inst and "WorkingDirectory $Repo" in inst
+
+
+# ── round 1 fixes ────────────────────────────────────────────────────────────
+
+import json  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
+
+@pytest.mark.parametrize("name", ["apply_session.ps1", "tailor_session.ps1"])
+def test_phone_sessions_never_wait_for_enter_and_exit_with_claudes_code(name):
+    text = ps(name)
+    assert "if (-not $Phone) { Read-Host 'Press Enter to close' }; exit 1 }" in text.split("trap {")[1].splitlines()[0]
+    assert "elseif ($code -and -not $Phone)" in text           # interactive keeps its pause
+    tail = text[text.index("if ($Phone) {\n    if ($doneMarker)"):]
+    assert "Read-Host" not in tail and "exit 0" in tail and "exit [int]$code" in tail
+
+
+@pytest.mark.skipif(not shutil.which("powershell"), reason="needs Windows PowerShell")
+@pytest.mark.parametrize("name", ["apply_session.ps1", "tailor_session.ps1"])
+def test_phone_startup_error_exits_nonzero_without_blocking(name):
+    args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "scripts" / name), "-Phone"]
+    if name == "tailor_session.ps1":
+        args += ["-Job", "x"]
+    r = subprocess.run(args, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, check=False)
+    assert r.returncode == 1  # the trap exits 1 at once (before: Read-Host waits for Enter forever)
+
+
+@pytest.mark.parametrize("key", ["-Unattended", "-", "--x", ":a", "a b", "a;b"])
+def test_job_key_must_start_alphanumeric(key):
+    assert not agent.KEY_RE.fullmatch(key)
+    with pytest.raises(Refused):
+        validate("tailor", {"job_keys": [key]})
+    for name in ("apply_session.ps1", "tailor_session.ps1"):
+        assert "'^[A-Za-z0-9][A-Za-z0-9:._\\-/%?=~+]{0,299}$'" in ps(name)
+    assert agent.KEY_RE.fullmatch("ashby:abc-1") and agent.KEY_RE.fullmatch("9x")
+
+
+# R1-02: a console that survived an agent restart
+
+def test_state_file_records_pid_and_creation_time(env):
+    ag = env.make()
+    env.store.queue.append(cmd(5, "apply", {"n": 1, "job_keys": ["ready1"]}))
+    ag.tick()
+    pid = env.spawned[0].pid
+    data = json.loads(env.state.read_text())
+    assert data["sessions"] == [{"command_id": 5, "kind": "apply", "started_at": data["sessions"][0]["started_at"],
+                                 "job_keys": ["ready1"], "dry": False, "skipped": [], "pid": pid,
+                                 "proc_start": 5000 + pid}]
+    env.spawned[0].code = 0
+    ag.tick()
+    assert json.loads(env.state.read_text())["sessions"] == []
+
+
+def _crashed_agent(env, kind="apply", payload=None):
+    ag = env.make()
+    env.store.queue.append(cmd(5, kind, payload or {"n": 1, "job_keys": ["ready1"]}))
+    ag.tick()
+    return env.spawned[0].pid
+
+
+def test_restart_adopts_a_live_console_and_does_not_fail_it(env):
+    pid = _crashed_agent(env)
+    env.alive.add(pid)
+    ag2 = env.make()  # the agent restarted; its predecessor's console is still alive
+    ag2.start()
+    assert env.store.stale_calls == [] and ag2.busy() and 5 not in env.store.finished
+    assert ag2.sessions[5].adopted
+    # it is busy: a second session command is not started (it stays queued; pause still works)
+    env.store.queue.append(cmd(6, "tailor", {"job_keys": ["rated1"]}))
+    ag2.tick()
+    assert len(env.spawned) == 1 and [c["id"] for c in env.store.queue] == [6]
+    assert env.store.beats[-1]["running"][0]["pid"] == pid
+    # the console exits: tracked until then, then finished as usual (pending outcome written, state emptied)
+    env.alive.discard(pid)
+    ag2._proc_start = lambda p: None
+    ag2.tick()
+    assert env.store.finished[5][0] == "done" and env.store.finished[5][1]["adopted"] is True
+    # the freed slot goes to the queued tailor, which is now the only session in the state file
+    assert len(env.spawned) == 2 and [x["command_id"] for x in json.loads(env.state.read_text())["sessions"]] == [6]
+
+
+def test_restart_with_a_reused_pid_is_not_adopted(env):
+    pid = _crashed_agent(env)
+    ag2 = env.make(proc_start=lambda p: 10**9 if p == pid else None)  # same pid, other creation time
+    ag2.start()
+    assert not ag2.busy() and env.store.stale_calls  # normal crash recovery
+
+
+def test_restart_with_a_dead_console_fails_its_running_command(env):
+    _crashed_agent(env)
+    ag2 = env.make(proc_start=lambda p: None)
+    env.store.state[5] = {"status": "running", "cancel_requested": False}
+    ag2.start()
+    assert env.store.finished[5][0] == "failed" and env.store.stale_calls
+
+
+def test_adopted_session_can_be_cancelled(env):
+    pid = _crashed_agent(env)
+    env.alive.add(pid)
+    ag2 = env.make()
+    ag2.start()
+    env.store.state[5] = {"status": "running", "cancel_requested": True}
+    ag2.tick()
+    assert env.killed == [pid]
+
+
+# R1-10: pause / resume while busy
+
+def test_pause_and_resume_apply_while_a_session_runs(env):
+    ag = env.make()
+    env.store.queue.append(cmd(1, "apply", {"n": 1, "job_keys": ["ready1"]}))
+    ag.tick()
+    env.store.queue += [cmd(2, "tailor", {"job_keys": ["rated1"]}), cmd(3, "pause", {"hours": 1}),
+                        cmd(4, "resume", {})]
+    ag.tick()
+    ag.tick()
+    assert ag.pause.on_calls == [1] and ag.pause.off_calls == 1
+    assert env.store.finished[3][0] == "done" and env.store.finished[4][0] == "done"
+    assert [c["id"] for c in env.store.queue] == [2] and len(env.spawned) == 1  # the tailor waits its turn
+
+
+# R1-10: an unwritten outcome is never lost
+
+def test_failed_finish_is_retried_with_backoff_and_kept_on_disk(env, monkeypatch):
+    ag = env.make()
+    calls = []
+    real = env.store.finish_command
+
+    def flaky(cid, status, *, result=None, error=""):
+        calls.append(env.now[0])
+        if len(calls) < 3:
+            raise RuntimeError("db down")
+        real(cid, status, result=result, error=error)
+
+    monkeypatch.setattr(env.store, "finish_command", flaky)
+    env.store.queue.append(cmd(7, "rate", {"fresh": False}))
+    ag.tick()
+    env.spawned[0].code = 0
+    ag.tick()                                   # first attempt fails
+    assert 7 not in env.store.finished and json.loads(env.state.read_text())["pending"][0]["command_id"] == 7
+    ag.tick()                                   # backoff not elapsed: no attempt
+    assert len(calls) == 1
+    env.now[0] += 10
+    ag.tick()                                   # second attempt fails, longer backoff
+    env.now[0] += 10
+    ag.tick()
+    assert env.store.finished[7][0] == "done" and json.loads(env.state.read_text())["pending"] == []
+
+
+def test_pending_outcome_survives_an_agent_restart(env, monkeypatch):
+    ag = env.make()
+    real = env.store.finish_command
+    monkeypatch.setattr(env.store, "finish_command", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    env.store.queue.append(cmd(7, "rate", {"fresh": False}))
+    ag.tick()
+    env.spawned[0].code = 1
+    ag.tick()
+    monkeypatch.setattr(env.store, "finish_command", real)
+    ag2 = env.make()
+    ag2.start()
+    assert env.store.finished[7][0] == "failed" and env.store.finished[7][2] == "exit 1"
+
+
+def test_heartbeat_failure_is_retried_and_does_not_stop_the_tick(env, monkeypatch):
+    ag = env.make()
+    n = {"fail": 2}
+    real = env.store.heartbeat
+
+    def flaky(agent_id, **kw):
+        if n["fail"]:
+            n["fail"] -= 1
+            raise RuntimeError("db down")
+        real(agent_id, **kw)
+
+    monkeypatch.setattr(env.store, "heartbeat", flaky)
+    env.store.queue.append(cmd(1, "pause", {"hours": 1}))
+    ag.tick()                                  # claim works, heartbeat fails
+    assert ag.pause.on_calls == [1]
+    ag.tick()                                  # backoff
+    env.now[0] += 5
+    ag.tick()
+    env.now[0] += 5
+    ag.tick()
+    assert env.store.beats
+
+
+# R1-08: the documents sync is a subprocess outside the tick
+
+class FakeDocsProc:
+    def __init__(self, args, **kw):
+        self.args, self.kw, self.code, self.pid = args, kw, None, 4242
+
+    def poll(self):
+        return self.code
+
+
+def test_documents_sync_runs_as_one_subprocess_at_a_time(env):
+    procs = []
+
+    def popen(args, **kw):
+        procs.append(FakeDocsProc(args, **kw))
+        return procs[-1]
+
+    ag = Agent(store=env.store, agent_id="PC", root=ROOT, popen=env.spawned.append, kill=env.killed.append,
+               clock=lambda: env.now[0], sleep=lambda s: None, push=lambda *a: None, rows=lambda: ROWS,
+               pause=FakePause(), runlock=FakeLock(), claude_path=CLAUDE, powershell=PS, state_path=env.state,
+               proc_start=lambda p: None, claim_instant=lambda a: None, docs_popen=popen)
+    env.now[0] += agent.DOCS_EVERY_S
+    ag.tick()
+    assert len(procs) == 1 and procs[0].args[1:] == ["-m", "scripts.docs_sync", "--all"]
+    ag.sync_docs(["ready1", "bad key", "-x"])      # while one runs: remembered, not started
+    ag.tick()
+    assert len(procs) == 1
+    procs[0].code = 0
+    ag.tick()                                      # finished: the pending request starts
+    assert len(procs) == 2 and procs[1].args[1:] == ["-m", "scripts.docs_sync", "--keys=ready1"]
+    # a hung one is killed after its timeout
+    env.now[0] += agent.DOCS_TIMEOUT_S + 1
+    ag.tick()
+    assert env.killed == [4242]
+
+
+def test_documents_sync_never_runs_in_the_tick(env, monkeypatch):
+    from scripts import docs_sync
+
+    monkeypatch.setattr(docs_sync, "sync", lambda *a, **k: pytest.fail("sync ran inside the agent process"))
+    ag = Agent(store=env.store, agent_id="PC", root=ROOT, popen=env.spawned.append, kill=env.killed.append,
+               clock=lambda: env.now[0], sleep=lambda s: None, push=lambda *a: None, rows=lambda: ROWS,
+               pause=FakePause(), runlock=FakeLock(), claude_path=CLAUDE, powershell=PS, state_path=env.state,
+               proc_start=lambda p: None, claim_instant=lambda a: None, docs_popen=lambda a, **k: FakeDocsProc(a))
+    env.now[0] += agent.DOCS_EVERY_S
+    ag.tick()
+
+
+@pytest.mark.pg
+def test_claim_instant_takes_only_pause_resume_against_postgres(pg_db, monkeypatch):
+    import psycopg
+    from pgutil import add_auth_user, agent_dsn
+    from test_agent_sql import commit_as, queue  # noqa: F401
+
+    from jobbot.store import pg
+
+    owner = add_auth_user(pg_db, "i@example.com")
+    with psycopg.connect(pg_db, autocommit=True) as c:
+        for kind, payload in (("rate", {}), ("resume", {}), ("pause", {"hours": 1})):
+            c.execute("insert into public.commands (user_id, kind, payload) values (%s, %s, %s::jsonb)",
+                      (owner, kind, json.dumps(payload)))
+    monkeypatch.setenv("JOBBOT_PG_DSN", agent_dsn(pg_db, owner))
+    try:
+        first, second = agent._claim_instant("PC"), agent._claim_instant("PC")
+        assert (first["kind"], second["kind"]) == ("resume", "pause") and agent._claim_instant("PC") is None
+        with psycopg.connect(pg_db) as c:
+            assert c.execute("select status from public.commands where kind = 'rate'").fetchone()[0] == "queued"
+    finally:
+        pg.close_all()

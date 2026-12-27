@@ -24,7 +24,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # The window has no -NoExit, so show a startup error before it closes.
-trap { Write-Host $_ -ForegroundColor Red; Read-Host 'Press Enter to close'; exit 1 }
+# With -Phone nobody is at the console: never wait for Enter, and exit non-zero so the agent records "failed".
+trap { Write-Host $_ -ForegroundColor Red; if (-not $Phone) { Read-Host 'Press Enter to close' }; exit 1 }
 $Repo = Split-Path -Parent $PSScriptRoot
 Set-Location $Repo
 $env:PYTHONUTF8 = '1'
@@ -35,7 +36,7 @@ if (-not $ClaudePath) { $ClaudePath = (Get-Command claude -ErrorAction Stop).Sou
 if ($Phone -and $CommandId -lt 1) { throw "-Phone needs -CommandId" }
 $keys = @($Job -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($keys.Count -lt 1 -or $keys.Count -gt 25) { throw "give 1 to 25 job keys" }
-foreach ($k in $keys) { if ($k -notmatch '^[A-Za-z0-9:._\-/%?=~+]{1,300}$') { throw "bad job key: $k" } }
+foreach ($k in $keys) { if ($k -notmatch '^[A-Za-z0-9][A-Za-z0-9:._\-/%?=~+]{0,299}$') { throw "bad job key: $k" } }
 $prompt = "/retailor " + ($keys -join ' ')
 if ($Force) { $prompt += " force" }
 if ($Dry) { $prompt += " dry" }
@@ -78,5 +79,12 @@ Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Exe
 & $ClaudePath $prompt --model sonnet --permission-mode default --allowedTools $Allowed
 $code = $LASTEXITCODE
 $done = Join-Path $Repo "work\tailor_sessions\session-$($env:JOBBOT_TAILOR_SESSION).done"
-if (Test-Path $done) { Remove-Item $done -Force }   # closed by the watcher after RETAILOR: ok: nothing to show
-elseif ($code) { Write-Host "claude exited with code $code." -ForegroundColor Yellow; Read-Host 'Press Enter to close' }
+$doneMarker = Test-Path $done
+if ($doneMarker) { Remove-Item $done -Force }   # closed by the watcher after RETAILOR: ok: nothing to show
+elseif ($code -and -not $Phone) { Write-Host "claude exited with code $code." -ForegroundColor Yellow; Read-Host 'Press Enter to close' }
+# -Phone: the agent reads this exit code (done / failed). A session closed by the watcher after its done marker is a success.
+if ($Phone) {
+    if ($doneMarker) { exit 0 }
+    if ($code) { Write-Host "claude exited with code $code." -ForegroundColor Yellow; exit [int]$code }
+    exit 0
+}

@@ -39,7 +39,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # The window has no -NoExit (it closes when the session ends), so show a startup error before closing.
-trap { Write-Host $_ -ForegroundColor Red; Read-Host 'Press Enter to close'; exit 1 }
+# With -Phone nobody is at the console: never wait for Enter, and exit non-zero so the agent records "failed".
+trap { Write-Host $_ -ForegroundColor Red; if (-not $Phone) { Read-Host 'Press Enter to close' }; exit 1 }
 $Repo = Split-Path -Parent $PSScriptRoot
 Set-Location $Repo
 $env:PYTHONUTF8 = '1'
@@ -101,7 +102,7 @@ $prompt = "/apply-batch $N"
 if ($Ats) { $prompt += " --ats $Ats" }
 if ($Job) {
     $keys = @($Job -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-    foreach ($k in $keys) { if ($k -notmatch '^[A-Za-z0-9:._\-/%?=~+]{1,300}$') { throw "bad job key: $k" } }
+    foreach ($k in $keys) { if ($k -notmatch '^[A-Za-z0-9][A-Za-z0-9:._\-/%?=~+]{0,299}$') { throw "bad job key: $k" } }
     $N = [Math]::Max($N, $keys.Count)
     $prompt = "/apply-batch $N --job " + ($keys -join ',')
     if ($Ats) { $prompt += " --ats $Ats" }
@@ -137,5 +138,12 @@ if (-not $KeepOpen) {
 & $ClaudePath $prompt --model sonnet --chrome --remote-control $rcName --permission-mode default --allowedTools ($Allowed -join ',')
 $code = $LASTEXITCODE
 $done = Join-Path $Repo "work\apply\session-$($env:JOBBOT_APPLY_SESSION).done"
-if (Test-Path $done) { Remove-Item $done -Force }   # closed by the watcher after the batch: nothing to show
-elseif ($code) { Write-Host "claude exited with code $code." -ForegroundColor Yellow; Read-Host 'Press Enter to close' }
+$doneMarker = Test-Path $done
+if ($doneMarker) { Remove-Item $done -Force }   # closed by the watcher after the batch: nothing to show
+elseif ($code -and -not $Phone) { Write-Host "claude exited with code $code." -ForegroundColor Yellow; Read-Host 'Press Enter to close' }
+# -Phone: the agent reads this exit code (done / failed). A session closed by the watcher after its done marker is a success.
+if ($Phone) {
+    if ($doneMarker) { exit 0 }
+    if ($code) { Write-Host "claude exited with code $code." -ForegroundColor Yellow; exit [int]$code }
+    exit 0
+}
