@@ -8,7 +8,6 @@ import { AppRoutes } from '../app/routes';
 import { Shell } from '../app/Shell';
 import { FakeApi, FakeAuth } from '../data/fake';
 import { OFFLINE_NOTE } from './queue';
-import { GO_NOTE } from './ApprovalDetail';
 import { openBlankTab, REVOKE_AFTER_MS, showPdf } from './documents';
 import { describeCommand, ResultNote } from './Activity';
 import { applyBlock, pickable, retailorable, tailorable } from './jobsView';
@@ -31,147 +30,26 @@ function mount(path: string, withShell = false) {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe('Approvals: submit', () => {
-  it('shows the form screenshot and summary, and Go needs the confirm dialog', async () => {
-    const data = mount('/approvals/1');
-    expect(await screen.findByText(/Northwind Labs: ML Engineer, Retrieval/)).toBeInTheDocument();
-    expect(await screen.findByRole('img', { name: /Screenshot of the filled application form/ })).toHaveAttribute('src', expect.stringMatching(/^data:image\/png/));
-    expect(screen.getByText(/CHECKS/)).toBeInTheDocument();
-    expect(screen.getByText(GO_NOTE)).toBeInTheDocument();
-    expect(screen.getByText(/expires in 1h/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Go' }));
-    const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/Submit the application to Northwind Labs: ML Engineer, Retrieval\?/)).toBeInTheDocument();
-    expect((await data.listApprovals()).find((a) => a.id === 1)!.status).toBe('pending'); // not sent by Go alone
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Yes, submit' }));
-    await waitFor(async () => expect((await data.listApprovals()).find((a) => a.id === 1)).toMatchObject({ status: 'answered', verdict: 'go' }));
-    expect(await screen.findByText(/Answered: Go/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Go' })).toBeNull(); // read-only now
-  });
-
-  it('Cancel in the dialog sends nothing', async () => {
-    const data = mount('/approvals/1');
-    await userEvent.click(await screen.findByRole('button', { name: 'Go' }));
-    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
-    expect((await data.listApprovals()).find((a) => a.id === 1)!.status).toBe('pending');
-  });
-
-  it('Fix sends "label: value" and needs both', async () => {
-    const data = mount('/approvals/1');
-    await screen.findByRole('button', { name: 'Go' });
-    const send = screen.getByRole('button', { name: 'Send fix' });
-    expect(send).toBeDisabled();
-    await userEvent.type(screen.getByLabelText('Field label'), 'Phone');
-    expect(send).toBeDisabled();
-    await userEvent.type(screen.getByLabelText('Correct value'), '555-0100');
-    await userEvent.click(send);
-    await waitFor(async () => expect((await data.listApprovals()).find((a) => a.id === 1)).toMatchObject({ verdict: 'fix', answer: 'Phone: 555-0100' }));
-    expect(await screen.findByText(/Your answer: Phone: 555-0100/)).toBeInTheDocument();
-  });
-
-  it('Skip sends the reason', async () => {
-    const data = mount('/approvals/1');
-    await userEvent.type(await screen.findByLabelText('Reason (optional)'), 'wrong team');
-    await userEvent.click(screen.getByRole('button', { name: 'Skip' }));
-    await waitFor(async () => expect((await data.listApprovals()).find((a) => a.id === 1)).toMatchObject({ verdict: 'skip', answer: 'wrong team' }));
-  });
-});
-
-describe('Approvals: question, confirm, expired', () => {
-  it('a question offers its options, sends the answer, or skips', async () => {
-    const data = mount('/approvals/2');
-    await screen.findByText(/Expected salary/);
-    expect(screen.queryByRole('img')).toBeNull(); // no screenshot for a question
-    const send = screen.getByRole('button', { name: 'Send' });
-    expect(send).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: '$150,000' }));
-    expect(screen.getByLabelText('Your answer')).toHaveValue('$150,000');
-    await userEvent.click(send);
-    await waitFor(async () => expect((await data.listApprovals()).find((a) => a.id === 2)).toMatchObject({ verdict: 'answer', answer: '$150,000' }));
-  });
-
-  it('a question can be skipped', async () => {
-    const data = mount('/approvals/2');
-    await userEvent.click(await screen.findByRole('button', { name: 'Skip' }));
-    await waitFor(async () => expect((await data.listApprovals()).find((a) => a.id === 2)!.verdict).toBe('skip'));
-  });
-
-  it('a confirm approval has Yes / No', async () => {
-    const data = mount('/inbox', true);
-    await screen.findByRole('list', { name: 'Approvals' });
-    const a = data.externalApproval({ job_key: 'x', kind: 'confirm', title: 'Tick the agreement box?', body: 'The form has an unticked agreement.' });
-    const link = await screen.findByRole('link', { name: /Tick the agreement box/ });
-    expect(link).toHaveAttribute('href', `/approvals/${a.id}`);
-  });
-
-  it('confirm: Yes and No answer it', async () => {
-    const data = new FakeApi();
-    const a = data.externalApproval({ job_key: 'x', kind: 'confirm', title: 'Tick it?' });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<Providers backend={{ data, auth: new FakeAuth({ signedIn: true }) }} client={client}>
-      <MemoryRouter initialEntries={[`/approvals/${a.id}`]}><AppRoutes /></MemoryRouter></Providers>);
-    await userEvent.click(await screen.findByRole('button', { name: 'No' }));
-    await waitFor(async () => expect((await data.listApprovals()).find((x) => x.id === a.id)!.verdict).toBe('no'));
-  });
-
-  it('an expired approval is read-only', async () => {
-    const data = new FakeApi();
-    const a = data.externalApproval({ job_key: 'x', kind: 'submit', title: 'Old one', expires_at: new Date(Date.now() - 1000).toISOString() });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<Providers backend={{ data, auth: new FakeAuth({ signedIn: true }) }} client={client}>
-      <MemoryRouter initialEntries={[`/approvals/${a.id}`]}><AppRoutes /></MemoryRouter></Providers>);
-    expect(await screen.findByText(/expired; the session moved on/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Go' })).toBeNull();
-  });
-
-  it('the detail page fetches the one approval by id (with its body), not the list', async () => {
-    const data = mount('/approvals/1');
-    expect(await screen.findByText(/CHECKS/)).toBeInTheDocument();
-    expect(data.calls.some((c) => c.method === 'getApproval')).toBe(true);
-    expect(data.calls.some((c) => c.method === 'listApprovals')).toBe(false);
-  });
-
-  it('list rows carry no body; an approval older than the newest 30 still opens', async () => {
-    const data = new FakeApi();
-    expect((await data.listApprovals()).every((a) => a.body === '')).toBe(true);
-    const old = data.externalApproval({ job_key: 'x', kind: 'confirm', title: 'Very old', body: 'old body', status: 'answered', verdict: 'yes' });
-    for (let i = 0; i < 31; i++) data.externalApproval({ job_key: 'y', kind: 'confirm', title: `newer ${i}` });
-    expect((await data.listApprovals()).map((a) => a.id)).not.toContain(old.id);
-    expect(await data.getApproval(old.id)).toMatchObject({ id: old.id, body: 'old body' });
-  });
-
-  it('a closed approval fetches its screenshot only after "Show screenshot"', async () => {
-    const data = new FakeApi();
-    const a = data.externalApproval({ job_key: 'x', kind: 'submit', title: 'Done one', has_screenshot: true, status: 'answered', verdict: 'go', answered_at: new Date().toISOString() });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<Providers backend={{ data, auth: new FakeAuth({ signedIn: true }) }} client={client}>
-      <MemoryRouter initialEntries={[`/approvals/${a.id}`]}><AppRoutes /></MemoryRouter></Providers>);
-    const show = await screen.findByRole('button', { name: 'Show screenshot' });
-    expect(data.calls.some((c) => c.method === 'approvalScreenshot')).toBe(false);
-    await userEvent.click(show);
-    await waitFor(() => expect(data.calls.some((c) => c.method === 'approvalScreenshot')).toBe(true));
-  });
-
-  it('an unknown approval says so', async () => {
-    mount('/approvals/999');
-    expect(await screen.findByText('Approval not found')).toBeInTheDocument();
-  });
-});
-
 describe('Inbox, Today and the badge', () => {
-  it('Inbox lists approvals before questions; Today shows the banner; the badge counts both', async () => {
+  it('Inbox shows Questions and Blocked jobs and points to the Claude app for submit approvals; the badge counts questions', async () => {
     mount('/inbox', true);
-    const approvals = await screen.findByRole('list', { name: 'Approvals' });
-    expect(within(approvals).getAllByRole('link')).toHaveLength(2);
+    expect(await screen.findByText('Submit approvals are answered in the Claude app.')).toBeInTheDocument();
     const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
-    expect(headings.indexOf('Approvals')).toBeLessThan(headings.indexOf('Questions'));
-    // 2 open questions + 2 pending approvals
-    await waitFor(() => expect(screen.getAllByLabelText('4 waiting for you').length).toBeGreaterThan(0));
+    expect(headings).toEqual(['Questions', 'Blocked jobs']);
+    expect(screen.queryByRole('list', { name: 'Approvals' })).toBeNull();
+    // 2 open questions
+    await waitFor(() => expect(screen.getAllByLabelText('2 waiting for you').length).toBeGreaterThan(0));
   });
 
-  it('Today: "N waiting for you" banner links to the Inbox', async () => {
+  it('Today has no approvals banner and the approvals route is gone', async () => {
     mount('/');
-    expect(await screen.findByRole('link', { name: '2 waiting for you' })).toHaveAttribute('href', '/inbox');
+    await screen.findByRole('list', { name: /Hot/ }).catch(() => undefined);
+    expect(screen.queryByRole('link', { name: /waiting for you/ })).toBeNull();
+  });
+
+  it('/approvals/:id is not a page any more', async () => {
+    mount('/approvals/1');
+    expect(await screen.findByText('Not found')).toBeInTheDocument();
   });
 });
 

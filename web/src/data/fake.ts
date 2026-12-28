@@ -1,4 +1,4 @@
-import { LEAN_FIELDS, toLean, type AgentStatus, type ApprovalRow, type AuthApi, type ChangeInfo, type CommandKind, type CommandRow, type DataApi,
+import { LEAN_FIELDS, toLean, type AgentStatus, type AuthApi, type ChangeInfo, type CommandKind, type CommandRow, type DataApi,
   type DocumentRow, type JobAction, type JobRow, type JobsQuery, type QuestionRow, type RunRow, type Section, type Table } from './api';
 import { ApiError } from './errors';
 import { makeSeed, sectionOf, type Seed } from './seed';
@@ -7,7 +7,6 @@ import { COMMANDS_LIMIT, isOnline } from './remote';
 
 const JOB_KEY_RE = /^[A-Za-z0-9:._\-/%?=~+]{1,300}$/;
 const MAX_QUEUED = 20;
-const VERDICTS: Record<ApprovalRow['kind'], string[]> = { submit: ['go', 'fix', 'skip'], question: ['answer', 'skip'], confirm: ['yes', 'no'] };
 
 // Same rules as jobbot/jobqueue.py and the SQL functions.
 const APPLY_FROM = ['ready', 'manual', 'rated', 'new', 'needs_human'];
@@ -34,8 +33,6 @@ export class FakeApi implements DataApi {
   private questions: QuestionRow[];
   private runs: RunRow[];
   private descriptions: Record<number, string>;
-  private approvals: ApprovalRow[];
-  private screenshots: Record<number, string>;
   private commands: CommandRow[];
   private agent: AgentStatus;
   private documents: DocumentRow[];
@@ -54,8 +51,6 @@ export class FakeApi implements DataApi {
     this.questions = seed.questions.map((q) => ({ ...q }));
     this.runs = seed.runs.map((r) => ({ ...r }));
     this.descriptions = { ...seed.descriptions };
-    this.approvals = seed.approvals.map((a) => ({ ...a, options: [...a.options] }));
-    this.screenshots = { ...seed.screenshots };
     this.commands = seed.commands.map((c) => ({ ...c, payload: { ...c.payload } }));
     this.agent = { ...seed.agent, running: seed.agent.running.map((r) => ({ ...r })) };
     this.documents = seed.documents.map((d) => ({ ...d }));
@@ -207,7 +202,7 @@ export class FakeApi implements DataApi {
     return [...this.runs].sort((a, b) => b.run_at.localeCompare(a.run_at)).slice(0, limit).map((r) => ({ ...r }));
   }
 
-  // ── laptop agent: queue, approvals, documents (same rules as the SQL functions) ─────────────────────────────────
+  // ── laptop agent: queue and documents (same rules as the SQL functions) ─────────────────────────────────
 
   /** Test hook: the laptop goes offline / comes back (the heartbeat stops / resumes). */
   setAgentOnline(online: boolean) {
@@ -219,17 +214,6 @@ export class FakeApi implements DataApi {
     const c = this.commands.find((x) => x.id === id)!;
     Object.assign(c, patch);
     this.emit('commands', { event: 'UPDATE', row: { ...c } });
-  }
-
-  /** Test hook: the applier asks something (a new approval row). */
-  externalApproval(a: Partial<ApprovalRow> & { job_key: string; kind: ApprovalRow['kind']; title: string }): ApprovalRow {
-    const now = Date.now();
-    const row: ApprovalRow = { id: Math.max(0, ...this.approvals.map((x) => x.id)) + 1, command_id: null, body: '', options: [],
-      has_screenshot: false, status: 'pending', verdict: null, answer: '', answered_at: null,
-      created_at: new Date(now).toISOString(), expires_at: new Date(now + 2 * 3_600_000).toISOString(), ...a };
-    this.approvals.push(row);
-    this.emit('approvals', { event: 'INSERT', row: { ...row } });
-    return { ...row };
   }
 
   async queueCommand(kind: CommandKind, payload: Record<string, unknown>): Promise<CommandRow> {
@@ -285,52 +269,6 @@ export class FakeApi implements DataApi {
     await this.tick();
     const online = isOnline(this.agent.last_seen_at);
     return this.rec('agentStatus', { ...this.agent, online, running: this.agent.running.map((r) => ({ ...r })) });
-  }
-
-  async listApprovals(opts: { pendingOnly?: boolean } = {}): Promise<ApprovalRow[]> {
-    await this.tick();
-    this.expireDue();
-    return this.rec('listApprovals', this.approvals.filter((a) => !opts.pendingOnly || a.status === 'pending')
-      .sort((a, b) => b.id - a.id).slice(0, COMMANDS_LIMIT).map((a) => ({ ...a, body: '', options: [...a.options] })));
-  }
-
-  async getApproval(id: number): Promise<ApprovalRow | null> {
-    await this.tick();
-    this.expireDue();
-    const a = this.approvals.find((x) => x.id === id);
-    return this.rec('getApproval', a ? { ...a, options: [...a.options] } : null);
-  }
-
-  async approvalScreenshot(id: number): Promise<string | null> {
-    await this.tick();
-    if (!this.approvals.some((a) => a.id === id)) return null;
-    return this.rec('approvalScreenshot', this.screenshots[id] ?? null);
-  }
-
-  async answerApproval(id: number, verdict: string, answer = ''): Promise<ApprovalRow> {
-    await this.tick();
-    this.consumeFailure();
-    const a = this.approvals.find((x) => x.id === id);
-    if (!a) throw new ApiError(`approval ${id} not found`, 'P0002');
-    this.expireDue();
-    if (a.status !== 'pending') throw new ApiError(`approval is ${a.status}`, '55000');
-    if (!VERDICTS[a.kind].includes(verdict)) throw new ApiError(`verdict ${verdict} is not allowed for a ${a.kind} approval`, '22023');
-    const text = answer.trim();
-    if ((verdict === 'fix' || verdict === 'answer') && !text) throw new ApiError('answer is empty', '22023');
-    if (text.length > 2000) throw new ApiError('answer is longer than 2000 characters', '22023');
-    Object.assign(a, { status: 'answered', verdict, answer: text, answered_at: new Date().toISOString() });
-    this.emit('approvals', { event: 'UPDATE', row: { ...a } });
-    return this.rec('answerApproval', { ...a, options: [...a.options] });
-  }
-
-  /** Past `expires_at` a pending approval becomes expired (the SQL function does this when it is asked). */
-  private expireDue() {
-    for (const a of this.approvals) {
-      if (a.status === 'pending' && Date.parse(a.expires_at) <= Date.now()) {
-        a.status = 'expired';
-        this.emit('approvals', { event: 'UPDATE', row: { ...a } });
-      }
-    }
   }
 
   async listDocuments(jobKey: string): Promise<DocumentRow[]> {

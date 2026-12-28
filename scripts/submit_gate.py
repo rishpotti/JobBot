@@ -10,11 +10,8 @@ terminal and in the Remote Control app) and the click runs only if the user allo
 - Calls from a subagent (the input has agent_id): no decision; the applier's own guard (applier_guard) rules them.
 - Main session, browser tool: "ask" when it is exactly the armed click (used once, 15 minutes), otherwise "deny"
   (the supervisor never reads or drives pages).
-- Phone mode (JOBBOT_APPROVAL_CHANNEL=app, nobody at the laptop): the armed click must carry an `approval_id`, and the
-  click is allowed only if the database confirms, atomically and once, a "go" the user answered in the web app for this
-  job (remote.consume_go); otherwise "deny". No prompt, no chat go: the approval row is the user's go.
-Fails closed: any error denies. Standard library only on the normal path (the database code is imported lazily, only
-for a phone-mode click), so it starts fast.
+Fails closed: any error denies. Standard library only, so it starts fast. (A session driven from the Claude app over
+Remote Control answers the same prompt there.)
 """
 from __future__ import annotations
 
@@ -25,7 +22,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scripts.guard_helpers import approval_channel, take_armed  # noqa: E402
+from scripts.guard_helpers import take_armed  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 CHROME = "mcp__claude-in-chrome__"
@@ -47,36 +44,11 @@ def decide(event: dict, work: Path) -> tuple[str | None, str]:
     armed = take_armed(work, action, tab, ref)
     if armed is None:
         return "deny", "no armed click matches; run apply_tools approve KEY --submit after the user's go"
-    if approval_channel() == "app":
-        return _phone_decision(armed)
     what = f"{armed.get('company') or armed.get('job_key')}: {armed.get('title', '')}".strip(": ")
     if armed.get("probe"):
         return "ask", ("TEST (dry run, harmless hover, nothing is submitted): allow it to confirm prompts reach you. "
                        f"{what}")
     return "ask", f"Submit the application to {what}? Allow only if you said go for this job."
-
-
-def _consume_go(approval_id: int, job_key: str) -> bool:
-    from jobbot import config
-    from jobbot.store import remote  # lazy: psycopg is only needed for a phone-mode click
-
-    config.load_env()
-    return bool(remote.consume_go(approval_id, job_key))
-
-
-def _phone_decision(armed: dict) -> tuple[str, str]:
-    """Phone mode: allow only a click whose approval the database confirms as the user's web-answered go."""
-    aid = armed.get("approval_id")
-    key = str(armed.get("job_key") or "")
-    if armed.get("probe") or isinstance(aid, bool) or not isinstance(aid, int) or aid <= 0 or not key:
-        return "deny", "phone mode: the click needs the user's in-app go (approve KEY --submit --approval ID)"
-    try:
-        ok = _consume_go(aid, key)
-    except Exception as e:  # noqa: BLE001 - fail closed: no database, no go
-        return "deny", f"phone mode: the approval could not be verified ({type(e).__name__})"
-    if ok:
-        return "allow", f"the user approved this Submit in the app (approval {aid})"
-    return "deny", f"phone mode: approval {aid} is not an unused go from the app for this job"
 
 
 def main() -> int:

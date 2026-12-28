@@ -487,6 +487,6 @@ def test_page_txt_is_the_only_extra_write(work):
     "python -m scripts.apply_tools check acme_1 && python -m scripts.approvals ask x",
 ])
 @pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
-def test_subagent_cannot_call_the_approvals_cli(work, c, tool):
-    allow, reason = g.decide({"tool_name": tool, "agent_id": "a1", "tool_input": {"command": c}}, work)
-    assert allow is False and "approvals" in reason
+def test_subagent_cannot_call_the_removed_approvals_cli(work, c, tool):
+    allow, _ = g.decide({"tool_name": tool, "agent_id": "a1", "tool_input": {"command": c}}, work)
+    assert allow is False

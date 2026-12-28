@@ -105,27 +105,6 @@ export interface AgentsRow {
   info: Json;
 }
 
-export interface ApprovalsRow {
-  id: number;
-  user_id: string;
-  command_id: number | null;
-  job_key: string;
-  kind: string;
-  title: string;
-  body: string;
-  options: Json;
-  has_screenshot: boolean;
-  status: string;
-  verdict: string | null;
-  answer: string;
-  answered_at: string | null;
-  answered_by: string;
-  consumed_at: string | null;
-  voided_at: string | null;
-  created_at: string;
-  expires_at: string;
-}
-
 export interface DocumentsRow {
   id: number;
   user_id: string;
@@ -144,9 +123,7 @@ export interface PostingDescription {
 }
 
 export interface Functions {
-  answer_approval: { Args: { p_id: number; p_verdict: string; p_answer: string }; Returns: ApprovalsRow };
   answer_question: { Args: { p_id: number; p_answer: string }; Returns: QuestionsRow };
-  approval_screenshot: { Args: { p_id: number }; Returns: string | null };
   back_to_ready: { Args: { p_job_key: string }; Returns: string };
   cancel_command: { Args: { p_id: number }; Returns: CommandsRow };
   document_content: { Args: { p_id: number }; Returns: string | null };

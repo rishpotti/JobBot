@@ -149,3 +149,18 @@ def test_launcher_closes_window_and_skill_marks_done():
     skill = (ROOT / ".claude" / "skills" / "apply-batch" / "SKILL.md").read_text(encoding="utf-8")
     assert "apply_tools session-done" in skill
     assert (ROOT / "scripts" / "apply_session_watch.ps1").is_file()
+
+
+def test_arm_submit_has_no_in_app_approval_option():
+    ns = at.build_parser().parse_args(["approve", KEY, "--submit"])
+    assert not hasattr(ns, "approval")
+    with pytest.raises(SystemExit):
+        at.build_parser().parse_args(["approve", KEY, "--submit", "--approval", "3"])
+
+
+def test_gate_stays_standard_library():
+    code = ("import sys; import scripts.submit_gate; "
+            "bad = [m for m in ('psycopg', 'jobbot.store.remote') if m in sys.modules]; "
+            "sys.exit(1 if bad else 0)")
+    r = subprocess.run([sys.executable, "-c", code], cwd=str(ROOT), capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr

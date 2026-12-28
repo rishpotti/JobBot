@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ApiError } from './errors';
 import { FakeApi } from './fake';
-import { makeSeed } from './seed';
 
 const code = async (p: Promise<unknown>) => p.then(() => 'ok', (e: ApiError) => e.code);
 
@@ -51,42 +50,7 @@ describe('FakeApi: queue', () => {
   });
 });
 
-describe('FakeApi: approvals and documents', () => {
-  it('lists pending approvals without bytes; the screenshot is separate', async () => {
-    const api = new FakeApi();
-    const all = await api.listApprovals();
-    expect(all.map((a) => a.kind).sort()).toEqual(['question', 'submit']);
-    expect(JSON.stringify(all)).not.toContain('data:image');
-    const submit = all.find((a) => a.kind === 'submit')!;
-    expect(submit.has_screenshot).toBe(true);
-    expect(await api.approvalScreenshot(submit.id)).toMatch(/^data:image\/png;base64,/);
-    expect(await api.approvalScreenshot(all.find((a) => a.kind === 'question')!.id)).toBeNull();
-  });
-
-  it('answers by kind: verdict allow-list, fix/answer need text, one answer only', async () => {
-    const api = new FakeApi();
-    const [submit, question] = [(await api.listApprovals()).find((a) => a.kind === 'submit')!, (await api.listApprovals()).find((a) => a.kind === 'question')!];
-    expect(await code(api.answerApproval(submit.id, 'yes'))).toBe('22023');
-    expect(await code(api.answerApproval(submit.id, 'fix', '  '))).toBe('22023');
-    expect(await code(api.answerApproval(question.id, 'go'))).toBe('22023');
-    expect(await code(api.answerApproval(question.id, 'answer', ''))).toBe('22023');
-    const done = await api.answerApproval(submit.id, 'go');
-    expect(done).toMatchObject({ status: 'answered', verdict: 'go' });
-    expect(done.answered_at).toBeTruthy();
-    expect(await code(api.answerApproval(submit.id, 'go'))).toBe('55000');
-    expect((await api.listApprovals({ pendingOnly: true })).map((a) => a.id)).toEqual([question.id]);
-    expect((await api.answerApproval(question.id, 'answer', ' $150,000 ')).answer).toBe('$150,000');
-    expect(await code(api.answerApproval(404, 'go'))).toBe('P0002');
-  });
-
-  it('an approval past its expiry becomes expired and cannot be answered', async () => {
-    const seed = makeSeed();
-    seed.approvals[0]!.expires_at = new Date(Date.now() - 1000).toISOString();
-    const api = new FakeApi({ seed });
-    expect(await code(api.answerApproval(seed.approvals[0]!.id, 'go'))).toBe('55000');
-    expect((await api.listApprovals()).find((a) => a.id === seed.approvals[0]!.id)!.status).toBe('expired');
-  });
-
+describe('FakeApi: documents', () => {
   it('lists a job\'s documents (no content) and returns base64 on demand', async () => {
     const api = new FakeApi();
     const [job] = await api.listJobs({ sections: ['hot'] });

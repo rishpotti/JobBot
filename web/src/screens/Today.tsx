@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { INPUT } from '../auth/AuthLayout';
-import { useApprovals, useJobCounts, useJobs, useQuestions } from '../data/queries';
+import { useJobCounts, useJobs, useQuestions } from '../data/queries';
 import { Button, Card, Checkbox, EmptyState } from '../ui';
 import { SECTION_CHIPS, sortJobs } from './jobsView';
 import { DrawerHost, JobList, Loaded, Page, useDrawerParam } from './parts';
@@ -15,7 +15,6 @@ export function Today() {
   const q = useJobs({ sections: ['hot', 'top_fit', 'needs'] });
   const counts = useJobCounts();
   const open = useQuestions({ openOnly: true });
-  const approvals = useApprovals({ pendingOnly: true }).data ?? [];
   const drawer = useDrawerParam();
   const live = useMemo(() => (q.data ?? []).filter((j) => !j.archived), [q.data]);
   const lists = useMemo(() => ({
@@ -31,14 +30,6 @@ export function Today() {
 
   return (
     <Page title="Today">
-      {approvals.length > 0 && (
-        <div role="status" className="rounded-lg border border-hot bg-card p-3">
-          <Link to={approvals.length === 1 ? `/approvals/${approvals[0]!.id}` : '/inbox'} className="font-semibold">
-            {approvals.length} waiting for you
-          </Link>
-          <p className="text-mut">{approvals[0]!.title}{approvals.length > 1 ? ` and ${approvals.length - 1} more` : ''}</p>
-        </div>
-      )}
       <QuickActions />
       <Loaded q={q}>{() => (
         <>

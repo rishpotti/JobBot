@@ -1,8 +1,7 @@
 """The phone-control queue as seen from the laptop agent (migration 20261228000200_agent.sql): commands, the agent's
-heartbeat row, in-app approvals, and resume/cover-letter documents. Postgres only, as the `jobbot_agent` role through
+heartbeat row, and resume/cover-letter documents. Postgres only, as the `jobbot_agent` role through
 `jobbot.store.pg` (JOBBOT_PG_DSN); the owner comes from the role's link, never from this code. Plain dicts out, all
-times ISO-8601 UTC strings. The agent role cannot answer an approval: the only thing it can do with an answer is
-consume a "go" the user gave in the web app (`consume_go`).
+times ISO-8601 UTC strings.
 """
 
 from __future__ import annotations
@@ -17,7 +16,6 @@ from psycopg.types.json import Jsonb
 from jobbot.store import pg
 from jobbot.store._common import iso
 
-MAX_SCREENSHOT = 1_572_864
 MAX_DOCUMENT = 2_097_152
 DOC_KINDS = ("resume", "cover_letter")
 FINISHED = ("done", "failed", "cancelled", "expired")
@@ -81,65 +79,6 @@ def owned_job_keys(keys: list[str]) -> set[str]:
     rows = _run("select p.job_key from public.user_jobs u join public.postings p on p.id = u.posting_id "
                 "where p.job_key = any(%s) and u.archived_at is null", (list(keys),))
     return {r["job_key"] for r in rows}
-
-
-def create_approval(job_key: str, kind: str, title: str, body: str = "", *, options: list[str] | None = None,
-                    command_id: int | None = None, screenshot: bytes | None = None, mime: str = "image/png",
-                    expires_minutes: int = 120) -> int:
-    if screenshot is not None and len(screenshot) > MAX_SCREENSHOT:
-        raise ValueError(f"screenshot is larger than {MAX_SCREENSHOT} bytes")
-    # housekeeping: a pending approval past its time can never be answered, so close it (the web function cannot)
-    _run("update public.approvals set status = 'expired' where status = 'pending' and expires_at <= now()")
-    sql = ("insert into public.approvals (command_id, job_key, kind, title, body, options, has_screenshot, "
-           "expires_at) values (%s, %s, %s, %s, %s, %s, %s, now() + make_interval(mins => %s))")
-    params = (command_id, job_key, kind, title[:300], body[:20000], Jsonb(list(options or [])),
-              screenshot is not None, expires_minutes)
-    if screenshot is None:
-        return _run(sql + " returning id", params)[0]["id"]
-    rows = _run("with a as (" + sql + " returning id), m as (insert into public.approval_media "
-                "(approval_id, screenshot, mime) select id, %s, %s from a) select id from a",
-                (*params, screenshot, mime))
-    return rows[0]["id"]
-
-
-def get_approval(approval_id: int) -> dict:
-    rows = _run("select * from public.approvals where id = %s", (approval_id,))
-    if not rows:
-        raise LookupError(f"approval {approval_id} not found")
-    return _clean(rows[0])
-
-
-def approval_status(approval_id: int) -> dict:
-    """The lean row `approvals wait` polls (no body): status, verdict, answer, answered_by, consumed_at, expires_at,
-    job_key, kind."""
-    rows = _run("select status, verdict, answer, answered_by, consumed_at, expires_at, job_key, kind "
-                "from public.approvals where id = %s", (approval_id,))
-    if not rows:
-        raise LookupError(f"approval {approval_id} not found")
-    return _clean(rows[0])
-
-
-def consume_go(approval_id: int, job_key: str, max_age_s: int = 900) -> bool:
-    """True exactly once per submit go the user gave in the web app for this job within max_age_s (15 min), unless
-    the session voided it (close_approvals)."""
-    rows = _run("update public.approvals set consumed_at = now() where id = %s and job_key = %s and kind = 'submit' "
-                "and status = 'answered' and verdict = 'go' and answered_by = 'web' and consumed_at is null "
-                "and voided_at is null "
-                "and answered_at >= now() - make_interval(secs => %s) returning id",
-                (approval_id, job_key, max_age_s))
-    return bool(rows)
-
-
-def close_approvals(command_id: int, status: str = "cancelled") -> int:
-    if status not in ("cancelled", "expired"):
-        raise ValueError("status must be cancelled or expired")
-    # Session end: pending approvals -> cancelled/expired, and answered-but-unconsumed ones are voided so a go that
-    # was never used cannot be used by a later session. Returns the number of pending approvals closed.
-    rows = _run("update public.approvals set status = %s where command_id = %s and status = 'pending' returning id",
-                (status, command_id))
-    _run("update public.approvals set voided_at = now() where command_id = %s and status = 'answered' "
-         "and consumed_at is null and voided_at is null", (command_id,))
-    return len(rows)
 
 
 def upsert_document(job_key: str, kind: str, path: Path) -> bool:

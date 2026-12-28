@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { toLean, type AgentStatus, type ApprovalRow, type CommandKind, type CommandRow, type DataApi, type JobAction, type JobRow, type JobsQuery,
+import { toLean, type AgentStatus, type CommandKind, type CommandRow, type DataApi, type JobAction, type JobRow, type JobsQuery,
   type QuestionRow, type Section } from './api';
 import { useBackend } from './backend';
-import { COMMANDS_LIMIT, isOnline, toApproval, toCommand } from './remote';
+import { COMMANDS_LIMIT, isOnline, toCommand } from './remote';
 
 const MIN = 60_000;
 /** Realtime events are collected for this long, then the changed rows are fetched in one request. */
@@ -33,11 +33,6 @@ export const keys = {
   runs: ['runs'] as const,
   runsList: (limit?: number) => ['runs', { limit: limit ?? 50 }] as const,
   commands: ['commands'] as const,
-  approvals: ['approvals'] as const,
-  approvalsList: (pendingOnly?: boolean) => ['approvals', { pendingOnly: !!pendingOnly }] as const,
-  approval: (id: number) => ['approval-one', id] as const,
-  approvalAny: ['approval-one'] as const,
-  screenshot: (id: number) => ['approval-screenshot', id] as const,
   agent: ['agent'] as const,
   documents: (jobKey: string) => ['documents', jobKey] as const,
 };
@@ -89,23 +84,12 @@ export function useRuns(limit?: number) {
   return useQuery({ queryKey: keys.runsList(limit), queryFn: () => data.listRuns(limit) });
 }
 
-// ── phase 3b: commands, approvals, agent, documents ───────────────────────────────────────────────────────────────
+// ── phase 3b: commands, agent, documents ───────────────────────────────────────────────────────────────
 
 /** Small rows that change only through Realtime and our own actions: no refetch on focus. */
 export function useCommands() {
   const { data } = useBackend();
   return useQuery({ queryKey: keys.commands, queryFn: () => data.listCommands(COMMANDS_LIMIT), ...LIST_OPTS });
-}
-
-export function useApprovals(opts: { pendingOnly?: boolean } = {}) {
-  const { data } = useBackend();
-  return useQuery({ queryKey: keys.approvalsList(opts.pendingOnly), queryFn: () => data.listApprovals(opts), ...LIST_OPTS });
-}
-
-/** One approval with its body (the detail page; lists carry no body). Any age works, unlike the newest-30 list. */
-export function useApproval(id: number) {
-  const { data } = useBackend();
-  return useQuery({ queryKey: keys.approval(id), queryFn: () => data.getApproval(id), enabled: Number.isFinite(id), ...LIST_OPTS });
 }
 
 export const AGENT_POLL_MS = 30_000;
@@ -121,12 +105,6 @@ export function useAgent() {
     select: (a: AgentStatus): AgentStatus => ({ ...a, online: isOnline(a.last_seen_at, now) }),
   });
 }
-/** The "filled form" screenshot (a data URL, up to 1.5 MB): fetched once per approval, kept a few minutes. */
-export function useApprovalScreenshot(id: number, enabled: boolean) {
-  const { data } = useBackend();
-  return useQuery({ queryKey: keys.screenshot(id), queryFn: () => data.approvalScreenshot(id), enabled, staleTime: Infinity, gcTime: 5 * MIN });
-}
-
 export function useDocuments(jobKey: string | null) {
   const { data } = useBackend();
   return useQuery({ queryKey: keys.documents(jobKey ?? ''), queryFn: () => data.listDocuments(jobKey as string), enabled: !!jobKey, staleTime: 5 * MIN, refetchOnWindowFocus: false });
@@ -148,18 +126,6 @@ export function patchCommand(qc: QueryClient, row: CommandRow) {
   qc.setQueryData<CommandRow[]>(keys.commands, (list) => list && [...list.filter((c) => c.id !== row.id), row].sort(byIdDesc).slice(0, COMMANDS_LIMIT));
 }
 
-/** Insert or replace one approval in every cached list it belongs to (the pending list drops it once answered). */
-export function patchApproval(qc: QueryClient, row: ApprovalRow) {
-  for (const [key, list] of qc.getQueriesData<ApprovalRow[]>({ queryKey: keys.approvals })) {
-    if (!list) continue;
-    const pendingOnly = (key[1] as { pendingOnly?: boolean } | undefined)?.pendingOnly;
-    const rest = list.filter((a) => a.id !== row.id);
-    qc.setQueryData(key, pendingOnly && row.status !== 'pending' ? rest : [...rest, { ...row, body: '' }].sort(byIdDesc).slice(0, COMMANDS_LIMIT));
-  }
-  // The detail page's one-row cache keeps the body: a row without one (a lean list row) must not erase it.
-  qc.setQueryData<ApprovalRow | null>(keys.approval(row.id), (prev) => (prev === undefined ? undefined : { ...row, body: row.body || prev?.body || '' }));
-}
-
 /** Queue a command: the row goes into the cache at once; the caller shows the toast (see useQueue). */
 export function useQueueCommand() {
   const { data } = useBackend();
@@ -176,18 +142,6 @@ export function useCancelCommand() {
   return useMutation({
     mutationFn: (id: number) => data.cancelCommand(id),
     onSuccess: (row) => patchCommand(qc, row),
-  });
-}
-
-/** Answer an approval; the cached row flips to answered from the function's returned row (no list refetch). */
-export function useAnswerApproval() {
-  const { data } = useBackend();
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, verdict, answer }: { id: number; verdict: string; answer?: string }) => data.answerApproval(id, verdict, answer),
-    onSuccess: (row) => patchApproval(qc, row),
-    // A refusal usually means it expired or was answered elsewhere: reload the (small) lists to show the truth.
-    onError: () => void qc.invalidateQueries({ queryKey: keys.approvals }),
   });
 }
 
@@ -400,8 +354,6 @@ export function useRealtimeSync() {
       void qc.invalidateQueries({ queryKey: keys.questions });
       void qc.invalidateQueries({ queryKey: keys.runs });
       void qc.invalidateQueries({ queryKey: keys.commands });
-      void qc.invalidateQueries({ queryKey: keys.approvals });
-      void qc.invalidateQueries({ queryKey: keys.approvalAny });
       void qc.invalidateQueries({ queryKey: keys.agent });
       countsSoon(qc, 0);
     };
@@ -421,18 +373,16 @@ export function useRealtimeSync() {
         if (!jobsTimer) jobsTimer = setTimeout(() => void flush(), REALTIME_DEBOUNCE_MS);
         return;
       }
-      if (table === 'commands' || table === 'approvals') {
+      if (table === 'commands') {
         // Small rows carried in the payload: patch the cache, no request.
         const row = info?.row;
-        if (!row) { void qc.invalidateQueries({ queryKey: table === 'commands' ? keys.commands : keys.approvals }); return; }
+        if (!row) { void qc.invalidateQueries({ queryKey: keys.commands }); return; }
         if (info.event === 'DELETE') {
           const id = Number(row.id);
-          if (table === 'commands') qc.setQueryData<CommandRow[]>(keys.commands, (l) => l?.filter((c) => c.id !== id));
-          else if (table === 'approvals') for (const [k, l] of qc.getQueriesData<ApprovalRow[]>({ queryKey: keys.approvals })) if (l) qc.setQueryData(k, l.filter((a) => a.id !== id));
+          qc.setQueryData<CommandRow[]>(keys.commands, (l) => l?.filter((c) => c.id !== id));
           return;
         }
-        if (table === 'commands') patchCommand(qc, toCommand(row));
-        else patchApproval(qc, toApproval(row));
+        patchCommand(qc, toCommand(row));
         return;
       }
       if (small.has(table)) return;

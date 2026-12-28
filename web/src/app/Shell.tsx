@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { SignOutButton } from '../auth/AuthLayout';
 import { useAuth } from '../auth/AuthProvider';
-import { useApprovals, useQuestions, useRealtimeSync } from '../data/queries';
+import { useQuestions, useRealtimeSync } from '../data/queries';
 import { Button, cn, Count, Dialog } from '../ui';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NAV } from './nav';
@@ -15,11 +15,10 @@ export function Shell() {
   const online = useOnline();
   const [account, setAccount] = useState(false);
   const open = useQuestions({ openOnly: true });
-  const pendingApprovals = useApprovals({ pendingOnly: true });
   useRealtimeSync();
   const email = state.status === 'ready' ? state.session?.email ?? '' : '';
-  // Inbox badge = open questions + approvals waiting for a go.
-  const inbox = (open.data?.length ?? 0) + (pendingApprovals.data?.length ?? 0);
+  // Inbox badge = open questions.
+  const inbox = open.data?.length ?? 0;
 
   return (
     <div className="flex h-full flex-col">
