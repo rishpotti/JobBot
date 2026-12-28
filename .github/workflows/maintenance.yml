@@ -1,0 +1,63 @@
+name: Maintenance
+
+# Jobs maintenance in the cloud (phase 3c): posting-text backfill, link resolving, reprioritize, archive.
+# Runs only once the repository variable JOBBOT_CLOUD_STORE is 'pg'. It takes the database lease `jobs-writer`, so it
+# never overlaps the laptop's rating runs (a busy lease skips the run). Only the Postgres connection is needed: the
+# steps read a lean view of Jobs (no descriptions) and never touch the Google Sheet.
+
+on:
+  schedule:
+    - cron: '40 10,14,18,22 * * *'
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Steps, comma separated (backfill,links,reprioritize,archive)'
+        default: 'backfill,links,reprioritize,archive'
+
+concurrency:
+  group: jobbot-writer
+  cancel-in-progress: false
+
+jobs:
+  maintenance:
+    if: ${{ vars.JOBBOT_CLOUD_STORE == 'pg' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      # retry counters and the board cache (public data only) survive between runs, so failed rows are not
+      # retried on every run
+      - uses: actions/cache@v4
+        with:
+          path: |
+            work/backfill_state.json
+            work/link_resolve_state.json
+            work/board_cache.json
+          key: maintenance-state-${{ github.run_id }}
+          restore-keys: maintenance-state-
+      - name: Pick steps
+        id: steps
+        env:
+          INPUT_ONLY: ${{ github.event.inputs.only }}
+        run: |
+          ONLY="${INPUT_ONLY:-backfill,links,reprioritize,archive}"
+          case "$ONLY" in
+            *[!a-z,]*) echo "ERROR: --only takes backfill,links,reprioritize,archive" >&2; exit 2 ;;
+          esac
+          echo "only=$ONLY" >> "$GITHUB_OUTPUT"
+      - name: Run maintenance
+        env:
+          JOBBOT_STORE_JOBS:    pg
+          JOBBOT_STORE_RUNS:    pg
+          JOBBOT_PG_DSN:        ${{ secrets.JOBBOT_SCRAPER_PG_DSN }}
+          JOBBOT_PG_CACHE_DIR:  ""
+          PYTHONUNBUFFERED:     "1"
+          ONLY:                 ${{ steps.steps.outputs.only }}
+        run: python -m scripts.maintenance --only "$ONLY"

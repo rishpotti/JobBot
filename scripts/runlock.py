@@ -1,6 +1,8 @@
 """The one-run-at-a-time lock shared by run_rating.ps1, run_contacts.ps1 and the dashboard (work/rating.lock).
 
     python -m scripts.runlock status [--dry-run]
+    python -m scripts.runlock lease-take [--holder H] [--minutes N]     # exit 0 held / not needed, 11 busy
+    python -m scripts.runlock lease-release [--holder H]
 
 The lock file holds `PID|StartFileTimeUtc` (the holder's process id and its start time as a Windows FILETIME). It is
 live only when a process with that PID exists AND started at that time, so a killed run (which never reaches its
@@ -10,12 +12,19 @@ live only when a process with that PID exists AND started at that time, so a kil
 from __future__ import annotations
 
 import os
+import socket
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK_FILE = ROOT / "work" / "rating.lock"
 START_TOLERANCE = 20_000_000  # 2 seconds in FILETIME ticks (100 ns)
+
+# Phase 3c: with the Jobs backend in Postgres, the rating lock is paired with a database lease so that GitHub Actions
+# maintenance (scripts.maintenance) and the laptop never write Jobs at the same time. Sheet backend: no lease at all.
+LEASE_NAME = "jobs-writer"
+LEASE_MINUTES = 240          # the laptop: the longest a scheduled run may last (Task Scheduler limit 4 h)
+LEASE_BUSY_EXIT = 11
 
 
 def process_start(pid: int) -> int | None:
@@ -78,13 +87,88 @@ def lock_is_live(path: Path | None = None) -> bool:
     return start is None or abs(actual - start) <= START_TOLERANCE
 
 
+def lease_enabled() -> bool:
+    """True when the Jobs backend is Postgres (the only backend with a shared lease)."""
+    from jobbot.store.jobs_schema import jobs_backend
+
+    try:
+        return jobs_backend() == "pg"
+    except ValueError:
+        return False
+
+
+def laptop_holder(pid: int | None = None) -> str:
+    return f"laptop:{socket.gethostname()}:{pid if pid is not None else os.getpid()}"
+
+
+def take_lease(holder: str, minutes: int = LEASE_MINUTES, name: str = LEASE_NAME, run=None) -> bool:
+    """True when `holder` now holds the lease (free, expired or already its own: then it is extended). `run` is the
+    SQL runner (tests); default the Postgres store's."""
+    if run is None:
+        from jobbot.store import pg
+
+        run = pg._run
+    rows = run("select jobbot_private.take_lease(%s, %s, %s) as ok", (name, holder, int(minutes)))
+    return bool(rows and rows[0]["ok"])
+
+
+def release_lease(holder: str, name: str = LEASE_NAME, run=None) -> None:
+    """Releases the lease when `holder` holds it; never raises (a lease that is not released expires on its own)."""
+    if run is None:
+        from jobbot.store import pg
+
+        run = pg._run
+    try:
+        run("select jobbot_private.release_lease(%s, %s)", (name, holder))
+    except Exception as exc:  # noqa: BLE001
+        print(f"warning: could not release lease {name}: {type(exc).__name__}", file=sys.stderr)
+
+
+def _lease_cli(cmd: str, argv: list[str]) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(prog=f"runlock {cmd}")
+    ap.add_argument("--holder", default="", help="default laptop:<host>:<this pid>; run_rating.ps1 passes its own pid")
+    ap.add_argument("--minutes", type=int, default=LEASE_MINUTES)
+    ap.add_argument("--dry-run", action="store_true", help="report only; touch nothing")
+    args = ap.parse_args(argv)
+    holder = args.holder or laptop_holder()
+    if not lease_enabled():
+        print("lease not needed (Jobs backend is not Postgres)")
+        return 0
+    from jobbot import config
+
+    config.load_env()
+    if args.dry_run:
+        print(f"would {cmd} {LEASE_NAME} as {holder}")
+        return 0
+    if cmd == "lease-release":
+        release_lease(holder)
+        print(f"released {LEASE_NAME}")
+        return 0
+    try:
+        got = take_lease(holder, args.minutes)
+    except Exception as exc:  # noqa: BLE001 - a database outage must not stop the laptop's runs
+        print(f"warning: lease unavailable ({type(exc).__name__}); continuing without it")
+        return 0
+    if not got:
+        print(f"busy: {LEASE_NAME} is held by Actions maintenance or another writer")
+        return LEASE_BUSY_EXIT
+    print(f"took {LEASE_NAME} as {holder}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     from jobbot.config import utf8_stdio
 
     utf8_stdio()
-    cmd = (argv if argv is not None else sys.argv[1:])[:1]
+    argv = list(argv if argv is not None else sys.argv[1:])
+    cmd = argv[:1]
+    if cmd in (["lease-take"], ["lease-release"]):
+        return _lease_cli(cmd[0], argv[1:])
     if cmd != ["status"]:
-        print("usage: python -m scripts.runlock status [--dry-run]", file=sys.stderr)
+        print("usage: python -m scripts.runlock status|lease-take|lease-release [--holder H] [--dry-run]",
+              file=sys.stderr)
         return 2
     live = lock_is_live()
     print("live" if live else "free")

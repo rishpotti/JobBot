@@ -104,6 +104,15 @@ if (-not (Enter-JobBotLock $LockFile)) {
     Write-Log "skipped: another rating or contacts run is active (work\rating.lock)"
     exit 0
 }
+# With the Jobs backend in Postgres the run also holds the database lease `jobs-writer`, so GitHub Actions maintenance
+# (.github/workflows/maintenance.yml) and this run never write Jobs together. Sheet backend: the lease is a no-op.
+$LeaseHolder = "laptop:$($env:COMPUTERNAME):$PID"
+& python -m scripts.runlock lease-take --holder $LeaseHolder 2>&1 | ForEach-Object { Write-Log "lease: $_" }
+if ($LASTEXITCODE -eq 11) {
+    Write-Log "skipped: Actions maintenance holds the jobs-writer lease (it ends within the hour)"
+    Exit-JobBotLock $LockFile
+    exit 0
+}
 $ProbeFile = Join-Path $Repo 'work\export_probe.jsonl'
 $BacklogProbe = Join-Path $Repo 'work\backlog_probe.jsonl'
 $MinChunkRows = 10
@@ -113,7 +122,15 @@ try {
 # ---- Posting-text backfill (live runs only, never while paused; a failure only logs a warning) ----
 if (-not $Dry) {
     & python -m scripts.pause check 2>&1 | ForEach-Object { Write-Log "pause: $_" }
-    if ($LASTEXITCODE -ne 10) {
+    $paused = ($LASTEXITCODE -eq 10)
+    $maintenanceRecent = $false
+    if (-not $paused) {
+        # Actions maintenance (backfill + links) succeeded within 6 hours: skip ours (reprioritize/archive still run below)
+        & python -m scripts.maintenance recent --hours 6 2>&1 | ForEach-Object { Write-Log "maintenance: $_" }
+        $maintenanceRecent = ($LASTEXITCODE -eq 0)
+    }
+    if (-not $paused) {
+      if (-not $maintenanceRecent) {
         $backfillMax = $(if ($Fresh) { 25 } else { 150 })
         $backfillMinutes = $(if ($Fresh) { 5 } else { 15 })   # wall-clock budget; it flushes and stops cleanly
         try {
@@ -130,6 +147,7 @@ if (-not $Dry) {
         } catch {
             Write-Log "WARNING: backfill_text --resolve-links failed: $($_.Exception.Message)"
         }
+      }
         try {
             & python -m scripts.notify ack-poll 2>&1 | ForEach-Object { Write-Log "accounts: $_" }
             if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: notify ack-poll failed with exit $LASTEXITCODE" }
@@ -298,6 +316,7 @@ if (-not $Dry) {
 }
 
 } finally {
+    & python -m scripts.runlock lease-release --holder $LeaseHolder 2>&1 | ForEach-Object { Write-Log "lease: $_" }
     Exit-JobBotLock $LockFile
 }
 
