@@ -92,16 +92,18 @@ jobs:
           python -m scripts.backup_check --live-counts "$WORK/counts.json" --restored-dsn-env RESTORE_CHECK_DSN
       - name: Encrypt, delete the plain dump
         id: enc
-        if: steps.gate.outputs.go == 'true'
+        # also after a failed restore check: the run still fails (email), but the night's dump is kept
+        if: always() && steps.gate.outputs.go == 'true'
         run: |
           set +x
           umask 077
+          [ -f "$WORK/jobbot.dump" ] || { echo "::error::no dump to encrypt"; exit 1; }
           DATE="$(date -u +%Y-%m-%d)"
           age -r "$BACKUP_AGE_RECIPIENT" -o "$WORK/jobbot-$DATE.dump.age" "$WORK/jobbot.dump"
           rm -f "$WORK/jobbot.dump"
           echo "date=$DATE" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: steps.gate.outputs.go == 'true'
+        if: always() && steps.enc.outcome == 'success'
         with:
           name: jobbot-backup-${{ steps.enc.outputs.date }}
           path: ${{ env.WORK }}/jobbot-${{ steps.enc.outputs.date }}.dump.age

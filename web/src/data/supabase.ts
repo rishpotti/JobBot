@@ -271,8 +271,10 @@ export class SupabaseAuth implements AuthApi {
     if (error) {
       // A failed token refresh offline is not a sign-out: tell the app so it can show the offline shell.
       if (error.name === 'AuthRetryableFetchError') throw new ApiError(error.message, 'network');
-      // The refresh token is gone or rejected (4xx): the session is definitively over. A 5xx is transient.
-      if (error.name === 'AuthSessionMissingError' || (typeof error.status === 'number' && error.status >= 400 && error.status < 500)) {
+      // The refresh token is gone or rejected (4xx): the session is definitively over. A 5xx, a timeout (408) or a rate
+      // limit (429) is transient and keeps the cache.
+      if (error.name === 'AuthSessionMissingError' || (typeof error.status === 'number' && error.status >= 400 && error.status < 500
+          && error.status !== 408 && error.status !== 429)) {
         throw new ApiError(error.message, 'auth_expired');
       }
       fail(error);
