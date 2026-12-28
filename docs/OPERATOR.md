@@ -130,7 +130,7 @@ off`. Rollback: `scripts.sheet_mirror --force --tabs Jobs,Archive` (Postgres →
 
 **Web app (phase 3a, `web/`)**: React + TypeScript + Vite PWA that talks to Supabase directly (publishable key
 only; RLS + aal2 protect the data). Sign-in: email + password + TOTP (enrolled on first sign-in). Screens: Today, Jobs,
-Inbox (approvals, questions, blocked jobs), Applied, Activity (laptop, queue, health), Settings; job actions call SQL functions (`mark_applied`,
+Inbox (questions, blocked jobs; Submit approvals are answered in the Claude app), Applied, Activity (laptop, queue, health), Settings; job actions call SQL functions (`mark_applied`,
 `mark_not_interested`, `mark_manual_only`, `back_to_ready`, `undo_last`, migration `20261227000200_web.sql`) that
 mirror `jobqueue.py` exactly (parity tests in `tests/test_web_sql.py`) and log the same events as the dashboard, so
 Undo works across both; sections come from the `jobs_board` view (mirrors `dashboard.collect`; `top_fit_min` from
@@ -156,11 +156,10 @@ from the app kills the session window). `python -m scripts.agent status`; log `l
 Approvals stay in the chat (decision 2026-12-27: Remote Control waits for free, an in-app approval polls): the agent's
 sessions start with `--remote-control "JobBot apply #N"` / `"JobBot tailor #N"`, and the user answers the Submit go,
 the Submit permission prompt and any question from the Claude app (Activity names the session). The in-app approval
-path (`scripts.approvals`, `approvals` tables, `consume_go`, JOBBOT_APPROVAL_CHANNEL=app) is still in the code but
-nothing turns it on (P3B-D-01). Resume and
+path built in 3b was removed in 3c (migration `20261229000100_drop_approvals.sql`, P3B-D-01). Resume and
 cover-letter PDFs are stored in Postgres (`documents`, synced by `python -m scripts.docs_sync`, pruned when a job is
-skipped or archived) and opened from the job panel; approval screenshots live in `approval_media`. Realtime carries
-`commands` and `approvals` only (no bytes; the agent row is polled on Activity/Settings).
+skipped or archived) and opened from the job panel. Realtime carries `commands` only among the 3b tables (no bytes;
+the agent row is polled on Activity/Settings).
 
 **Apply sessions** (interactive, need Chrome with the Claude extension connected and the user at hand or on Remote
 Control): `powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 3 [-Ats ashby] [-Job KEY[,KEY]] [-Dry]
