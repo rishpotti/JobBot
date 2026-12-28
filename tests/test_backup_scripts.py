@@ -226,3 +226,11 @@ def test_workflow_never_echoes_secrets_or_traces():
             assert not re.search(r"\$\{?(JOBBOT_BACKUP_PG_DSN|BACKUP_AGE_RECIPIENT|RESTORE_CHECK_DSN)", line)
             assert "secrets." not in line
     assert "env | " not in WORKFLOW and "printenv" not in WORKFLOW
+
+
+def test_row_checksum_orders_by_c_collation():
+    """P3C-R2-03: the checksum order must not depend on the database collation (Supabase vs the restore container)."""
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parent.parent / "scripts" / "backup_dump.py").read_text(encoding="utf-8")
+    assert 'order by x.t collate \\"C\\"' in text  # the SQL inside a Python string: collate "C"

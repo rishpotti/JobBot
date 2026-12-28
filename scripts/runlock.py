@@ -23,7 +23,8 @@ START_TOLERANCE = 20_000_000  # 2 seconds in FILETIME ticks (100 ns)
 # Phase 3c: with the Jobs backend in Postgres, the rating lock is paired with a database lease so that GitHub Actions
 # maintenance (scripts.maintenance) and the laptop never write Jobs at the same time. Sheet backend: no lease at all.
 LEASE_NAME = "jobs-writer"
-LEASE_MINUTES = 60           # the laptop: short, renewed at the start of every chunk (a crashed run frees it in <= 1 h)
+LEASE_MINUTES = 150          # the laptop: longer than one rating chunk (a single claude -p call, where the Jobs writes
+                             # happen), renewed at each chunk start; a crashed run frees it in <= 2.5 h (P3C-R2-02)
 LEASE_BUSY_EXIT = 11
 
 

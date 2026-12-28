@@ -247,3 +247,27 @@ def test_notify_hot_passes_the_drawer_link_to_web_push_only(channels, monkeypatc
     notify.notify_hot(sh)
     assert channels["ntfy"][0][2] == "https://x.test/j"
     assert channels["web"][0][2].startswith("https://app.example.test/jobs?job=")
+
+
+def test_missing_pywebpush_says_how_to_install(monkeypatch, caplog):
+    """P3C-R2-08: a laptop venv built from requirements.txt only logs the install hint."""
+    import builtins
+    import logging
+
+    from scripts import webpush
+
+    real_import = builtins.__import__
+
+    def fake_import(name, *a, **k):
+        if name == "pywebpush":
+            raise ModuleNotFoundError("No module named 'pywebpush'")
+        return real_import(name, *a, **k)
+
+    monkeypatch.setenv(webpush.PRIVATE_ENV, "fake-private-key")
+    monkeypatch.setattr(webpush, "_subscriptions", lambda: [{"id": 1, "endpoint": "https://fcm.googleapis.com/x",
+                                                            "p256dh": "k", "auth": "a"}])
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    caplog.set_level(logging.WARNING)
+    res = webpush.send("t", "m", None)
+    assert res["sent"] == 0
+    assert "requirements-laptop.txt" in caplog.text

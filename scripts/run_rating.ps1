@@ -167,7 +167,7 @@ if (-not $Dry) {
     }
 }
 for ($chunk = 1; $chunk -le $MaxChunks; $chunk++) {
-# Renew the 60-minute lease (same holder). Busy = it expired and Actions took it: stop rather than write alongside it.
+# Renew the 150-minute lease (same holder; longer than one chunk, P3C-R2-02). Busy = it expired and Actions took it: stop rather than write alongside it.
 & python -m scripts.runlock lease-take --holder $LeaseHolder 2>&1 | ForEach-Object { Write-Log "lease: $_" }
 if ($LASTEXITCODE -eq 11) { Write-Log "stopping before chunk ${chunk}: lost the jobs-writer lease"; break }
 & python -m scripts.pause check 2>&1 | ForEach-Object { Write-Log "pause: $_" }

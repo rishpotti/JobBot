@@ -199,6 +199,8 @@ def send(title: str, message: str, url: str | None = None, dry_run: bool = False
             pg._run("update public.push_subscriptions set last_ok_at = now(), failures = 0 where id = %s",  # noqa: SLF001
                     (s["id"],), fetch=False)
             res["sent"] += 1
+    except ModuleNotFoundError:
+        log.warning("web push unavailable: pywebpush is not installed (pip install -r requirements-laptop.txt)")
     except Exception as exc:  # noqa: BLE001 - never raises: the caller's run must not fail on a push
         log.warning("web push unavailable: %s", type(exc).__name__)
     return res

@@ -41,7 +41,7 @@ def fingerprint(conn, hash_max_rows: int = HASH_MAX_ROWS) -> dict:
         name = f"{schema}.{table}"
         counts[name] = int(conn.execute(sql.SQL("select count(*) from {}").format(ident)).fetchone()[0])
         if name not in SKIP_DATA and counts[name] <= hash_max_rows:
-            q = sql.SQL("select md5(coalesce(string_agg(x.t, E'\\n' order by x.t), '')) "
+            q = sql.SQL("select md5(coalesce(string_agg(x.t, E'\\n' order by x.t collate \"C\"), '')) "
                         "from (select t::text as t from {} t) x").format(ident)
             hashes[name] = conn.execute(q).fetchone()[0]
     meta = {

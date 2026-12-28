@@ -21,7 +21,7 @@ def test_lease_cli_reads_backend_from_env_file_only(monkeypatch, tmp_path, capsy
         monkeypatch.delenv("JOBBOT_STORE_JOBS", raising=False)   # load_dotenv set it in os.environ
     assert taken == [("h1", runlock.LEASE_MINUTES)] and released == ["h1"]
     assert "not needed" not in capsys.readouterr().out
-    assert runlock.LEASE_MINUTES == 60
+    assert runlock.LEASE_MINUTES == 150  # longer than one rating chunk (P3C-R2-02)
 
 
 def test_sheet_backend_needs_no_lease(monkeypatch, tmp_path, capsys):
