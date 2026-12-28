@@ -3,6 +3,7 @@
     python -m scripts.db migrate [--dsn-env JOBBOT_PG_ADMIN_DSN] [--env-file PATH] [--dry-run]
     python -m scripts.db setup [--owner-email EMAIL] [--env-file PATH] [--dry-run]
     python -m scripts.db setup-scraper [--owner-email EMAIL] [--env-file PATH] [--dry-run]
+    python -m scripts.db setup-backup [--env-file PATH] [--dry-run]
     python -m scripts.db use {pg,sheet} [--entity questions|runs|accounts|events|jobs] [--env-file PATH] [--dry-run]
     python -m scripts.db status [--env-file PATH]
 
@@ -27,6 +28,8 @@ DEFAULT_ENV = ROOT / ".env"
 ADMIN_ENV = "JOBBOT_PG_ADMIN_DSN"
 AGENT_ENV = "JOBBOT_PG_DSN"
 SCRAPER_ENV = "JOBBOT_SCRAPER_PG_DSN"
+BACKUP_ENV = "JOBBOT_BACKUP_PG_DSN"
+SESSION_POOLER_PORT = 5432  # pg_dump needs a session connection, not the transaction pooler (6543)
 ENTITIES = ("questions", "runs", "accounts", "events")  # same as jobbot.store.base.ENTITIES (tested)
 LOCK_KEY = 726_001_001  # pg_advisory_lock key for migrate
 COUNT_TABLES = ("questions", "runs", "ats_accounts", "job_events")
@@ -133,7 +136,7 @@ def _known_secrets(env_file: Path) -> tuple[str, ...]:
 
     found = list(_GENERATED)
     file_vars = read_env_file(env_file)
-    for name in (ADMIN_ENV, AGENT_ENV, SCRAPER_ENV):
+    for name in (ADMIN_ENV, AGENT_ENV, SCRAPER_ENV, BACKUP_ENV):
         for dsn in (os.environ.get(name), file_vars.get(name)):
             if dsn:
                 found.append(dsn)
@@ -308,6 +311,34 @@ def cmd_setup_scraper(args) -> int:
     return 0
 
 
+def cmd_setup_backup(args) -> int:
+    """The read-only backup login (`jobbot_backup`, created by the backup migration) on the session pooler."""
+    from psycopg.conninfo import make_conninfo
+
+    admin = _admin_dsn(args)
+    pending = run_migrate(admin, args.dry_run)
+    if args.dry_run:
+        print(f"would apply {len(pending)} migration(s), set a new password for jobbot_backup, write {BACKUP_ENV} "
+              f"(port {SESSION_POOLER_PORT}) to {args.env_file.name}")
+        return 0
+    password = secrets.token_urlsafe(32)
+    _GENERATED.append(password)
+    with connect(admin) as conn:
+        _set_login(conn, "jobbot_backup", password)
+    dsn = make_conninfo(role_dsn(admin, "jobbot_backup", password), port=SESSION_POOLER_PORT)
+    set_env_var(args.env_file, BACKUP_ENV, dsn)
+    print(f"applied {len(pending)} migration(s); jobbot_backup has a new login")
+    print(f"wrote {BACKUP_ENV} to {args.env_file.name} (session pooler, port {SESSION_POOLER_PORT})")
+    _check_login(dsn, "select count(*) from public.postings", password)
+    writable = _check_login(dsn, "select has_table_privilege(current_user, 'public.postings', 'insert,update,delete,"
+                                 "truncate')", password)
+    if writable:
+        raise DbError("the backup login can write to public.postings; it must be read-only")
+    print("checked: the backup login connects, reads the tables and cannot write")
+    print(f"next: add {BACKUP_ENV} (from {args.env_file.name}) and BACKUP_AGE_RECIPIENT as GitHub Actions secrets")
+    return 0
+
+
 # ── use / status ────────────────────────────────────────────────────────────────────────────────────────────────
 
 def store_key(entity: str | None) -> str:
@@ -388,6 +419,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("setup-scraper", cmd_setup_scraper,
              "link jobbot_scraper to the owner, create its login and write JOBBOT_SCRAPER_PG_DSN")
     sp.add_argument("--owner-email", help="auth user the scraper works for (default: the only user)")
+    add("setup-backup", cmd_setup_backup, "create the read-only jobbot_backup login and write JOBBOT_BACKUP_PG_DSN")
     sp = add("use", cmd_use, "choose the backend (globally or per entity)")
     sp.add_argument("backend", choices=("pg", "sheet"))
     sp.add_argument("--entity", choices=(*ENTITIES, JOBS_ENTITY))

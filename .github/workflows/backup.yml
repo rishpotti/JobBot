@@ -1,0 +1,102 @@
+name: Backup
+
+# Nightly encrypted dump of the Postgres database (public + jobbot_private), restore-checked against a throwaway
+# postgres:17 service container, encrypted with age to the PUBLIC key in BACKUP_AGE_RECIPIENT and kept as a workflow
+# artifact for 14 days. The private key is never on GitHub. Restore: docs/OPERATOR.md ("Backups").
+# Secrets: JOBBOT_BACKUP_PG_DSN (python -m scripts.db setup-backup), BACKUP_AGE_RECIPIENT (age public key).
+
+on:
+  schedule:
+    - cron: '15 7 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: jobbot-backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      restorecheck:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: throwaway
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      JOBBOT_BACKUP_PG_DSN: ${{ secrets.JOBBOT_BACKUP_PG_DSN }}
+      BACKUP_AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+      RESTORE_CHECK_DSN: postgresql://postgres:throwaway@127.0.0.1:5432/postgres
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Check the secrets exist
+        id: gate
+        run: |
+          if [ -z "$JOBBOT_BACKUP_PG_DSN" ] || [ -z "$BACKUP_AGE_RECIPIENT" ]; then
+            echo "::notice::Backup skipped: set the secrets JOBBOT_BACKUP_PG_DSN and BACKUP_AGE_RECIPIENT."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.go == 'true'
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.go == 'true'
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install pg_dump 17, age and the Python driver
+        if: steps.gate.outputs.go == 'true'
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17 age
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Dump
+        if: steps.gate.outputs.go == 'true'
+        run: |
+          set +x
+          umask 077
+          WORK="$RUNNER_TEMP/jobbot-backup"
+          mkdir -p "$WORK"
+          echo "WORK=$WORK" >> "$GITHUB_ENV"
+          pg_dump "$JOBBOT_BACKUP_PG_DSN" --format=custom --no-owner --no-privileges --no-publications \
+            --enable-row-security -n public -n jobbot_private --exclude-table-data=public.pending_jobs \
+            --file "$WORK/jobbot.dump"
+          ls -l "$WORK/jobbot.dump" | awk '{print "dump bytes:", $5}'
+      - name: Restore check
+        if: steps.gate.outputs.go == 'true'
+        run: |
+          set +x
+          python -m scripts.restore_backup --file "$WORK/jobbot.dump" --target-dsn-env RESTORE_CHECK_DSN --stub-auth
+          python -m scripts.backup_check --live-dsn-env JOBBOT_BACKUP_PG_DSN --restored-dsn-env RESTORE_CHECK_DSN
+      - name: Encrypt, delete the plain dump
+        id: enc
+        if: steps.gate.outputs.go == 'true'
+        run: |
+          set +x
+          umask 077
+          DATE="$(date -u +%Y-%m-%d)"
+          age -r "$BACKUP_AGE_RECIPIENT" -o "$WORK/jobbot-$DATE.dump.age" "$WORK/jobbot.dump"
+          rm -f "$WORK/jobbot.dump"
+          echo "date=$DATE" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.gate.outputs.go == 'true'
+        with:
+          name: jobbot-backup-${{ steps.enc.outputs.date }}
+          path: ${{ env.WORK }}/jobbot-${{ steps.enc.outputs.date }}.dump.age
+          retention-days: 14
+          if-no-files-found: error
+      - name: Remove temp files
+        if: always() && steps.gate.outputs.go == 'true'
+        run: rm -rf "$WORK"
