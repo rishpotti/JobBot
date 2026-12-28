@@ -23,7 +23,7 @@ START_TOLERANCE = 20_000_000  # 2 seconds in FILETIME ticks (100 ns)
 # Phase 3c: with the Jobs backend in Postgres, the rating lock is paired with a database lease so that GitHub Actions
 # maintenance (scripts.maintenance) and the laptop never write Jobs at the same time. Sheet backend: no lease at all.
 LEASE_NAME = "jobs-writer"
-LEASE_MINUTES = 240          # the laptop: the longest a scheduled run may last (Task Scheduler limit 4 h)
+LEASE_MINUTES = 60           # the laptop: short, renewed at the start of every chunk (a crashed run frees it in <= 1 h)
 LEASE_BUSY_EXIT = 11
 
 
@@ -133,12 +133,12 @@ def _lease_cli(cmd: str, argv: list[str]) -> int:
     ap.add_argument("--dry-run", action="store_true", help="report only; touch nothing")
     args = ap.parse_args(argv)
     holder = args.holder or laptop_holder()
+    from jobbot import config
+
+    config.load_env()   # JOBBOT_STORE_JOBS may live only in .env: load it before deciding whether a lease applies
     if not lease_enabled():
         print("lease not needed (Jobs backend is not Postgres)")
         return 0
-    from jobbot import config
-
-    config.load_env()
     if args.dry_run:
         print(f"would {cmd} {LEASE_NAME} as {holder}")
         return 0

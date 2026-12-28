@@ -6,8 +6,9 @@
 Runs only with JOBBOT_STORE_JOBS=pg (otherwise it skips with exit 0). Takes the database lease `jobs-writer`
 (holder `actions:<run id>`) so the laptop's rating runs and this never write Jobs together; a busy lease skips the run
 (exit 0). Every step is guarded: a failing step logs a warning and the rest continue; the exit code is non-zero when
-any step failed. A live run records one `runs` row with mode `maintenance` (status ok/error) that run_rating.ps1
-reads (`recent`) to skip its own backfill/links when this ran lately.
+any step failed. A live run records one `runs` row: mode `maintenance` when backfill and links both ran without failing (status
+ok/error), else `maintenance-partial`. run_rating.ps1 reads `recent` (mode `maintenance`, ok) to skip its own
+backfill/links.
 
 Egress: the steps work on a lean view of the Jobs tab (every column except the description, which is replaced by a
 "has text" flag), read once for backfill+links and once for archive, and Archive is never downloaded (its rows are
@@ -31,10 +32,11 @@ import time
 from datetime import timedelta
 
 STEPS = ("backfill", "links", "reprioritize", "archive")
-LEASE_MINUTES = 60
+LEASE_MINUTES = 30           # the workflow's timeout-minutes (25) + 5
 BACKFILL_MAX, BACKFILL_MINUTES = 150, 12
 LINKS_MAX, LINKS_MINUTES = 100, 10
-MODE = "maintenance"
+MODE = "maintenance"          # a run that did backfill AND links, both without failing: the laptop may skip its own
+PARTIAL_MODE = "maintenance-partial"   # any other run (e.g. --only archive)
 DEFAULT_RECENT_HOURS = 6.0
 
 
@@ -142,10 +144,16 @@ def run_steps(only: list[str], dry_run: bool, make_sheet=PgOnlySheet, runners: d
 
 # ── run record, lease ───────────────────────────────────────────────────────────────────────────────────────────────
 
-def record(status: str, note: str, duration_s: int, append=None) -> None:
+def record_mode(only: list[str], failed: list[str]) -> str:
+    """`maintenance` only when backfill and links both ran and neither failed; `recent_ok` reads that mode."""
+    full = "backfill" in only and "links" in only and not ({"backfill", "links"} & set(failed))
+    return MODE if full else PARTIAL_MODE
+
+
+def record(status: str, note: str, duration_s: int, append=None, mode: str = MODE) -> None:
     from jobbot.store import Run, make_store
 
-    run = Run(mode=MODE, status=status, note=note[:900], duration_s=int(duration_s))
+    run = Run(mode=mode, status=status, note=note[:900], duration_s=int(duration_s))
     (append or make_store("runs", "pg").append)(run)
 
 
@@ -211,7 +219,8 @@ def main(argv: list[str] | None = None, sheet_factory=PgOnlySheet, runners: dict
         status = "error" if failed else "ok"
         if not args.dry_run:
             try:
-                record(status, "; ".join(notes), int(time.monotonic() - started))
+                record(status, "; ".join(notes), int(time.monotonic() - started),
+                       mode=record_mode(only, failed))
             except Exception as exc:  # noqa: BLE001
                 print(f"WARNING: could not record the run: {type(exc).__name__}")
     finally:

@@ -46,7 +46,9 @@ def fake_runners(calls, fail=()):
 def pg_mode(monkeypatch):
     monkeypatch.setenv("JOBBOT_STORE_JOBS", "pg")
     recorded = []
-    monkeypatch.setattr(maintenance, "record", lambda status, note, dur, append=None: recorded.append((status, note)))
+    monkeypatch.setattr(
+        maintenance, "record",
+        lambda status, note, dur, append=None, mode=maintenance.MODE: recorded.append((status, note, mode)))
     return recorded
 
 
@@ -64,7 +66,7 @@ def test_runs_steps_in_order_under_lease(monkeypatch, pg_mode):
                             runners=fake_runners(calls)) == 0
     assert calls == [("backfill", False), ("archive", False)]
     assert fl.taken == [("actions:4242", maintenance.LEASE_MINUTES)] and fl.released == ["actions:4242"]
-    assert pg_mode == [("ok", "backfill: backfill done; archive: archive done")]
+    assert pg_mode == [("ok", "backfill: backfill done; archive: archive done", "maintenance-partial")]
 
 
 def test_busy_lease_skips_with_exit_zero(monkeypatch, pg_mode, capsys):
@@ -85,6 +87,20 @@ def test_failed_step_continues_exits_nonzero_and_records_error(monkeypatch, pg_m
     assert [c[0] for c in calls] == list(maintenance.STEPS)       # the rest still ran
     assert fl.released == ["actions:4242"]                         # and the lease was released
     assert pg_mode[0][0] == "error" and "links: FAILED RuntimeError" in pg_mode[0][1]
+    assert pg_mode[0][2] == "maintenance-partial"                  # links failed: the laptop must not skip it
+
+
+def test_record_mode_is_maintenance_only_when_backfill_and_links_ran_ok(monkeypatch, pg_mode):
+    assert maintenance.record_mode(list(maintenance.STEPS), []) == "maintenance"
+    assert maintenance.record_mode(["backfill", "links"], []) == "maintenance"
+    assert maintenance.record_mode(["archive"], []) == "maintenance-partial"
+    assert maintenance.record_mode(["backfill", "archive"], []) == "maintenance-partial"
+    assert maintenance.record_mode(list(maintenance.STEPS), ["backfill"]) == "maintenance-partial"
+    assert maintenance.record_mode(list(maintenance.STEPS), ["archive"]) == "maintenance"
+    fl = FakeLease()
+    fl.install(monkeypatch)
+    assert maintenance.main([], sheet_factory=lambda: object(), runners=fake_runners([])) == 0
+    assert pg_mode[0][2] == "maintenance"
 
 
 def test_dry_run_takes_no_lease_and_records_nothing(monkeypatch, pg_mode):
@@ -185,6 +201,15 @@ def test_run_rating_ps1_uses_lease_and_recent_maintenance():
     assert "scripts.maintenance recent --hours 6" in text
     assert text.index("lease-take") > text.index("Enter-JobBotLock $LockFile")
     assert text.index("lease-release") > text.index("} finally {")
+    assert "Start-Sleep -Seconds 60" in text and "-lt 30" in text      # waits out a busy lease (R1-03)
+    assert text.count("lease-take --holder $LeaseHolder") >= 3          # first take, its poll, per-chunk renewal
+
+
+def test_workflow_lease_matches_timeout_and_releases_always():
+    text = (ROOT / ".github" / "workflows" / "maintenance.yml").read_text(encoding="utf-8")
+    assert "timeout-minutes: 25" in text and maintenance.LEASE_MINUTES == 30
+    assert "if: ${{ always() }}" in text
+    assert 'lease-release --holder "actions:${GITHUB_RUN_ID}"' in text
 
 
 # ── against Postgres: the scraper role, as Actions runs it ─────────────────────────────────────────────────────────
@@ -220,10 +245,10 @@ def test_archive_and_lean_view_as_scraper_role(pg_db, monkeypatch, tmp_path):
             state = dict(admin.execute("select p.job_key, u.archived_at is not null from public.user_jobs u "
                                        "join public.postings p on p.id = u.posting_id").fetchall())
             assert state == {"old": True, "keep": False, "blank": False}
-            assert admin.execute("select count(*) from public.runs where mode = 'maintenance' and status = 'ok'"
+            assert admin.execute("select count(*) from public.runs where mode = 'maintenance-partial' and status = 'ok'"
                                  ).fetchone()[0] == 1
             assert admin.execute("select count(*) from jobbot_private.leases").fetchone()[0] == 0   # released
-        assert maintenance.recent_ok(1)
+        assert not maintenance.recent_ok(1)      # archive/reprioritize only: the laptop still does backfill/links
     finally:
         pg.close_all()
         jobs_pg.reset_caches()

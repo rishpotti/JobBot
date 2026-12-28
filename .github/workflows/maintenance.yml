@@ -22,7 +22,7 @@ jobs:
   maintenance:
     if: ${{ vars.JOBBOT_CLOUD_STORE == 'pg' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25   # the lease is this + 5 minutes (scripts/maintenance.py LEASE_MINUTES)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -61,3 +61,11 @@ jobs:
           PYTHONUNBUFFERED:     "1"
           ONLY:                 ${{ steps.steps.outputs.only }}
         run: python -m scripts.maintenance --only "$ONLY"
+      # A cancelled or timed-out run never reaches the script's own release: free the lease for the laptop.
+      - name: Release the lease
+        if: ${{ always() }}
+        env:
+          JOBBOT_STORE_JOBS:    pg
+          JOBBOT_PG_DSN:        ${{ secrets.JOBBOT_SCRAPER_PG_DSN }}
+          JOBBOT_PG_CACHE_DIR:  ""
+        run: python -m scripts.runlock lease-release --holder "actions:${GITHUB_RUN_ID}"

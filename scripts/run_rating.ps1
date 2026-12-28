@@ -107,12 +107,22 @@ if (-not (Enter-JobBotLock $LockFile)) {
 # With the Jobs backend in Postgres the run also holds the database lease `jobs-writer`, so GitHub Actions maintenance
 # (.github/workflows/maintenance.yml) and this run never write Jobs together. Sheet backend: the lease is a no-op.
 $LeaseHolder = "laptop:$($env:COMPUTERNAME):$PID"
+# A busy lease (Actions maintenance, a few minutes) is waited out: poll every 60 s for up to 30 minutes, then skip.
+# A database outage never blocks the run (lease-take then exits 0).
+$leaseWaitedMin = 0
 & python -m scripts.runlock lease-take --holder $LeaseHolder 2>&1 | ForEach-Object { Write-Log "lease: $_" }
+while ($LASTEXITCODE -eq 11 -and $leaseWaitedMin -lt 30) {
+    if ($leaseWaitedMin -eq 0) { Write-Log "waiting: Actions maintenance holds the jobs-writer lease; polling every 60 s for up to 30 minutes" }
+    Start-Sleep -Seconds 60
+    $leaseWaitedMin++
+    & python -m scripts.runlock lease-take --holder $LeaseHolder 2>&1 | ForEach-Object { Write-Log "lease: $_" }
+}
 if ($LASTEXITCODE -eq 11) {
-    Write-Log "skipped: Actions maintenance holds the jobs-writer lease (it ends within the hour)"
+    Write-Log "skipped: the jobs-writer lease was still held by Actions maintenance after 30 minutes of waiting"
     Exit-JobBotLock $LockFile
     exit 0
 }
+if ($leaseWaitedMin -gt 0) { Write-Log "lease acquired after waiting $leaseWaitedMin minutes" }
 $ProbeFile = Join-Path $Repo 'work\export_probe.jsonl'
 $BacklogProbe = Join-Path $Repo 'work\backlog_probe.jsonl'
 $MinChunkRows = 10
@@ -157,6 +167,9 @@ if (-not $Dry) {
     }
 }
 for ($chunk = 1; $chunk -le $MaxChunks; $chunk++) {
+# Renew the 60-minute lease (same holder). Busy = it expired and Actions took it: stop rather than write alongside it.
+& python -m scripts.runlock lease-take --holder $LeaseHolder 2>&1 | ForEach-Object { Write-Log "lease: $_" }
+if ($LASTEXITCODE -eq 11) { Write-Log "stopping before chunk ${chunk}: lost the jobs-writer lease"; break }
 & python -m scripts.pause check 2>&1 | ForEach-Object { Write-Log "pause: $_" }
 if ($LASTEXITCODE -eq 10) { Write-Log "stopping before chunk ${chunk}: paused (python -m scripts.pause off to resume)"; break }
 # Cheap pre-check (no Claude): how many rows would this chunk export? Skips empty fresh runs and tiny tail chunks.
