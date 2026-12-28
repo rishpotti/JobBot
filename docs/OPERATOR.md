@@ -172,6 +172,16 @@ Actions holds it, never blocks on a database outage, and skips its own backfill/
 succeeded within 6 hours (`python -m scripts.maintenance recent --hours 6`). The pause switch (`work/PAUSE`) is local and
 does not stop Actions maintenance (it never applies to anything).
 
+**Web push (phase 3c).** The phone turns it on in Settings ("Notifications on this device"; on iPhone the app must be
+on the home screen first, iOS 16.4+), which stores the subscription in `push_subscriptions` (migration
+`20261229000400_push.sql`; endpoints are allow-listed to the browser push services). `notify.push` sends every push to
+ntfy (`NTFY_TOPIC`) and to web push (`scripts/webpush.py`, when `VAPID_PRIVATE_KEY` and the Postgres store are set):
+title, short message and a link only (hot jobs open `JOBBOT_APP_URL/jobs?job=<key>`). Keys: `python -m scripts.webpush
+keygen` writes `VAPID_PRIVATE_KEY`/`VAPID_PUBLIC_KEY` to `.env` and the public key to `web/src/push-key.ts`
+(committed, then release); `VAPID_SUBJECT` (mailto: or https) or an https `JOBBOT_APP_URL` is required. Test:
+`python -m scripts.webpush test`. The laptop installs `requirements-laptop.txt` (adds `pywebpush`); Actions installs
+`requirements.txt` only.
+
 **Backups and restore (phase 3c).** `.github/workflows/backup.yml` (nightly 07:15 UTC + dispatch) dumps `public` and
 `jobbot_private` with `jobbot_backup` (read-only role, migration `20261229000200_backup.sql`; secret
 `JOBBOT_BACKUP_PG_DSN`, written by `python -m scripts.db setup-backup`, session pooler port 5432), without the data of
