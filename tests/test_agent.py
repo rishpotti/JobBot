@@ -555,8 +555,7 @@ def test_session_scripts_phone_switches(name):
     text = ps(name)
     assert "[switch]$Phone" in text and "[long]$CommandId" in text
     assert "-Phone needs -CommandId" in text
-    assert "$env:JOBBOT_APPROVAL_CHANNEL = " not in text and "scripts.approvals" not in text
-    assert "Remove-Item Env:JOBBOT_APPROVAL_CHANNEL" in text
+    assert "JOBBOT_APPROVAL_CHANNEL" not in text and "scripts.approvals" not in text
     kind = "apply" if name.startswith("apply") else "tailor"
     assert f'"JobBot {kind} #$CommandId"' in text and "--remote-control $rcName" in text
 

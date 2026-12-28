@@ -52,8 +52,6 @@ $Allowed = @(
     'PowerShell(python -m scripts.render_resume *)', 'PowerShell(python -m scripts.coverage *)'
 )
 # Questions are always in the chat (typed here or from the Claude app over Remote Control), also with -Phone.
-Remove-Item Env:JOBBOT_APPROVAL_CHANNEL -ErrorAction SilentlyContinue
-Remove-Item Env:JOBBOT_COMMAND_ID -ErrorAction SilentlyContinue
 $Allowed = $Allowed -join ','
 
 $ends = $(if ($Force) { 'each keeps its status' } else { 'each ends as manual (you apply by hand)' })

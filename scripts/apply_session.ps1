@@ -85,8 +85,6 @@ $Fill = @(
 # records your go with `apply_tools approve`.
 $Allowed = $Supervisor + $Fill + @('mcp__claude-in-chrome__computer')
 # Approvals are always in the chat (typed here or from the Claude app over Remote Control), also with -Phone.
-Remove-Item Env:JOBBOT_APPROVAL_CHANNEL -ErrorAction SilentlyContinue
-Remove-Item Env:JOBBOT_COMMAND_ID -ErrorAction SilentlyContinue
 if ($Unattended) {
     Remove-Item Env:JOBBOT_APPLY_SUPERVISED -ErrorAction SilentlyContinue
 } else {
