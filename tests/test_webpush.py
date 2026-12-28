@@ -10,9 +10,9 @@ import pytest
 
 from scripts import notify, webpush
 
-SUBS = [{"id": 1, "endpoint": "https://push.test/1", "p256dh": "pk1", "auth": "a1", "failures": 0},
-        {"id": 2, "endpoint": "https://push.test/2", "p256dh": "pk2", "auth": "a2", "failures": 0},
-        {"id": 3, "endpoint": "https://push.test/3", "p256dh": "pk3", "auth": "a3", "failures": 9}]
+SUBS = [{"id": 1, "endpoint": "https://fcm.googleapis.com/send/1", "p256dh": "pk1", "auth": "a1", "failures": 0},
+        {"id": 2, "endpoint": "https://fcm.googleapis.com/send/2", "p256dh": "pk2", "auth": "a2", "failures": 0},
+        {"id": 3, "endpoint": "https://fcm.googleapis.com/send/3", "p256dh": "pk3", "auth": "a3", "failures": 9}]
 SECRET = "SECRET-PRIVATE-KEY-VALUE"
 
 
@@ -52,12 +52,13 @@ def fake(monkeypatch):
     monkeypatch.setenv("VAPID_PRIVATE_KEY", SECRET)
     monkeypatch.setenv("JOBBOT_PG_DSN", "postgresql://x")
     monkeypatch.delenv("JOBBOT_APP_URL", raising=False)
-    monkeypatch.delenv("VAPID_SUBJECT", raising=False)
+    monkeypatch.setenv("VAPID_SUBJECT", "mailto:me@example.test")
     return log
 
 
 def test_send_payload_and_bookkeeping(fake):
-    fake["outcome"].update({"https://push.test/2": "gone410", "https://push.test/3": "server"})
+    fake["outcome"].update({"https://fcm.googleapis.com/send/2": "gone410",
+        "https://fcm.googleapis.com/send/3": "server"})
     res = webpush.send("Hot job", "Acme \u2014 ML (fit 8)", "https://x.test/j")
     assert res == {"subscriptions": 3, "sent": 1, "gone": 1, "failed": 1}
     first = fake["sent"][0]
@@ -71,7 +72,8 @@ def test_send_payload_and_bookkeeping(fake):
 
 
 def test_404_removed_and_failure_counted(fake):
-    fake["outcome"].update({"https://push.test/1": "gone404", "https://push.test/2": "crash"})
+    fake["outcome"].update({"https://fcm.googleapis.com/send/1": "gone404",
+        "https://fcm.googleapis.com/send/2": "crash"})
     res = webpush.send("t", "m")
     assert res["gone"] == 1 and res["failed"] == 1 and res["sent"] == 1
     assert any("failures = failures + 1" in s and p == (2,) for s, p in fake["sql"])
@@ -97,17 +99,63 @@ def test_payload_is_truncated():
     assert len(d["title"]) == 100 and len(d["body"]) == 300 and "url" not in d
 
 
-def test_subject_prefers_explicit_then_https_app_url(monkeypatch):
+def test_subject_prefers_explicit_then_https_app_url_and_has_no_default(monkeypatch):
     monkeypatch.delenv("VAPID_SUBJECT", raising=False)
-    monkeypatch.setenv("JOBBOT_APP_URL", "http://localhost:5173")
-    assert webpush._subject() == webpush.DEFAULT_SUBJECT
+    monkeypatch.delenv("JOBBOT_APP_URL", raising=False)
+    assert webpush._subject() == ""
+    monkeypatch.setenv("JOBBOT_APP_URL", "http://insecure.test")
+    assert webpush._subject() == ""
     monkeypatch.setenv("JOBBOT_APP_URL", "https://app.example.test")
     assert webpush._subject() == "https://app.example.test"
     monkeypatch.setenv("VAPID_SUBJECT", "mailto:me@example.test")
     assert webpush._subject() == "mailto:me@example.test"
 
 
-# ── keygen ───────────────────────────────────────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("url,ok", [
+    ("https://fcm.googleapis.com/fcm/send/abc", True),
+    ("https://updates.push.services.mozilla.com/wpush/v2/x", True),
+    ("https://web.push.apple.com/Q1", True),
+    ("https://api.push.apple.com/3/device/x", True),
+    ("https://par02p.notify.windows.com/w/?token=x", True),
+    ("https://db5.wns.windows.com/x", True),
+    ("https://fcm.googleapis.com:443/x", True),
+    ("http://fcm.googleapis.com/x", False),
+    ("https://fcm.googleapis.com:8443/x", False),
+    ("https://user@fcm.googleapis.com/x", False),
+    ("https://fcm.googleapis.com@evil.test/x", False),
+    ("https://evil.test/fcm.googleapis.com", False),
+    ("https://fcm.googleapis.com.evil.test/x", False),
+    ("https://notify.windows.com/x", False),
+    ("https://127.0.0.1/x", False),
+    ("https://localhost/x", False),
+    ("", False),
+])
+def test_allowed_endpoint(url, ok):
+    assert webpush.allowed_endpoint(url) is ok
+
+
+def test_send_drops_a_non_allowed_stored_endpoint(fake, monkeypatch):
+    bad = {"id": 9, "endpoint": "https://169.254.169.254/x", "p256dh": "k", "auth": "a", "failures": 0}
+    monkeypatch.setattr(webpush, "_subscriptions", lambda: [bad, dict(SUBS[0])])
+    res = webpush.send("T", "M")
+    assert [s["endpoint"] for s in fake["sent"]] == [SUBS[0]["endpoint"]]
+    assert any("delete" in q and p == (9,) for q, p in fake["sql"])
+    assert res["sent"] == 1
+
+
+def test_send_skips_without_a_subject(fake, monkeypatch):
+    monkeypatch.delenv("VAPID_SUBJECT", raising=False)
+    res = webpush.send("T", "M")
+    assert fake["sent"] == [] and res["sent"] == 0
+
+
+def test_test_command_names_the_missing_subject(fake, monkeypatch, capsys):
+    monkeypatch.delenv("VAPID_SUBJECT", raising=False)
+    monkeypatch.setattr(webpush, "configured", lambda: True)
+    from jobbot import config
+    monkeypatch.setattr(config, "load_env", lambda *a, **k: None)
+    assert webpush.main(["test"]) == 1
+    assert "VAPID_SUBJECT" in capsys.readouterr().out
 
 def test_keygen_writes_env_and_public_key_file_and_refuses_overwrite(tmp_path, capsys):
     env, key = tmp_path / ".env", tmp_path / "push-key.ts"
@@ -131,7 +179,7 @@ def test_generated_key_loads_back_in_py_vapid():
 
     priv, pub = webpush.generate_keys()
     v = Vapid.from_string(priv)
-    claims = v.sign({"sub": "mailto:a@example.test", "aud": "https://push.test", "exp": 9999999999})
+    claims = v.sign({"sub": "mailto:a@example.test", "aud": "https://fcm.googleapis.com", "exp": 9999999999})
     assert "Authorization" in claims and pub
 
 

@@ -14,7 +14,7 @@ a title, a short message and a URL only: never a description or candidate data.
 The sender reads the owner's subscriptions as the `jobbot_agent` role (JOBBOT_PG_DSN), sends with TTL 1 day, urgency
 normal, stamps last_ok_at, and deletes endpoints the push service says are gone (404/410) or that failed 10 times in a
 row. `send` never raises. Optional env: VAPID_SUBJECT (a mailto: or https: contact for the push services; default
-JOBBOT_APP_URL when https, else a placeholder mailto).
+JOBBOT_APP_URL when https). One of the two is required: some push services reject a placeholder contact.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -40,7 +41,8 @@ PRIVATE_ENV = "VAPID_PRIVATE_KEY"
 PUBLIC_ENV = "VAPID_PUBLIC_KEY"
 TTL_SECONDS = 86_400
 MAX_FAILURES = 10
-DEFAULT_SUBJECT = "mailto:jobbot@example.com"
+PUSH_HOSTS = ("fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com")
+PUSH_SUFFIXES = (".push.apple.com", ".notify.windows.com", ".wns.windows.com")
 _KEY_RE = re.compile(r"VAPID_PUBLIC_KEY\s*=\s*'([^']*)'")
 
 
@@ -104,11 +106,24 @@ def keygen(env_file: Path = db.DEFAULT_ENV, key_file: Path = DEFAULT_KEY_FILE, r
 # ── sending ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def _subject() -> str:
+    """The VAPID contact: VAPID_SUBJECT (mailto: or https:) or an https JOBBOT_APP_URL; "" when neither is set."""
     explicit = os.environ.get("VAPID_SUBJECT", "").strip()
     if explicit:
-        return explicit
+        return explicit if explicit.startswith(("mailto:", "https://")) else ""
     app = os.environ.get("JOBBOT_APP_URL", "").strip()
-    return app if app.startswith("https://") else DEFAULT_SUBJECT
+    return app if app.startswith("https://") else ""
+
+
+def allowed_endpoint(endpoint: str) -> bool:
+    """True for an https URL on a known push service: no userinfo, no port but 443 (mirrors save_push_subscription)."""
+    try:
+        u = urlsplit((endpoint or "").strip())
+        host, port = (u.hostname or "").lower(), u.port
+    except ValueError:
+        return False
+    if u.scheme != "https" or u.username is not None or u.password is not None or port not in (None, 443):
+        return False
+    return host in PUSH_HOSTS or any(host.endswith(sfx) and len(host) > len(sfx) for sfx in PUSH_SUFFIXES)
 
 
 def payload(title: str, message: str, url: str | None) -> str:
@@ -150,12 +165,21 @@ def send(title: str, message: str, url: str | None = None, dry_run: bool = False
             return res
         from pywebpush import WebPushException, webpush
 
+        subject = _subject()
+        if not subject:
+            log.warning("web push skipped: set VAPID_SUBJECT (mailto: or https:) or an https JOBBOT_APP_URL")
+            return res
         data = payload(title, message, url)
         for s in subs:
+            if not allowed_endpoint(s["endpoint"]):
+                log.warning("web push: dropping a stored endpoint that is not a known push service")
+                pg._run("delete from public.push_subscriptions where id = %s", (s["id"],), fetch=False)  # noqa: SLF001
+                res["subscriptions"] -= 1
+                continue
             try:
                 info = {"endpoint": s["endpoint"], "keys": {"p256dh": s["p256dh"], "auth": s["auth"]}}
                 webpush(subscription_info=info, data=data, vapid_private_key=private,
-                        vapid_claims={"sub": _subject()}, ttl=TTL_SECONDS,
+                        vapid_claims={"sub": subject}, ttl=TTL_SECONDS,
                         headers={"Urgency": "normal"}, timeout=10)
             except WebPushException as exc:
                 code = _status_of(exc)
@@ -221,6 +245,10 @@ def main(argv: list[str] | None = None) -> int:
     if not configured():
         print(f"Web push is not set up: needs {PRIVATE_ENV} (python -m scripts.webpush keygen) and {db.AGENT_ENV} "
               "(python -m scripts.db setup).")
+        return 1
+    if not _subject():
+        print("Web push needs a contact: set VAPID_SUBJECT (mailto:you@example.org or an https URL) in .env, or an "
+              "https JOBBOT_APP_URL.")
         return 1
     if args.cmd == "test":
         res = send("JobBot test", "Test push from JobBot (no job data)", None, args.dry_run)

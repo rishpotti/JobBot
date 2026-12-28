@@ -1,7 +1,6 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { env } from '../env';
 import { VAPID_PUBLIC_KEY } from '../push-key';
 import { createFakePush } from './push.fake';
+import { getSupabaseClient } from './supabase';
 
 /**
  * Web push for this device. The page subscribes with the VAPID public key and stores the subscription through two RPCs
@@ -132,15 +131,7 @@ export const realBrowser: PushBrowser = {
   userAgent: () => navigator.userAgent.slice(0, 200),
 };
 
-let client: SupabaseClient | undefined;
-
-/** Reads the session the app already stored (same storage key) and never refreshes tokens in the background. */
-function supabase() {
-  client ??= createClient(env.supabaseUrl, env.publishableKey, {
-    auth: { persistSession: true, autoRefreshToken: false, detectSessionInUrl: false },
-  });
-  return client;
-}
+const supabase = getSupabaseClient; // the app's own client: no second GoTrueClient, no competing token refresh
 
 export const realRpc: PushRpc = {
   async save(sub) {

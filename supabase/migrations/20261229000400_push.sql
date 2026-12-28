@@ -53,8 +53,11 @@ begin
   if btrim(coalesce(p_endpoint, '')) = '' or coalesce(p_p256dh, '') = '' or coalesce(p_auth, '') = '' then
     raise exception 'endpoint, p256dh and auth are required' using errcode = '22023';
   end if;
-  if p_endpoint !~ '^https://' then
-    raise exception 'endpoint must be an https URL' using errcode = '22023';
+  -- only the known push services (https, no userinfo, port 443 at most): a stored endpoint is a URL the laptop POSTs to
+  if lower(btrim(p_endpoint)) !~ ('^https://(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com'
+      || '|([a-z0-9-]+\.)*push\.apple\.com|([a-z0-9-]+\.)+notify\.windows\.com|([a-z0-9-]+\.)+wns\.windows\.com)'
+      || '(:443)?(/|$)') then
+    raise exception 'endpoint must be an https URL of a known push service' using errcode = '22023';
   end if;
   insert into public.push_subscriptions (endpoint, p256dh, auth, user_agent)
   values (btrim(p_endpoint), p_p256dh, p_auth, left(coalesce(p_user_agent, ''), 512))

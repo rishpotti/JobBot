@@ -23,9 +23,17 @@ const ID_CHUNK = 200;
 /** The browser only ever gets the publishable key; row access is enforced by RLS and aal2 in the database. */
 export function createSupabaseClient(url: string, publishableKey: string): SupabaseClient {
   if (!url || !publishableKey) throw new Error('Supabase URL or publishable key missing');
-  return createClient(url, publishableKey, {
+  sharedClient = createClient(url, publishableKey, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
   });
+  return sharedClient;
+}
+
+let sharedClient: SupabaseClient | undefined;
+/** The app's one client (set by createSupabaseClient), for modules outside the DataApi (web push). */
+export function getSupabaseClient(): SupabaseClient {
+  if (!sharedClient) throw new Error('The app is not connected yet');
+  return sharedClient;
 }
 
 /** `%`, `_` and backslash are LIKE wildcards/escape: make them literal. */

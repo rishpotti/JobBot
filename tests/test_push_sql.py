@@ -9,7 +9,7 @@ from pgutil import _admin, add_auth_user, agent_dsn, as_user
 pytestmark = pytest.mark.pg
 
 DENIED = psycopg.errors.InsufficientPrivilege
-EP = "https://push.example.test/send/abc"
+EP = "https://fcm.googleapis.com/fcm/send/abc"
 
 
 def save(conn, endpoint=EP, p256dh="pk", auth="au", ua="UA"):
@@ -66,6 +66,23 @@ def test_validation(env):
                 conn.execute("select public.save_push_subscription(%s, %s, %s, %s)", args)
 
 
+def test_endpoint_allow_list(env):
+    dsn, a, _ = env
+    good = ("https://fcm.googleapis.com/x", "https://updates.push.services.mozilla.com/wpush/v2/x",
+            "https://web.push.apple.com/x", "https://api.push.apple.com/x", "https://par02p.notify.windows.com/w/x",
+            "https://db5.wns.windows.com/x", "https://FCM.googleapis.com:443/x")
+    bad = ("https://evil.test/x", "http://fcm.googleapis.com/x", "https://fcm.googleapis.com:8443/x",
+           "https://u@fcm.googleapis.com/x", "https://fcm.googleapis.com@evil.test/x",
+           "https://fcm.googleapis.com.evil.test/x", "https://127.0.0.1/x", "https://notify.windows.com/x",
+           "https://evil.test/fcm.googleapis.com")
+    with psycopg.connect(dsn) as conn, as_user(conn, a):
+        for ep in good:
+            save(conn, endpoint=ep)
+        for ep in bad:
+            with pytest.raises(psycopg.errors.InvalidParameterValue), conn.transaction():
+                save(conn, endpoint=ep)
+
+
 def test_aal1_and_anon_see_and_write_nothing(env):
     dsn, a, _ = env
     seed(dsn, a)
@@ -73,7 +90,7 @@ def test_aal1_and_anon_see_and_write_nothing(env):
         with as_user(conn, a, aal="aal1"):
             assert count(conn) == 0
             with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
-                save(conn, endpoint="https://push.example.test/other")
+                save(conn, endpoint="https://fcm.googleapis.com/fcm/send/other")
         with as_user(conn, None, role="anon"):
             for sql in ("select count(*) from public.push_subscriptions",
                         "select public.save_push_subscription('https://x.test/', 'p', 'a', '')",
@@ -86,7 +103,7 @@ def test_agent_role_selects_updates_deletes_but_never_inserts(env):
     dsn, a, b = env
     with _admin(dsn) as admin:
         admin.execute("insert into public.push_subscriptions (user_id, endpoint, p256dh, auth) values "
-                      "(%s, %s, 'k', 'a'), (%s, %s, 'k', 'a')", (a, EP, b, "https://push.example.test/b"))
+                      "(%s, %s, 'k', 'a'), (%s, %s, 'k', 'a')", (a, EP, b, "https://fcm.googleapis.com/fcm/send/b"))
     with psycopg.connect(agent_dsn(dsn, a), autocommit=True) as ag:
         assert ag.execute("select endpoint from public.push_subscriptions").fetchall() == [(EP,)]  # a's only
         ag.execute("update public.push_subscriptions set last_ok_at = now(), failures = 3")
