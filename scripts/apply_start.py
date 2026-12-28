@@ -204,10 +204,6 @@ def run_session_start(args, work: Path) -> int:
     o = Opts(ats=args.ats, job_keys=keys, exclude=list(args.exclude or []), dry=args.dry_run,
              allow_example=args.allow_example, housekeeping=not args.next, preflight=not args.no_preflight)
     res = session_start(sh, work, work.parent, o)
-    from scripts.guard_helpers import approval_channel
-
-    res["approval_channel"] = approval_channel()
-    print(f"approval channel: {res['approval_channel']}", file=sys.stderr)
     print(json.dumps(res, ensure_ascii=False))
     return 3 if res["status"] == "none" else 0
 

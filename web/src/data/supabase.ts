@@ -1,9 +1,9 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { EMPTY_JOB, LEAN_FIELDS, type AgentStatus, type ApprovalRow, type AuthApi, type ChangeInfo, type CommandKind, type CommandRow,
-  type DataApi, type DocumentRow, type JobAction, type JobRow, type JobsQuery, type QuestionRow, type RunRow, type Section, type Table } from './api';
+import { EMPTY_JOB, LEAN_FIELDS, type AgentStatus, type AuthApi, type ChangeInfo, type CommandKind, type CommandRow,
+  type DataApi, type DocumentRow, type JobDetail, type JobAction, type JobRow, type JobsQuery, type QuestionRow, type RunRow, type Section, type Table } from './api';
 import type { FunctionName, JobsBoardRow, QuestionsRow, RunsRow } from './db-types';
 import { ApiError } from './errors';
-import { AGENT_FIELDS, APPROVAL_FIELDS, APPROVAL_LIST_FIELDS, COMMAND_FIELDS, COMMANDS_LIMIT, DOCUMENT_FIELDS, toAgent, toApproval, toCommand, toDocument } from './remote';
+import { AGENT_FIELDS, COMMAND_FIELDS, COMMANDS_LIMIT, DOCUMENT_FIELDS, toAgent, toCommand, toDocument } from './remote';
 
 // Typed against the generated db-types.ts: a renamed or dropped column or function fails `tsc`.
 const RPC: Record<JobAction, FunctionName> = {
@@ -23,9 +23,17 @@ const ID_CHUNK = 200;
 /** The browser only ever gets the publishable key; row access is enforced by RLS and aal2 in the database. */
 export function createSupabaseClient(url: string, publishableKey: string): SupabaseClient {
   if (!url || !publishableKey) throw new Error('Supabase URL or publishable key missing');
-  return createClient(url, publishableKey, {
+  sharedClient = createClient(url, publishableKey, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
   });
+  return sharedClient;
+}
+
+let sharedClient: SupabaseClient | undefined;
+/** The app's one client (set by createSupabaseClient), for modules outside the DataApi (web push). */
+export function getSupabaseClient(): SupabaseClient {
+  if (!sharedClient) throw new Error('The app is not connected yet');
+  return sharedClient;
 }
 
 /** `%`, `_` and backslash are LIKE wildcards/escape: make them literal. */
@@ -38,6 +46,14 @@ export function searchFilter(term: string): string {
 
 function fail(e: { message: string; code?: string }): never {
   throw new ApiError(e.message, e.code ?? '');
+}
+
+const DETAIL_BATCH = 25;
+const DETAIL_FN = 'job_detail' satisfies FunctionName;
+const DETAILS_FN = 'job_details' satisfies FunctionName;
+function toDetail(r: Record<string, unknown>): JobDetail {
+  return { row: lean(r.row), documents: ((r.documents ?? []) as Record<string, unknown>[]).map(toDocument),
+    description: typeof r.description === 'string' ? r.description : null };
 }
 
 const lean = (r: unknown): JobRow => ({ ...EMPTY_JOB, ...(r as Partial<JobRow>) });
@@ -109,6 +125,19 @@ export class SupabaseApi implements DataApi {
     return data ? lean(data) : null;
   }
 
+  async getJobDetail(jobKey: string): Promise<JobDetail | null> {
+    const { data, error } = await this.sb.rpc(DETAIL_FN, { p_job_key: jobKey });
+    if (error) fail(error);
+    return data ? toDetail(data as Record<string, unknown>) : null;
+  }
+
+  async getJobDetails(jobKeys: string[]): Promise<JobDetail[]> {
+    if (!jobKeys.length) return [];
+    const { data, error } = await this.sb.rpc(DETAILS_FN, { p_job_keys: jobKeys.slice(0, DETAIL_BATCH) });
+    if (error) fail(error);
+    return ((data ?? []) as Record<string, unknown>[]).map(toDetail);
+  }
+
   async countJobs(): Promise<Record<Section, number>> {
     // One call for every section (job_counts, RLS as for the list); sections it leaves out have no rows.
     const { data, error } = await this.sb.rpc('job_counts');
@@ -178,32 +207,6 @@ export class SupabaseApi implements DataApi {
     return toAgent(data as Record<string, unknown> | null);
   }
 
-  async listApprovals(opts: { pendingOnly?: boolean } = {}): Promise<ApprovalRow[]> {
-    let q = this.sb.from('approvals').select(APPROVAL_LIST_FIELDS.join(', '));
-    if (opts.pendingOnly) q = q.eq('status', 'pending');
-    const { data, error } = await q.order('id', { ascending: false }).limit(COMMANDS_LIMIT);
-    if (error) fail(error);
-    return ((data ?? []) as unknown as Record<string, unknown>[]).map(toApproval);
-  }
-
-  async getApproval(id: number): Promise<ApprovalRow | null> {
-    const { data, error } = await this.sb.from('approvals').select(APPROVAL_FIELDS.join(', ')).eq('id', id).maybeSingle();
-    if (error) fail(error);
-    return data ? toApproval(data as unknown as Record<string, unknown>) : null;
-  }
-
-  async approvalScreenshot(id: number): Promise<string | null> {
-    const { data, error } = await this.sb.rpc('approval_screenshot', { p_id: id });
-    if (error) fail(error);
-    return typeof data === 'string' && data ? data : null;
-  }
-
-  async answerApproval(id: number, verdict: string, answer = ''): Promise<ApprovalRow> {
-    const { data, error } = await this.sb.rpc('answer_approval', { p_id: id, p_verdict: verdict, p_answer: answer });
-    if (error) fail(error);
-    return toApproval(data as Record<string, unknown>);
-  }
-
   /** Never `select('*')`: `content` is a bytea column, fetched only through `document_content`. */
   async listDocuments(jobKey: string): Promise<DocumentRow[]> {
     const { data, error } = await this.sb.from('documents').select(DOCUMENT_FIELDS.join(', ')).eq('job_key', jobKey).order('kind');
@@ -221,10 +224,10 @@ export class SupabaseApi implements DataApi {
    *  removes it (supabase-js resolves that asynchronously, which is why the topic must not be reused). */
   subscribe(onChange: (table: Table, info?: ChangeInfo) => void, onResync?: () => void): () => void {
     let ch = this.sb.channel(`jobbot-changes-${++channelSeq}`);
-    for (const table of ['user_jobs', 'questions', 'runs', 'commands', 'approvals'] as const) {
+    for (const table of ['user_jobs', 'questions', 'runs', 'commands'] as const) {
       ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, (payload) => {
         const p = payload as { new?: Record<string, unknown>; old?: Record<string, unknown>; eventType?: ChangeInfo['event'] };
-        if (table === 'commands' || table === 'approvals') {
+        if (table === 'commands') {
           // Small rows: the payload is the new row (a delete carries only the old key). No bytea ever travels here.
           const row = p.eventType === 'DELETE' ? p.old : p.new;
           onChange(table, row ? { event: p.eventType, row } : undefined);
@@ -268,6 +271,12 @@ export class SupabaseAuth implements AuthApi {
     if (error) {
       // A failed token refresh offline is not a sign-out: tell the app so it can show the offline shell.
       if (error.name === 'AuthRetryableFetchError') throw new ApiError(error.message, 'network');
+      // The refresh token is gone or rejected (4xx): the session is definitively over. A 5xx, a timeout (408) or a rate
+      // limit (429) is transient and keeps the cache.
+      if (error.name === 'AuthSessionMissingError' || (typeof error.status === 'number' && error.status >= 400 && error.status < 500
+          && error.status !== 408 && error.status !== 429)) {
+        throw new ApiError(error.message, 'auth_expired');
+      }
       fail(error);
     }
     const s = data.session;

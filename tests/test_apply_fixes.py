@@ -113,7 +113,7 @@ def test_applier_instructions_cover_the_report_fixes():
     assert "never `cd`" in flat and "no parentheses" in flat
     assert "as the LAST fill step" in flat and "Autocomplete text fields" in flat and "does NOT register" in flat
     assert "fill-plan" in flat and "page.txt" in flat and '"progress"' in flat
-    assert len(a.splitlines()) < 180  # phone-mode screenshot step added
+    assert len(a.splitlines()) < 180
 
 
 def test_completeness_warnings_for_workday_only():

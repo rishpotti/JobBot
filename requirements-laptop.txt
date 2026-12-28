@@ -1,0 +1,3 @@
+# Laptop-only extras (web push sender, scripts/webpush.py). GitHub Actions installs requirements.txt only.
+-r requirements.txt
+pywebpush==2.5.0

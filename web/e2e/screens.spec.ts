@@ -59,17 +59,11 @@ test('phone: tabs navigate between screens and cards open the drawer', async ({ 
   await expect(page.getByText(/Last scraper run/)).toBeVisible();
 });
 
-test('desktop: approve Go on the seeded submit approval through the confirm dialog', async ({ page }) => {
+test('desktop: the Inbox has no approvals screen; submit approvals are answered in the Claude app', async ({ page }) => {
   await signIn(page, '/inbox');
-  await expect(page.getByRole('heading', { name: 'Approvals' })).toBeVisible();
-  await page.getByRole('link', { name: /Northwind Labs: ML Engineer/ }).click();
-  await expect(page.getByRole('img', { name: /Screenshot of the filled application form/ })).toBeVisible();
-  await page.getByRole('button', { name: 'Go', exact: true }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText(/Submit the application to Northwind Labs/)).toBeVisible();
-  await dialog.getByRole('button', { name: 'Yes, submit' }).click();
-  await expect(page.getByText(/Answered: Go/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Go', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Questions' })).toBeVisible();
+  await expect(page.getByText('Submit approvals are answered in the Claude app.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Approvals' })).toHaveCount(0);
 });
 
 test('phone: queue Apply (1) from Select mode and see it in Activity', async ({ page }) => {

@@ -1,7 +1,8 @@
 """
 Phone push for hot jobs through ntfy.sh. Only company, title and fit score are sent (plus the job URL as the tap
 target): never the description or any candidate data. The topic is a secret read from env NTFY_TOPIC (.env) and is
-never logged or committed.
+never logged or committed. A second channel, web push to the phone's installed web app (scripts/webpush.py), is used
+too when VAPID_PRIVATE_KEY and JOBBOT_PG_DSN are set; its tap target is the app's job drawer when JOBBOT_APP_URL is set.
 
     python -m scripts.notify test
     python -m scripts.notify hot [--dry-run]     push each hot row not yet notified (rated, ready or manual: a row
@@ -9,7 +10,7 @@ never logged or committed.
                                                  stamping hot_notified per push
     python -m scripts.notify audit --file logs/audit-YYYY-MM-DD.md [--dry-run]
                                                  one push with the counts from the file's AUDIT_SUMMARY line
-                                                 (no job text); a no-op without NTFY_TOPIC
+                                                 (no job text); a no-op without NTFY_TOPIC or web push
 
     python -m scripts.notify accounts [--max 5] [--dry-run]
                                                  one push per login site needing an account (tap opens the posting
@@ -40,6 +41,7 @@ if __package__ in (None, ""):
 
 from jobbot import config  # noqa: E402
 from jobbot import jobqueue as q  # noqa: E402
+from scripts import webpush  # noqa: E402
 
 log = logging.getLogger("jobbot.notify")
 NTFY_BASE = "https://ntfy.sh/"
@@ -78,12 +80,15 @@ def _send(req, what: str = "push") -> bool:
     return False
 
 
-def push(title: str, message: str, url: str | None = None, dry_run: bool = False) -> bool:
-    """Posts one notification. True when sent (or when dry_run); False when skipped or failed. Never raises."""
-    topic = config.env("NTFY_TOPIC")
-    if not topic:
-        log.warning("NTFY_TOPIC is not set; skipping push")
-        return False
+def app_link(job_key: str) -> str | None:
+    """Deep link to the job's drawer in the web app (`<JOBBOT_APP_URL>/jobs?job=<key>`); None without JOBBOT_APP_URL."""
+    base = config.env("JOBBOT_APP_URL").rstrip("/")
+    if not job_key or urllib.parse.urlsplit(base).scheme not in ("http", "https"):
+        return None
+    return f"{base}/jobs?job={urllib.parse.quote(str(job_key), safe='')}"
+
+
+def _ntfy_push(topic: str, title: str, message: str, url: str | None, dry_run: bool) -> bool:
     if dry_run:
         print(f"[dry-run] would push: {title} | {message}" + (f" | {url}" if url else ""))
         return True
@@ -92,6 +97,28 @@ def push(title: str, message: str, url: str | None = None, dry_run: bool = False
         headers["Click"] = click_url(url)
     req = urllib.request.Request(NTFY_BASE + topic, data=message.encode("utf-8"), headers=headers, method="POST")
     return _send(req)
+
+
+def push(title: str, message: str, url: str | None = None, dry_run: bool = False,
+         web_url: str | None = None) -> bool:
+    """Posts one notification to ntfy (when NTFY_TOPIC is set) and to the web app's push subscriptions (when
+    VAPID_PRIVATE_KEY and the agent's database login are set). `web_url` is the tap target for web push (default:
+    `url`). True when either channel sent (or when dry_run); False when skipped or failed. Never raises."""
+    topic = config.env("NTFY_TOPIC")
+    web = webpush.configured()
+    if not topic and not web:
+        log.warning("NTFY_TOPIC is not set; skipping push")
+        return False
+    sent = False
+    if topic:
+        sent = _ntfy_push(topic, title, message, url, dry_run)
+    if web:
+        try:
+            res = webpush.send(title, message, web_url or url, dry_run)
+            sent = sent or bool(res.get("sent"))
+        except Exception as exc:  # noqa: BLE001 - never raises
+            log.warning("web push failed: %s", type(exc).__name__)
+    return sent
 
 
 def hot_message(row: dict) -> tuple[str, str]:
@@ -129,7 +156,9 @@ def notify_hot(sh, dry_run: bool = False, max_pushes: int | None = None) -> dict
     sent: list[str] = []
     for r in rows[:max_pushes]:
         title, message = hot_message(r)
-        if push(title, message, r.get("url") or None, dry_run):
+        link = app_link(str(r.get("job_key", "")))
+        extra = {"web_url": link} if link else {}  # the phone app opens the job's drawer; ntfy keeps the posting URL
+        if push(title, message, r.get("url") or None, dry_run, **extra):
             sent.append(r["job_key"])
             if not dry_run:
                 q.mark_notified(sh, [r["job_key"]], False)
@@ -419,7 +448,7 @@ def main(argv: list[str] | None = None, sh=None) -> int:
         print(f"{'[dry-run] ' if args.dry_run else ''}accounts needed {res['needed']}; pushed {res['pushed']}"
               + ("; summary push" if res["summary_push"] else ""))
         return 0
-    if not config.env("NTFY_TOPIC"):
+    if not config.env("NTFY_TOPIC") and not webpush.configured():
         log.warning("NTFY_TOPIC is not set; nothing to do")
         return 0
     if args.cmd == "audit":

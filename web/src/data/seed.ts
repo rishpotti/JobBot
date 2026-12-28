@@ -1,4 +1,4 @@
-import type { AgentStatus, ApprovalRow, CommandRow, DocumentRow, JobRow, QuestionRow, RunRow, Section } from './api';
+import type { AgentStatus, CommandRow, DocumentRow, JobRow, QuestionRow, RunRow, Section } from './api';
 
 const DAY = 86_400_000;
 const iso = (offsetDays: number, now: number) => new Date(now - offsetDays * DAY).toISOString().replace(/\.\d+Z$/, 'Z');
@@ -47,14 +47,13 @@ function sectionOf(status: string, fit: number | null, hot: boolean, topFitMin =
 export { sectionOf };
 
 /** A 1x1 PNG: the seeded "filled form" screenshot. */
-export const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 /** A minimal one-page PDF, base64 (what `document_content` returns). */
 export const TINY_PDF_B64 = btoa('%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n' +
   '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF');
 
 export interface Seed {
   jobs: JobRow[]; descriptions: Record<number, string>; questions: QuestionRow[]; runs: RunRow[];
-  approvals: ApprovalRow[]; screenshots: Record<number, string>; commands: CommandRow[]; agent: AgentStatus;
+  commands: CommandRow[]; agent: AgentStatus;
   documents: DocumentRow[]; documentContents: Record<number, string>;
 }
 
@@ -103,15 +102,6 @@ export function makeSeed(now: number = Date.now()): Seed {
   const stamp = (offsetMin: number) => new Date(now + offsetMin * 60_000).toISOString().replace(/\.\d+Z$/, 'Z');
   const first = jobs[0]!;
   const second = jobs[1]!;
-  const approvals: ApprovalRow[] = [
-    { id: 1, command_id: 11, job_key: first.job_key, kind: 'submit', title: `${first.company}: ${first.title}`,
-      body: 'CHECKS\n- resume: tailored (coverage 86%)\n- unticked agreements: none\n- questions: all answered from the profile\n\nFILLED\nName, email, phone, resume, work authorization: Yes',
-      options: [], has_screenshot: true, status: 'pending', verdict: null, answer: '', answered_at: null,
-      created_at: stamp(-6), expires_at: stamp(114) },
-    { id: 2, command_id: 11, job_key: second.job_key, kind: 'question', title: `${second.company}: Expected salary?`,
-      body: 'The form asks for your expected salary. It is not in the profile or answer bank.', options: ['Open to discuss', '$150,000'],
-      has_screenshot: false, status: 'pending', verdict: null, answer: '', answered_at: null, created_at: stamp(-4), expires_at: stamp(116) },
-  ];
   const commands: CommandRow[] = [
     { id: 12, kind: 'tailor', payload: { job_keys: [jobs[3]!.job_key], force: false }, status: 'done', created_at: stamp(-300),
       picked_at: stamp(-299), finished_at: stamp(-290), result: { tailored: 1 }, error: '', cancel_requested: false },
@@ -125,6 +115,6 @@ export function makeSeed(now: number = Date.now()): Seed {
   const documents: DocumentRow[] = [
     { id: 1, job_key: first.job_key, kind: 'resume', file_name: `${first.company.replace(/\s+/g, '_')}_resume.pdf`, size: 61_440, updated_at: stamp(-400) },
   ];
-  return { jobs, descriptions, questions, runs, approvals, screenshots: { 1: TINY_PNG }, commands, agent, documents,
+  return { jobs, descriptions, questions, runs, commands, agent, documents,
     documentContents: { 1: TINY_PDF_B64 } };
 }

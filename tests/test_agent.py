@@ -31,7 +31,7 @@ class FakeProc:
 class FakeStore:
     def __init__(self, owned=()):
         self.queue, self.owned = [], set(owned)
-        self.finished, self.beats, self.closed, self.state = {}, [], [], {}
+        self.finished, self.beats, self.state = {}, [], {}
         self.running, self.docs = [], []   # running: ids of this agent's `running` commands in the database
         self.fail_claim = False
 
@@ -51,10 +51,6 @@ class FakeStore:
 
     def owned_job_keys(self, keys):
         return {k for k in keys if k in self.owned}
-
-    def close_approvals(self, cid, status="cancelled"):
-        self.closed.append((cid, status))
-        return 0
 
 
 class FakePause:
@@ -353,7 +349,6 @@ def test_exit_codes(env, code, status, error):
     env.spawned[0].code = code
     ag.tick()
     assert env.store.finished[6][0] == status and env.store.finished[6][2] == error
-    assert env.store.closed == [(6, "expired")]
     assert env.docs == [["ready1"]]
     assert env.pushes[-1][0] == f"JobBot: apply {status}"
     assert env.pushes[-1][2] == "https://app.example.com/activity"
@@ -398,7 +393,6 @@ def test_cancel_flow(env):
     ag.tick()
     assert env.killed == [proc.pid]
     assert env.store.finished[20][0] == "cancelled"
-    assert env.store.closed == [(20, "expired")]
     assert not ag.sessions
     assert not any(t.endswith("failed") or t.endswith("done") for t, _, _ in env.pushes)
 
@@ -444,13 +438,12 @@ def test_db_error_in_claim_is_survived(env):
 
 # ── startup, heartbeat, once ─────────────────────────────────────────────────
 
-def test_start_fails_stale_running_and_closes_their_approvals(env):
+def test_start_fails_stale_running(env):
     env.store.running = [21, 22]
     ag = env.make()
     ag.start()
     assert [env.store.finished[c][0] for c in (21, 22)] == ["failed", "failed"]
     assert "no longer tracked" in env.store.finished[21][2]
-    assert env.store.closed == [(21, "expired"), (22, "expired")]
 
 
 def test_heartbeat_content_and_cadence(env):
@@ -558,12 +551,11 @@ def ps(name):
 
 @pytest.mark.parametrize("name", ["apply_session.ps1", "tailor_session.ps1"])
 def test_session_scripts_phone_switches(name):
-    """Phone-started sessions keep approvals in the chat, answered from the Claude app over Remote Control."""
+    """Phone-started sessions keep their go in the chat, answered from the Claude app over Remote Control."""
     text = ps(name)
     assert "[switch]$Phone" in text and "[long]$CommandId" in text
     assert "-Phone needs -CommandId" in text
-    assert "$env:JOBBOT_APPROVAL_CHANNEL = " not in text and "scripts.approvals" not in text
-    assert "Remove-Item Env:JOBBOT_APPROVAL_CHANNEL" in text
+    assert "JOBBOT_APPROVAL_CHANNEL" not in text and "scripts.approvals" not in text
     kind = "apply" if name.startswith("apply") else "tailor"
     assert f'"JobBot {kind} #$CommandId"' in text and "--remote-control $rcName" in text
 
@@ -660,7 +652,6 @@ def test_restart_adopts_a_live_console_and_does_not_fail_it(env):
     assert status == "failed" and result["adopted"] is True
     assert error == "outcome unknown (agent restarted during the session)"
     assert env.pushes[-1][0] == "JobBot: apply ended (outcome unknown)"
-    assert (5, "expired") in env.store.closed
     # the freed slot goes to the queued tailor, which is now the only session in the state file
     assert len(env.spawned) == 2 and [x["command_id"] for x in json.loads(env.state.read_text())["sessions"]] == [6]
 
@@ -669,7 +660,7 @@ def test_restart_with_a_reused_pid_is_not_adopted(env):
     pid = _crashed_agent(env)
     ag2 = env.make(proc_start=lambda p: 10**9 if p == pid else None)  # same pid, other creation time
     ag2.start()
-    assert not ag2.busy() and env.store.closed == [(5, "expired")]  # normal crash recovery
+    assert not ag2.busy()  # normal crash recovery
 
 
 def test_restart_with_a_dead_console_fails_its_running_command(env):
@@ -677,15 +668,15 @@ def test_restart_with_a_dead_console_fails_its_running_command(env):
     ag2 = env.make(proc_start=lambda p: None)
     env.store.state[5] = {"status": "running", "cancel_requested": False}
     ag2.start()
-    assert env.store.finished[5][0] == "failed" and (5, "expired") in env.store.closed
+    assert env.store.finished[5][0] == "failed"
 
 
-def test_dead_session_closes_approvals_even_if_already_finished(env):
+def test_dead_session_already_finished_is_left_alone(env):
     _crashed_agent(env)
     ag2 = env.make(proc_start=lambda p: None)
     env.store.state[5] = {"status": "failed", "cancel_requested": False}
     ag2.start()
-    assert 5 not in env.store.finished and env.store.closed == [(5, "expired")]
+    assert 5 not in env.store.finished
 
 
 def test_session_without_a_creation_time_is_never_adopted(env):
@@ -706,7 +697,7 @@ def test_stale_commands_are_failed_even_while_a_session_is_adopted(env):
     ag2 = env.make()
     ag2.start()
     assert ag2.sessions[5].adopted and 5 not in env.store.finished
-    assert env.store.finished[31][0] == "failed" and env.store.closed == [(31, "expired")]
+    assert env.store.finished[31][0] == "failed"
 
 
 def test_adopted_session_can_be_cancelled(env):

@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { BackendContext } from './backend';
 import { FakeApi, FakeAuth } from './fake';
-import { useAgent, useAnswerApproval, useApprovals, useCancelCommand, useCommands, useQueueCommand, useRealtimeSync } from './queries';
+import { useAgent, useCancelCommand, useCommands, useQueueCommand, useRealtimeSync } from './queries';
 
 function setup() {
   const data = new FakeApi();
@@ -19,22 +19,17 @@ function setup() {
 const count = (d: FakeApi, m: string) => d.calls.filter((c) => c.method === m).length;
 
 describe('realtime patches small rows from the payload', () => {
-  it('a command and an approval change the cache with no refetch', async () => {
+  it('a command change updates the cache with no refetch', async () => {
     const { data, wrapper } = setup();
     const { result } = renderHook(() => ({
-      commands: useCommands(), pending: useApprovals({ pendingOnly: true }), all: useApprovals(), sync: useRealtimeSync(),
+      commands: useCommands(), sync: useRealtimeSync(),
     }), { wrapper });
-    await waitFor(() => expect(result.current.commands.data && result.current.pending.data && result.current.all.data ).toBeTruthy());
+    await waitFor(() => expect(result.current.commands.data).toBeTruthy());
     const before = data.calls.length;
 
     const running = result.current.commands.data!.find((c) => c.status === 'running')!;
     act(() => data.externalCommand(running.id, { status: 'done', finished_at: new Date().toISOString() }));
     await waitFor(() => expect(result.current.commands.data!.find((c) => c.id === running.id)!.status).toBe('done'));
-
-    const a = act(() => { data.externalApproval({ job_key: 'k', kind: 'confirm', title: 'Continue?' }); });
-    await Promise.resolve(a);
-    await waitFor(() => expect(result.current.pending.data!.map((x) => x.title)).toContain('Continue?'));
-    expect(result.current.all.data!.map((x) => x.title)).toContain('Continue?');
 
     expect(data.calls.length).toBe(before); // nothing was fetched: the payloads were enough
   });
@@ -57,17 +52,6 @@ describe('realtime patches small rows from the payload', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it('answering an approval drops it from the pending list and marks it answered in the full list', async () => {
-    const { data, wrapper } = setup();
-    const { result } = renderHook(() => ({ pending: useApprovals({ pendingOnly: true }), all: useApprovals(), answer: useAnswerApproval() }), { wrapper });
-    await waitFor(() => expect(result.current.pending.data && result.current.all.data).toBeTruthy());
-    const submit = result.current.pending.data!.find((a) => a.kind === 'submit')!;
-    await act(async () => { await result.current.answer.mutateAsync({ id: submit.id, verdict: 'go' }); });
-    await waitFor(() => expect(result.current.pending.data!.map((a) => a.id)).not.toContain(submit.id));
-    expect(result.current.all.data!.find((a) => a.id === submit.id)).toMatchObject({ status: 'answered', verdict: 'go' });
-    expect(count(data, 'listApprovals')).toBe(2);
   });
 
   it('queueing and cancelling update the cached list at once', async () => {

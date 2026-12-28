@@ -7,7 +7,7 @@ One instance (work/agent.lock). Every 30 s and on every change it writes a heart
 sessions); every `--poll` seconds it claims the oldest queued command, re-validates the payload (it is data from the
 database, never trusted), and starts the same Claude Code session the dashboard starts: an argument list for
 PowerShell (never a shell string), in a new console. A running session is tracked until it exits or the app asks to
-cancel it (the process tree is killed). Approvals of a finished session are closed, its documents are synced, and an
+cancel it (the process tree is killed). Its documents are synced when it ends, and an
 ntfy push says how it went. Only the laptop's own rules apply: paused, a live rating run, or another session running
 refuse a command (the same checks as scripts/dashboard.py).
 """
@@ -95,7 +95,7 @@ def _peek_alive(pid: int, ctime: int | None, proc_start=None) -> bool:
 
 
 def _running_ids(agent_id: str) -> list[int]:
-    """The ids of this agent's `running` commands (read before they are failed, so their approvals can be closed)."""
+    """The ids of this agent's `running` commands (read before they are failed)."""
     from jobbot.store import pg
 
     return [int(r["id"]) for r in pg._run("select id from public.commands where agent_id = %s and status = 'running' "
@@ -515,8 +515,6 @@ class Agent:
             self.close(s, code)  # records the outcome (pending + state) before the session leaves the state file
 
     def close(self, s: Session, code: int) -> None:
-        with contextlib.suppress(Exception):
-            self.store.close_approvals(s.command_id, "expired")
         label = f"{s.kind}{' (dry run)' if s.dry else ''}"
         result = {"job_keys": s.job_keys, **({"skipped": s.skipped} if s.skipped else {}),
                   **({"dry": True} if s.dry else {}), **({"adopted": True} if s.adopted else {})}
@@ -540,7 +538,7 @@ class Agent:
     def start(self) -> None:
         """Re-adopts a session console of a previous agent process that is still alive (same pid and creation time),
         retries outcomes that were never written, then fails what is left of this agent's `running` commands (not the
-        adopted ones). Every ended command gets its approvals closed. A recorded session without a creation time is
+        adopted ones). A recorded session without a creation time is
         never adopted (a reused pid could not be told apart)."""
         state = self.load_state()
         for p in state.get("pending", []):
@@ -563,7 +561,6 @@ class Agent:
             else:
                 dead.append(cid)
         for cid in dead:
-            self._close_approvals(cid)
             try:
                 if self.store.command_state(cid)["status"] == "running":
                     self.finish(cid, "failed", error="the session ended while the agent was not running")
@@ -576,17 +573,12 @@ class Agent:
         except Exception:  # noqa: BLE001
             log.warning("could not list this agent's running commands", exc_info=True)
             stale = []
-        for cid in stale:  # close approvals first (voids unused goes), then fail; adopted sessions are left alone
-            self._close_approvals(cid)
+        for cid in stale:  # adopted sessions are left alone
             self.finish(cid, "failed", error="the agent restarted; the session is no longer tracked")
         if stale:
             log.info("marked %d stale running command(s) failed", len(stale))
         if self.sessions:
             log.info("%d adopted session(s) kept", len(self.sessions))
-
-    def _close_approvals(self, command_id: int) -> None:
-        with contextlib.suppress(Exception):
-            self.store.close_approvals(command_id, "expired")
 
     def tick(self) -> bool:
         """One pass; True when a command was claimed."""

@@ -1,11 +1,13 @@
 /// <reference types="vitest/config" />
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
-import { checkPublicEnv, headersFile, securityHeaders, supabaseOrigins } from './headers.ts';
+import { checkPublicEnv, headersFile, preconnectOrigin, securityHeaders, supabaseOrigins } from './headers.ts';
+
+const pkg = JSON.parse(readFileSync(resolve(process.cwd(), 'package.json'), 'utf8')) as { version: string };
 
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
@@ -41,9 +43,24 @@ export default defineConfig(({ command, mode }) => {
     },
   };
 
+  // Open the connection to the Supabase API while the page loads (DNS + TLS is ~0.5 s cold on a phone). The origin is
+  // the one already in the bundle and in connect-src; nothing else is added. Not for the fake backend (no network).
+  const preconnectPlugin: Plugin = {
+    name: 'jobbot-preconnect',
+    transformIndexHtml() {
+      const origin = fake ? null : preconnectOrigin(url);
+      if (!origin) return [];
+      return [
+        { tag: 'link', attrs: { rel: 'preconnect', href: origin, crossorigin: '' }, injectTo: 'head-prepend' as const },
+        { tag: 'link', attrs: { rel: 'dns-prefetch', href: origin }, injectTo: 'head-prepend' as const },
+      ];
+    },
+  };
+
   return {
     plugins: [
       react(),
+      preconnectPlugin,
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
@@ -73,6 +90,8 @@ export default defineConfig(({ command, mode }) => {
           navigateFallback: '/index.html',
           runtimeCaching: [],
           cleanupOutdatedCaches: true,
+          // Web push handlers (public/push-sw.js): push + notificationclick.
+          importScripts: ['push-sw.js'],
           // A new release takes over at once (next open or reload gets it); without these it waited until every
           // tab and the installed app were closed.
           skipWaiting: true,
@@ -81,8 +100,27 @@ export default defineConfig(({ command, mode }) => {
       }),
       headersPlugin,
     ],
-    define: { 'import.meta.env.VITE_FAKE_BACKEND': JSON.stringify(fake ? '1' : '') },
-    build: { sourcemap: false, target: 'es2022', chunkSizeWarningLimit: 700 },
+    define: {
+      'import.meta.env.VITE_FAKE_BACKEND': JSON.stringify(fake ? '1' : ''),
+      // Busts the on-device query cache (data/persist.ts) with every build.
+      'import.meta.env.VITE_APP_BUILD': JSON.stringify(`${pkg.version}-${Date.now().toString(36)}`),
+    },
+    build: {
+      sourcemap: false,
+      target: 'es2022',
+      rollupOptions: {
+        output: {
+          // Vendors in stable chunks: a release that changes only app code does not re-download them.
+          manualChunks(id: string) {
+            if (!id.includes('node_modules')) return undefined;
+            if (/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(id)) return 'vendor-react';
+            if (id.includes('@supabase')) return 'vendor-supabase';
+            if (id.includes('@tanstack')) return 'vendor-tanstack';
+            return undefined;
+          },
+        },
+      },
+    },
     test: {
       environment: 'jsdom',
       setupFiles: ['./src/test/setup.ts'],

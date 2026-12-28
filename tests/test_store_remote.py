@@ -8,7 +8,7 @@ import threading
 import psycopg
 import pytest
 from pgutil import add_auth_user, agent_dsn
-from test_agent_sql import commit_as, new_approval, seed_jobs
+from test_agent_sql import commit_as, seed_jobs
 
 from jobbot.store import pg, remote
 
@@ -147,131 +147,6 @@ def test_fail_stale_running(env):
 def test_owned_job_keys(env):
     assert remote.owned_job_keys(["k1", "k2", "bk1", "arch", "nope"]) == {"k1", "k2"}
     assert remote.owned_job_keys([]) == set()
-
-
-def test_create_and_get_approval(env):
-    dsn, a, _ = env
-    cid = queue(dsn, a)
-    aid = remote.create_approval("k1", "question", "Visa?", "body", options=["Yes", "No"], command_id=cid)
-    row = remote.get_approval(aid)
-    assert row["status"] == "pending" and row["verdict"] is None and row["options"] == ["Yes", "No"]
-    assert row["command_id"] == cid and row["has_screenshot"] is False and row["user_id"] == a
-    assert row["created_at"].endswith("Z") and row["expires_at"].endswith("Z") and row["answered_at"] is None
-    with pytest.raises(LookupError):
-        remote.get_approval(999999)
-    assert sql(dsn, "select count(*) from public.approval_media") == [(0,)]
-
-
-def test_create_approval_with_screenshot_and_expiry(env):
-    dsn, a, _ = env
-    aid = remote.create_approval("k1", "submit", "Submit?", screenshot=b"\x89PNGdata", mime="image/jpeg",
-                                 expires_minutes=5)
-    assert remote.get_approval(aid)["has_screenshot"] is True
-    assert sql(dsn, "select screenshot, mime from public.approval_media where approval_id = %s", (aid,)) == [
-        (b"\x89PNGdata", "image/jpeg")]
-    left = sql(dsn, "select extract(epoch from expires_at - now()) from public.approvals where id = %s", (aid,))
-    assert 200 < float(left[0][0]) <= 300
-    with pytest.raises(ValueError):
-        remote.create_approval("k1", "submit", "x", screenshot=b"x" * 1_572_865)
-    with pytest.raises(psycopg.errors.CheckViolation):
-        remote.create_approval("k1", "weird", "x")
-
-
-def test_create_approval_expires_stale_pending_rows(env):
-    dsn, a, _ = env
-    stale = new_approval(dsn, a, expires_at="2020-01-01")
-    remote.create_approval("k1", "confirm", "ok?")
-    assert remote.get_approval(stale)["status"] == "expired"
-
-
-def test_consume_go(env):
-    dsn, a, _ = env
-    aid = remote.create_approval("k1", "submit", "Submit?")
-    assert remote.consume_go(aid, "k1") is False  # unanswered
-    commit_as(dsn, a, "select id from public.answer_approval(%s, 'go')", (aid,))
-    assert remote.consume_go(aid, "k2") is False  # other job
-    assert remote.consume_go(aid, "k1") is True
-    assert remote.consume_go(aid, "k1") is False  # once
-    assert remote.get_approval(aid)["consumed_at"].endswith("Z")
-
-
-def test_consume_go_refuses_non_go_and_old_answers(env):
-    dsn, a, _ = env
-    skip = remote.create_approval("k1", "submit", "s")
-    commit_as(dsn, a, "select id from public.answer_approval(%s, 'skip')", (skip,))
-    assert remote.consume_go(skip, "k1") is False
-    yes = remote.create_approval("k1", "confirm", "c")
-    commit_as(dsn, a, "select id from public.answer_approval(%s, 'yes')", (yes,))
-    assert remote.consume_go(yes, "k1") is False
-    old = remote.create_approval("k1", "submit", "o")
-    commit_as(dsn, a, "select id from public.answer_approval(%s, 'go')", (old,))
-    sql(dsn, "update public.approvals set answered_at = now() - interval '16 minutes' where id = %s", (old,))
-    assert remote.consume_go(old, "k1") is False  # default max_age 15 min
-    assert remote.consume_go(old, "k1", max_age_s=3600) is True
-    forged = remote.create_approval("k1", "submit", "f")
-    sql(dsn, "update public.approvals set status = 'answered', verdict = 'go', answered_by = 'agent', "
-             "answered_at = now() where id = %s", (forged,))  # answered by a superuser, not through the web function
-    assert remote.consume_go(forged, "k1") is False
-
-
-def test_consume_go_requires_a_submit_approval(env):
-    dsn, a, _ = env
-    aid = remote.create_approval("k1", "confirm", "c")
-    sql(dsn, "update public.approvals set status = 'answered', verdict = 'go', answered_at = now(), "
-             "answered_by = 'web' where id = %s", (aid,))  # only reachable around answer_approval's kind check
-    assert remote.consume_go(aid, "k1") is False
-
-
-def test_approval_status_is_lean(env):
-    dsn, a, _ = env
-    aid = remote.create_approval("k1", "submit", "t", "x" * 5000)
-    st = remote.approval_status(aid)
-    assert set(st) == {"status", "verdict", "answer", "answered_by", "consumed_at", "expires_at", "job_key", "kind"}
-    assert st["status"] == "pending" and st["kind"] == "submit" and st["expires_at"].endswith("Z")
-    commit_as(dsn, a, "select id from public.answer_approval(%s, 'go')", (aid,))
-    assert remote.approval_status(aid)["verdict"] == "go"
-    with pytest.raises(LookupError):
-        remote.approval_status(999999)
-
-
-def test_close_approvals_voids_an_unused_go(env):
-    dsn, a, _ = env
-    cid = queue(dsn, a)
-    used = remote.create_approval("k1", "submit", "u", command_id=cid)
-    unused = remote.create_approval("k1", "submit", "n", command_id=cid)
-    for i in (used, unused):
-        commit_as(dsn, a, "select id from public.answer_approval(%s, 'go')", (i,))
-    assert remote.consume_go(used, "k1") is True
-    remote.close_approvals(cid, "expired")
-    assert remote.consume_go(unused, "k1") is False
-    voided = sql(dsn, "select id, voided_at is not null from public.approvals where id in (%s, %s) order by id",
-                 (used, unused))
-    assert voided == [(used, False), (unused, True)]
-    remote.close_approvals(cid, "expired")  # idempotent: nothing to void twice
-
-
-def test_consume_go_ignores_another_users_approval(env):
-    dsn, a, b = env
-    other = new_approval(dsn, b, job_key="bk1")
-    commit_as(dsn, b, "select id from public.answer_approval(%s, 'go')", (other,))
-    assert remote.consume_go(other, "bk1") is False
-
-
-def test_close_approvals(env):
-    dsn, a, _ = env
-    cid = queue(dsn, a)
-    one = remote.create_approval("k1", "submit", "1", command_id=cid)
-    two = remote.create_approval("k1", "confirm", "2", command_id=cid)
-    answered = remote.create_approval("k1", "confirm", "3", command_id=cid)
-    commit_as(dsn, a, "select id from public.answer_approval(%s, 'yes')", (answered,))
-    unrelated = remote.create_approval("k1", "submit", "4")
-    assert remote.close_approvals(cid) == 2
-    assert [remote.get_approval(i)["status"] for i in (one, two, answered, unrelated)] == [
-        "cancelled", "cancelled", "answered", "pending"]
-    other = remote.create_approval("k1", "submit", "5", command_id=cid)
-    assert remote.close_approvals(cid, "expired") == 1 and remote.get_approval(other)["status"] == "expired"
-    with pytest.raises(ValueError):
-        remote.close_approvals(cid, "answered")
 
 
 def test_upsert_document_skips_same_sha(env, tmp_path):

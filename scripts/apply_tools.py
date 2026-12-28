@@ -58,7 +58,6 @@ from scripts.guard_helpers import (  # noqa: E402,F401 - re-exported: other modu
     _host,
     _norm_host,
     _under,
-    approval_channel,
     arm_submit,
     record_go,
     registrable,
@@ -78,7 +77,7 @@ SOURCES = ("profile", "answer_bank", "user", "rish", "resume", "generated")
 USER_SOURCES = ("user", "rish")
 RESULT_KEYS = {"job_key", "status", "company", "title", "url", "ats", "resume", "cover_letter", "fields",
                "free_text", "questions_added", "confirmation", "reason", "actions", "submitted_at",
-               "auto_submitted", "submit_tab_id", "submit_ref", "progress", "screenshot_path"}
+               "auto_submitted", "submit_tab_id", "submit_ref", "progress"}
 PRESUBMIT_MAX_LINES = 40
 MAX_ACTIONS = 40
 ACTION_CAPS = {"default": MAX_ACTIONS, "workday": 70}
@@ -641,7 +640,7 @@ def resume_signature(resume_path: Path) -> str:
 def build_packet(claim: dict, profile: dict, bank: str, resume: Path, cover: Path | None, dry: bool,
                  auto_submit: bool, cap: int = MAX_ACTIONS, tenant_line: str = "",
                  roles: list[dict] | None = None, playbook: str = "", progress: list[str] | None = None,
-                 shots: int = SCREENSHOT_BUDGETS["default"], channel: str = "chat") -> str:
+                 shots: int = SCREENSHOT_BUDGETS["default"]) -> str:
     regions = _regions(claim, profile)
     L = ["# Apply packet", "", "## Job",
          f"- Job key (copy exactly into result.json and APPLY_RESULT): {one_line(claim.get('job_key'))}",
@@ -659,8 +658,6 @@ def build_packet(claim: dict, profile: dict, bank: str, resume: Path, cover: Pat
          "## Mode", f"- Mode: {'dry (never click Submit)' if dry else 'live'}",
          f"- auto_submit: {'true' if auto_submit else 'false'}", f"- Action cap: {cap}",
          f"- Screenshot budget: {shots} (the guard blocks more; use find or read_page)"]
-    if channel == "app":
-        L.append("- Approval channel: app")
     L += ["", "## Allowed domains (check-url enforces this)"]
     L += [f"- {d}" for d in allowed_domains(str(claim.get("url", "")), str(claim.get("ats", "")))]
     L += ["", "## Form facts"] + [f"- {f}" for f in form_facts(profile, regions)]
@@ -713,9 +710,6 @@ def cmd_prepare(claim_path: Path, work: Path, root: Path, dry: bool, allow_examp
     ats = str(claim.get("ats", "")).strip().lower()
     auto_ats = {str(a).strip().lower() for a in targets.get("auto_submit_ats", [])}
     auto = (not dry) and ats != "workday" and ats in auto_ats  # workday is always supervised
-    channel = approval_channel()
-    if channel == "app":
-        auto = False  # phone mode: every Submit needs the user's in-app go, never an automatic one
     if auto and os.environ.get("JOBBOT_APPLY_SUPERVISED") == "1":  # apply_session.ps1 without -Unattended
         auto = False
         print("auto-submit off: supervised apply session (every submit waits for go)", file=sys.stderr)
@@ -745,14 +739,14 @@ def cmd_prepare(claim_path: Path, work: Path, root: Path, dry: bool, allow_examp
     (out / "claim.json").write_text(json.dumps(claim, ensure_ascii=False, indent=2), encoding="utf-8")
     packet = out / "packet.md"
     packet.write_text(build_packet(claim, profile, bank, resume_path, cover, dry, auto, cap, tenant_line, roles,
-                                   load_playbook(ats, root), progress, shots, channel), encoding="utf-8")
+                                   load_playbook(ats, root), progress, shots), encoding="utf-8")
     warnings = completeness_warnings(profile, roles, ats)
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
     current = {"job_key": claim["job_key"], "dir": posix_rel(out, root), "resume": str(Path(resume_path).resolve()),
                "cover": str(Path(cover).resolve()) if cover else "", "job_url": str(claim.get("url", "")),
                "ats": ats, "action_cap": cap, "screenshot_budget": shots, "mode": "dry" if dry else "live",
-               "auto_submit": auto, "approval_channel": channel}
+               "auto_submit": auto}
     session_file(work, "current.json").write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"job_key": claim["job_key"], "packet": posix_rel(packet, root), "resume": str(resume_path),
             "auto_submit": auto, "action_cap": cap, "dir": posix_rel(out, root), "progress": progress,
@@ -1172,8 +1166,6 @@ def cmd_approve(work: Path, job_key: str, kind: str) -> str:
     d = apply_dir(work, job_key)
     if kind == "go" and _packet_mode(d) == "dry":
         raise ToolError("dry session: there is no go and nothing is submitted (--fix lets the applier correct a field)")
-    if kind == "go" and approval_channel() == "app":
-        raise ToolError("phone mode: a go comes only from an in-app approval (approve KEY --submit --approval ID)")
     if not record_go(work, d.name, kind):
         raise ToolError(f"nothing is waiting for approval for {job_key}: the applier has not run presubmit yet")
     return f"{kind} recorded for {job_key}: the applier may click again"
@@ -1221,63 +1213,13 @@ def cmd_session_done(work: Path) -> str:
     return "session marked done: the window closes in about 30 seconds"
 
 
-GO_MAX_AGE_S = 15 * 60
-
-
-def verify_go(approval_id: int, job_key: str, fetch=None) -> None:
-    """Phone mode: checks, WITHOUT consuming it, that the approval is the user's own web-answered go for this job
-    (the submit gate consumes it at click time). Raises ToolError otherwise. `fetch` is for tests."""
-    if fetch is None:
-        from jobbot import config
-        from jobbot.store import remote
-
-        config.load_env()
-        fetch = remote.get_approval
-    try:
-        row = fetch(approval_id)
-    except LookupError:
-        raise ToolError(f"approval {approval_id} not found") from None
-    except Exception as e:  # noqa: BLE001 - database down / no DSN: no go
-        raise ToolError(f"approval {approval_id} could not be checked: {str(e)[:200]}") from None
-    why = None
-    if row.get("job_key") != job_key:
-        why = "it belongs to another job"
-    elif row.get("kind") != "submit":
-        why = "it is not a submit approval"
-    elif row.get("status") != "answered" or row.get("verdict") != "go":
-        why = f"it is not an answered go (status {row.get('status')}, verdict {row.get('verdict')})"
-    elif row.get("answered_by") != "web":
-        why = "it was not answered in the web app"
-    elif row.get("consumed_at"):
-        why = "it was already used"
-    elif row.get("voided_at"):
-        why = "its session ended"
-    else:
-        try:
-            at = datetime.fromisoformat(str(row.get("answered_at")).replace("Z", "+00:00"))
-            if (datetime.now(UTC) - at).total_seconds() > GO_MAX_AGE_S:
-                why = "the go is older than 15 minutes"
-        except (TypeError, ValueError):
-            why = "it has no answer time"
-    if why:
-        raise ToolError(f"approval {approval_id} is not a usable go for {job_key}: {why}")
-
-
-def cmd_arm_submit(work: Path, job_key: str, probe: bool, approval_id: int | None = None, fetch=None) -> dict:
+def cmd_arm_submit(work: Path, job_key: str, probe: bool) -> dict:
     """The user said go (live) or "looks right" (dry probe): record it and arm the ONE click the supervisor may make
     on the Submit button the applier reported (result.json submit_tab_id / submit_ref). scripts/submit_gate.py (the
     apply-batch skill hook) turns that click into a real permission prompt, so the user approves it directly.
     A probe arms a harmless hover instead (dry sessions: tests that the prompt reaches the user)."""
     d = apply_dir(work, job_key)
     mode = _packet_mode(d)
-    phone = approval_channel() == "app"
-    if phone and probe:
-        raise ToolError("phone mode: --probe is not available (there is no prompt to test)")
-    if approval_id is not None and not phone:
-        raise ToolError("--approval is only for phone mode (JOBBOT_APPROVAL_CHANNEL=app); here the user's go in "
-                        "this chat is the approval")
-    if phone and not probe and mode != "dry" and approval_id is None:
-        raise ToolError("phone mode: --approval ID is required (the user's go from the app)")
     if probe and mode != "dry":
         raise ToolError("--probe is for dry sessions; a live session uses --submit")
     if not probe and mode == "dry":
@@ -1287,15 +1229,11 @@ def cmd_arm_submit(work: Path, job_key: str, probe: bool, approval_id: int | Non
     if isinstance(tab, bool) or not isinstance(tab, int) or tab <= 0 or not REF_RE.match(ref):
         raise ToolError(f"{job_key}: result.json has no valid submit_tab_id / submit_ref (the applier reports the "
                         "Submit button's tab and ref at awaiting_go); ask the user to click Submit in the tab")
-    if phone:
-        verify_go(int(approval_id), job_key, fetch)
     if not record_go(work, d.name, "fix" if probe else "go"):
         raise ToolError(f"nothing is waiting for approval for {job_key}: the applier has not run presubmit yet")
     action = "hover" if probe else "left_click"
     armed = {"job_key": job_key, "action": action, "tab_id": tab, "ref": ref,
              "company": str(res.get("company", ""))[:80], "title": str(res.get("title", ""))[:80], "probe": probe}
-    if phone:
-        armed["approval_id"] = int(approval_id)
     arm_submit(work, d.name, armed)
     return {"tool": "mcp__claude-in-chrome__computer", "input": {"action": action, "tabId": tab, "ref": ref}}
 
@@ -1605,7 +1543,6 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--fix", action="store_true", help="a fix instruction, not the final go")
     g.add_argument("--submit", action="store_true", help="live go: arm the supervisor's one Submit click")
     g.add_argument("--probe", action="store_true", help="dry: arm a harmless hover to test the permission prompt")
-    sp.add_argument("--approval", type=int, help="phone mode: the id of the in-app approval the user answered go")
     sub.add_parser("session-done", help="the batch is over: apply_session.ps1 closes its window shortly after")
     sp = sub.add_parser("scorecard")
     sp.add_argument("--min-n", type=int, default=10)
@@ -1814,9 +1751,7 @@ def run(args) -> int:
         print(cmd_session_done(work))
     elif cmd == "approve":
         if args.submit or args.probe:
-            print(json.dumps(cmd_arm_submit(work, args.job_key, args.probe, args.approval)))
-        elif args.approval is not None:
-            raise ToolError("--approval goes with --submit")
+            print(json.dumps(cmd_arm_submit(work, args.job_key, args.probe)))
         else:
             print(cmd_approve(work, args.job_key, "fix" if args.fix else "go"))
     elif cmd == "scorecard":

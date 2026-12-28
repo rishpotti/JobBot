@@ -1,12 +1,11 @@
 import { useState } from 'react';
 import type { QuestionRow } from '../data/api';
 import { errorMessage } from '../data/errors';
-import { useAnswer, useApprovals, useJobs, useQuestions } from '../data/queries';
+import { useAnswer, useJobs, useQuestions } from '../data/queries';
 import { INPUT } from '../auth/AuthLayout';
 import { Button, Card, EmptyState, useToast } from '../ui';
 import { useJobActions } from './actions';
 import { age } from './format';
-import { ApprovalListItem } from './ApprovalDetail';
 import { DrawerHost, Loaded, Page, useDrawerParam } from './parts';
 
 function QuestionCard({ q }: { q: QuestionRow }) {
@@ -50,17 +49,10 @@ export function Inbox() {
   const jobs = useJobs({ sections: ['needs'] });
   const drawer = useDrawerParam();
   const { act } = useJobActions();
-  const approvals = useApprovals({ pendingOnly: true });
   const blocked = (jobs.data ?? []).filter((j) => j.section === 'needs' && !j.archived);
   return (
     <Page title="Inbox">
-      <section aria-labelledby="ap-h" className="flex flex-col gap-2">
-        <h2 id="ap-h" className="text-lg font-semibold">Approvals</h2>
-        <Loaded q={approvals}>{(rows) => rows.length === 0
-          ? <EmptyState title="Approvals are in the Claude app">Sessions started from here ask for your go, and any question, in the Claude app (Remote Control): open the session named “JobBot apply #…” or “JobBot tailor #…”.</EmptyState>
-          : <ul aria-label="Approvals" className="flex flex-col gap-2">{rows.map((a) => <ApprovalListItem key={a.id} a={a} />)}</ul>}
-        </Loaded>
-      </section>
+      <p className="text-mut">Submit approvals are answered in the Claude app.</p>
       <section aria-labelledby="q-h" className="flex flex-col gap-2">
         <h2 id="q-h" className="text-lg font-semibold">Questions</h2>
         <Loaded q={qs}>{(rows) => rows.length === 0

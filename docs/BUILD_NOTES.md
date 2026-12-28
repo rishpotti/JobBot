@@ -3,6 +3,24 @@
 Running notes on how the engineering loop (`docs/ENGINEERING_LOOP.md`) costs time or tokens, so the loop can be
 refined. Newest first. Each entry: what happened, what it cost, what to try instead.
 
+## Phase 3c: cleanup, backups, maintenance in Actions, web push, speed (2026-12-28, fifth run of the loop)
+
+Subagents: perf review 85k; builders C 195k, B 103k, M 146k, P 131k, F 186k; review 170k + 112k; fixers 67k + 75k
++ 67k + 72k, round 2 web 67k. About 1.5M tokens; the lead did the three one-line round-2 fixes itself.
+
+- **A measurement-first perf pass paid off:** the Sonnet review could not reach the database (worktrees have no `.env`),
+  so the lead ran the EXPLAIN and latency checks from the main checkout in two calls; that settled "network, not SQL"
+  and let F's list be chosen with confidence. Try: give investigation agents a lead-run measurement step up front.
+- **Scratch copies inside the worktree:** F copied the old app to `web/_before` to measure "before" and could not
+  delete it (auto mode blocks `rm -r`), which broke `npm run lint` for everyone until the user removes it. Try: tell
+  builders to put scratch copies in the session scratchpad, never inside the repo.
+- **Parallel builders still swept each other's staged files** (C's deletions landed in M's commit) despite the
+  `git add <paths>` rule: `git add` of a directory or a staged-by-another state does it. Harmless; try telling each
+  builder to `git status` and `git diff --cached --stat` right before committing.
+- **Editing an unreleased migration in place is fine only before any persistent apply:** round 2 flagged it; keep
+  "unreleased: edit in place" in fixer prompts only while production is behind.
+- **Small fixes cost less inline:** three round-2 one-liners by the lead instead of three more subagents (~200k saved).
+
 ## Phase 3b: run everything from the phone (2026-12-27, fourth run of the loop)
 
 Token use (subagents): S 143k, W 193k, A 132k, G 137k, review 156k + 85k, fixers 112k + 127k + 113k, round 2 76k +

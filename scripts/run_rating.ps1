@@ -104,6 +104,25 @@ if (-not (Enter-JobBotLock $LockFile)) {
     Write-Log "skipped: another rating or contacts run is active (work\rating.lock)"
     exit 0
 }
+# With the Jobs backend in Postgres the run also holds the database lease `jobs-writer`, so GitHub Actions maintenance
+# (.github/workflows/maintenance.yml) and this run never write Jobs together. Sheet backend: the lease is a no-op.
+$LeaseHolder = "laptop:$($env:COMPUTERNAME):$PID"
+# A busy lease (Actions maintenance, a few minutes) is waited out: poll every 60 s for up to 30 minutes, then skip.
+# A database outage never blocks the run (lease-take then exits 0).
+$leaseWaitedMin = 0
+& python -m scripts.runlock lease-take --holder $LeaseHolder 2>&1 | ForEach-Object { Write-Log "lease: $_" }
+while ($LASTEXITCODE -eq 11 -and $leaseWaitedMin -lt 30) {
+    if ($leaseWaitedMin -eq 0) { Write-Log "waiting: Actions maintenance holds the jobs-writer lease; polling every 60 s for up to 30 minutes" }
+    Start-Sleep -Seconds 60
+    $leaseWaitedMin++
+    & python -m scripts.runlock lease-take --holder $LeaseHolder 2>&1 | ForEach-Object { Write-Log "lease: $_" }
+}
+if ($LASTEXITCODE -eq 11) {
+    Write-Log "skipped: the jobs-writer lease was still held by Actions maintenance after 30 minutes of waiting"
+    Exit-JobBotLock $LockFile
+    exit 0
+}
+if ($leaseWaitedMin -gt 0) { Write-Log "lease acquired after waiting $leaseWaitedMin minutes" }
 $ProbeFile = Join-Path $Repo 'work\export_probe.jsonl'
 $BacklogProbe = Join-Path $Repo 'work\backlog_probe.jsonl'
 $MinChunkRows = 10
@@ -113,7 +132,15 @@ try {
 # ---- Posting-text backfill (live runs only, never while paused; a failure only logs a warning) ----
 if (-not $Dry) {
     & python -m scripts.pause check 2>&1 | ForEach-Object { Write-Log "pause: $_" }
-    if ($LASTEXITCODE -ne 10) {
+    $paused = ($LASTEXITCODE -eq 10)
+    $maintenanceRecent = $false
+    if (-not $paused) {
+        # Actions maintenance (backfill + links) succeeded within 6 hours: skip ours (reprioritize/archive still run below)
+        & python -m scripts.maintenance recent --hours 6 2>&1 | ForEach-Object { Write-Log "maintenance: $_" }
+        $maintenanceRecent = ($LASTEXITCODE -eq 0)
+    }
+    if (-not $paused) {
+      if (-not $maintenanceRecent) {
         $backfillMax = $(if ($Fresh) { 25 } else { 150 })
         $backfillMinutes = $(if ($Fresh) { 5 } else { 15 })   # wall-clock budget; it flushes and stops cleanly
         try {
@@ -130,6 +157,7 @@ if (-not $Dry) {
         } catch {
             Write-Log "WARNING: backfill_text --resolve-links failed: $($_.Exception.Message)"
         }
+      }
         try {
             & python -m scripts.notify ack-poll 2>&1 | ForEach-Object { Write-Log "accounts: $_" }
             if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: notify ack-poll failed with exit $LASTEXITCODE" }
@@ -139,6 +167,9 @@ if (-not $Dry) {
     }
 }
 for ($chunk = 1; $chunk -le $MaxChunks; $chunk++) {
+# Renew the 150-minute lease (same holder; longer than one chunk, P3C-R2-02). Busy = it expired and Actions took it: stop rather than write alongside it.
+& python -m scripts.runlock lease-take --holder $LeaseHolder 2>&1 | ForEach-Object { Write-Log "lease: $_" }
+if ($LASTEXITCODE -eq 11) { Write-Log "stopping before chunk ${chunk}: lost the jobs-writer lease"; break }
 & python -m scripts.pause check 2>&1 | ForEach-Object { Write-Log "pause: $_" }
 if ($LASTEXITCODE -eq 10) { Write-Log "stopping before chunk ${chunk}: paused (python -m scripts.pause off to resume)"; break }
 # Cheap pre-check (no Claude): how many rows would this chunk export? Skips empty fresh runs and tiny tail chunks.
@@ -298,6 +329,7 @@ if (-not $Dry) {
 }
 
 } finally {
+    & python -m scripts.runlock lease-release --holder $LeaseHolder 2>&1 | ForEach-Object { Write-Log "lease: $_" }
     Exit-JobBotLock $LockFile
 }
 

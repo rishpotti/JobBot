@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { toLean, type AgentStatus, type ApprovalRow, type CommandKind, type CommandRow, type DataApi, type JobAction, type JobRow, type JobsQuery,
+import { LEAN_FIELDS, toLean, type AgentStatus, type CommandKind, type CommandRow, type DataApi, type JobAction, type JobDetail, type JobRow, type JobsQuery,
   type QuestionRow, type Section } from './api';
 import { useBackend } from './backend';
-import { COMMANDS_LIMIT, isOnline, toApproval, toCommand } from './remote';
+import { COMMANDS_LIMIT, isOnline, toCommand } from './remote';
 
 const MIN = 60_000;
 /** Realtime events are collected for this long, then the changed rows are fetched in one request. */
@@ -33,11 +33,6 @@ export const keys = {
   runs: ['runs'] as const,
   runsList: (limit?: number) => ['runs', { limit: limit ?? 50 }] as const,
   commands: ['commands'] as const,
-  approvals: ['approvals'] as const,
-  approvalsList: (pendingOnly?: boolean) => ['approvals', { pendingOnly: !!pendingOnly }] as const,
-  approval: (id: number) => ['approval-one', id] as const,
-  approvalAny: ['approval-one'] as const,
-  screenshot: (id: number) => ['approval-screenshot', id] as const,
   agent: ['agent'] as const,
   documents: (jobKey: string) => ['documents', jobKey] as const,
 };
@@ -47,7 +42,13 @@ const LIST_OPTS = { staleTime: 5 * MIN, refetchOnWindowFocus: false } as const;
 
 export function useJobs(opts: JobsQuery = {}) {
   const { data } = useBackend();
-  return useQuery({ queryKey: keys.jobsList(opts), queryFn: () => data.listJobs(opts), ...LIST_OPTS,
+  const qc = useQueryClient();
+  return useQuery({ queryKey: keys.jobsList(opts), queryFn: async () => {
+    const rows = await data.listJobs(opts);
+    // Any refetch (focus, invalidation, reconnect) brings the lean rows up to date; cached full rows must not stay behind them.
+    if (!opts.search) refreshCachedDetails(qc, rows);
+    return rows;
+  }, ...LIST_OPTS,
     ...(opts.search ? { placeholderData: keepPreviousData } : {}) });
 }
 
@@ -57,16 +58,139 @@ export function useJobCounts() {
   return useQuery({ queryKey: keys.counts, queryFn: () => data.countJobs(), ...LIST_OPTS });
 }
 
-/** The one full row (every column), for the drawer. */
+/** A full row stays fresh this long: Realtime refreshes the rows that change, so it need not be refetched on a timer. */
+const JOB_STALE_MS = 5 * MIN;
+/** Hover/focus/touch must rest this long on a row before its detail is prefetched (a sweep across the list fetches nothing). */
+export const PREFETCH_INTENT_MS = 80;
+/** How many rows at the top of a list are prefetched, in one request, once the list is idle. */
+export const PREFETCH_TOP = 10;
+const PREFETCH_IDLE_MS = 400;
+
+/** The detail call put into the caches it feeds: the documents list always, the description when it came along. */
+function seedDetail(qc: QueryClient, d: JobDetail) {
+  qc.setQueryData(keys.documents(d.row.job_key), d.documents);
+  if (d.description !== null) qc.setQueryData(keys.description(d.row.posting_id), d.description);
+}
+
+/** One call (job_detail) for the full row, its documents and the description; the extras are cached for the drawer. */
+function jobQuery(qc: QueryClient, data: DataApi, jobKey: string) {
+  return {
+    queryKey: keys.job(jobKey),
+    queryFn: async (): Promise<JobRow | null> => {
+      const d = await data.getJobDetail(jobKey);
+      if (!d) return null;
+      seedDetail(qc, d);
+      return d.row;
+    },
+    staleTime: JOB_STALE_MS,
+  };
+}
+
+/** The lean row of any cached list, to show the drawer's header and actions before the full row arrives. */
+function listedRow(qc: QueryClient, jobKey: string): JobRow | undefined {
+  for (const [, list] of lists(qc)) {
+    const r = list?.find((x) => x.job_key === jobKey);
+    if (r) return r;
+  }
+  return undefined;
+}
+
+/** The one full row (every column), for the drawer. While it loads, the row the lists already hold stands in for it
+ *  (`isPlaceholderData`): the drawer paints at once and only the heavy fields wait. */
 export function useJob(jobKey: string | null) {
   const { data } = useBackend();
+  const qc = useQueryClient();
   return useQuery({
-    queryKey: keys.job(jobKey ?? ''),
-    queryFn: () => data.getJob(jobKey as string),
+    ...jobQuery(qc, data, jobKey ?? ''),
     enabled: !!jobKey,
-    staleTime: 30_000,
     refetchOnWindowFocus: false,
+    placeholderData: () => (jobKey ? listedRow(qc, jobKey) : undefined),
   });
+}
+
+/** Warm the drawer's data for one row (a no-op when it is fresh in the cache). */
+export function prefetchJob(qc: QueryClient, data: DataApi, jobKey: string): Promise<void> {
+  return prefetchAllowed() ? qc.prefetchQuery(jobQuery(qc, data, jobKey)) : Promise.resolve();
+}
+
+/** Touch must rest this long without moving before the row is prefetched (a finger scrolling the list fetches nothing). */
+export const PREFETCH_TOUCH_MS = 150;
+/** Intent prefetches (hover/focus/touch) per minute, and each key at most once per session. Egress estimate: a prefetch is
+ *  one job_detail call, about 5-8 KB plus the 2-3 KB description, so the cap is at most ~300 KB/min and a heavy session
+ *  (a few hundred prefetches, deduped) is well under 2 MB; the idle top-10 batch adds ~50 KB per list load, no descriptions. */
+export const PREFETCH_PER_MIN = 30;
+const prefetchLog = new WeakMap<QueryClient, { seen: Set<string>; times: number[] }>();
+
+function prefetchBudget(qc: QueryClient, jobKey: string): boolean {
+  let st = prefetchLog.get(qc);
+  if (!st) prefetchLog.set(qc, (st = { seen: new Set(), times: [] }));
+  if (st.seen.has(jobKey)) return false;
+  const now = Date.now();
+  st.times = st.times.filter((t) => now - t < MIN);
+  if (st.times.length >= PREFETCH_PER_MIN) return false;
+  st.seen.add(jobKey);
+  st.times.push(now);
+  return true;
+}
+
+/** Prefetch for intent: `schedule(key)` after the pointer or focus rests on a row (the last one wins), `cancel()` when it leaves
+ *  (also on touchmove/touchend and any scroll). */
+const SCROLL_GRACE_MS = 100;
+export function usePrefetchJob() {
+  const { data } = useBackend();
+  const qc = useQueryClient();
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const scheduledAt = useRef(0);
+  useEffect(() => {
+    // A scroll that starts while the pointer rests cancels; one within SCROLL_GRACE_MS of scheduling is the row being
+    // scrolled (or focused) into view, not the user moving on.
+    const stop = () => { if (Date.now() - scheduledAt.current >= SCROLL_GRACE_MS) clearTimeout(timer.current); };
+    window.addEventListener('scroll', stop, { capture: true, passive: true });
+    return () => { stop(); window.removeEventListener('scroll', stop, { capture: true }); };
+  }, []);
+  const cancel = useCallback(() => clearTimeout(timer.current), []);
+  const schedule = useCallback((jobKey: string, delay = PREFETCH_INTENT_MS) => {
+    clearTimeout(timer.current);
+    scheduledAt.current = Date.now();
+    if (!prefetchAllowed()) return;
+    timer.current = setTimeout(() => { if (prefetchBudget(qc, jobKey)) void prefetchJob(qc, data, jobKey); }, delay);
+  }, [qc, data]);
+  return useMemo(() => ({ schedule, cancel }), [schedule, cancel]);
+}
+
+function prefetchAllowed(): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  const c = (navigator as { connection?: { saveData?: boolean } }).connection;
+  return !c?.saveData;
+}
+
+/** Once a list has settled, the top rows' details come in ONE request (rows + documents, no descriptions: about 5 KB a row),
+ *  skipping rows that are already fresh in the cache. Opening any of them then needs no request at all. */
+export function usePrefetchTop(rows: JobRow[]) {
+  const { data } = useBackend();
+  const qc = useQueryClient();
+  const wanted = rows.slice(0, PREFETCH_TOP).map((r) => r.job_key).join('\n');
+  useEffect(() => {
+    if (!wanted || !prefetchAllowed()) return;
+    const t = setTimeout(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const started = Date.now();
+      const keysToGet = wanted.split('\n').filter((k) => {
+        const st = qc.getQueryState(keys.job(k));
+        return !st?.dataUpdatedAt || Date.now() - st.dataUpdatedAt >= JOB_STALE_MS || st.isInvalidated;
+      });
+      if (!keysToGet.length) return;
+      data.getJobDetails(keysToGet).then((details) => {
+        for (const d of details) {
+          // Something fresher (an action, a realtime refresh, the drawer's own fetch) landed meanwhile: keep that.
+          if ((qc.getQueryState(keys.job(d.row.job_key))?.dataUpdatedAt ?? 0) > started) continue;
+          qc.setQueryData(keys.job(d.row.job_key), d.row);
+          seedDetail(qc, d);
+        }
+      }, () => { /* a prefetch that fails costs nothing: the drawer fetches on open */ });
+    }, PREFETCH_IDLE_MS);
+    return () => clearTimeout(t);
+  }, [wanted, qc, data]);
 }
 
 export function useJobDescription(postingId: number | null) {
@@ -89,23 +213,12 @@ export function useRuns(limit?: number) {
   return useQuery({ queryKey: keys.runsList(limit), queryFn: () => data.listRuns(limit) });
 }
 
-// ── phase 3b: commands, approvals, agent, documents ───────────────────────────────────────────────────────────────
+// ── phase 3b: commands, agent, documents ───────────────────────────────────────────────────────────────
 
 /** Small rows that change only through Realtime and our own actions: no refetch on focus. */
 export function useCommands() {
   const { data } = useBackend();
   return useQuery({ queryKey: keys.commands, queryFn: () => data.listCommands(COMMANDS_LIMIT), ...LIST_OPTS });
-}
-
-export function useApprovals(opts: { pendingOnly?: boolean } = {}) {
-  const { data } = useBackend();
-  return useQuery({ queryKey: keys.approvalsList(opts.pendingOnly), queryFn: () => data.listApprovals(opts), ...LIST_OPTS });
-}
-
-/** One approval with its body (the detail page; lists carry no body). Any age works, unlike the newest-30 list. */
-export function useApproval(id: number) {
-  const { data } = useBackend();
-  return useQuery({ queryKey: keys.approval(id), queryFn: () => data.getApproval(id), enabled: Number.isFinite(id), ...LIST_OPTS });
 }
 
 export const AGENT_POLL_MS = 30_000;
@@ -121,12 +234,6 @@ export function useAgent() {
     select: (a: AgentStatus): AgentStatus => ({ ...a, online: isOnline(a.last_seen_at, now) }),
   });
 }
-/** The "filled form" screenshot (a data URL, up to 1.5 MB): fetched once per approval, kept a few minutes. */
-export function useApprovalScreenshot(id: number, enabled: boolean) {
-  const { data } = useBackend();
-  return useQuery({ queryKey: keys.screenshot(id), queryFn: () => data.approvalScreenshot(id), enabled, staleTime: Infinity, gcTime: 5 * MIN });
-}
-
 export function useDocuments(jobKey: string | null) {
   const { data } = useBackend();
   return useQuery({ queryKey: keys.documents(jobKey ?? ''), queryFn: () => data.listDocuments(jobKey as string), enabled: !!jobKey, staleTime: 5 * MIN, refetchOnWindowFocus: false });
@@ -148,18 +255,6 @@ export function patchCommand(qc: QueryClient, row: CommandRow) {
   qc.setQueryData<CommandRow[]>(keys.commands, (list) => list && [...list.filter((c) => c.id !== row.id), row].sort(byIdDesc).slice(0, COMMANDS_LIMIT));
 }
 
-/** Insert or replace one approval in every cached list it belongs to (the pending list drops it once answered). */
-export function patchApproval(qc: QueryClient, row: ApprovalRow) {
-  for (const [key, list] of qc.getQueriesData<ApprovalRow[]>({ queryKey: keys.approvals })) {
-    if (!list) continue;
-    const pendingOnly = (key[1] as { pendingOnly?: boolean } | undefined)?.pendingOnly;
-    const rest = list.filter((a) => a.id !== row.id);
-    qc.setQueryData(key, pendingOnly && row.status !== 'pending' ? rest : [...rest, { ...row, body: '' }].sort(byIdDesc).slice(0, COMMANDS_LIMIT));
-  }
-  // The detail page's one-row cache keeps the body: a row without one (a lean list row) must not erase it.
-  qc.setQueryData<ApprovalRow | null>(keys.approval(row.id), (prev) => (prev === undefined ? undefined : { ...row, body: row.body || prev?.body || '' }));
-}
-
 /** Queue a command: the row goes into the cache at once; the caller shows the toast (see useQueue). */
 export function useQueueCommand() {
   const { data } = useBackend();
@@ -176,18 +271,6 @@ export function useCancelCommand() {
   return useMutation({
     mutationFn: (id: number) => data.cancelCommand(id),
     onSuccess: (row) => patchCommand(qc, row),
-  });
-}
-
-/** Answer an approval; the cached row flips to answered from the function's returned row (no list refetch). */
-export function useAnswerApproval() {
-  const { data } = useBackend();
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, verdict, answer }: { id: number; verdict: string; answer?: string }) => data.answerApproval(id, verdict, answer),
-    onSuccess: (row) => patchApproval(qc, row),
-    // A refusal usually means it expired or was answered elsewhere: reload the (small) lists to show the truth.
-    onError: () => void qc.invalidateQueries({ queryKey: keys.approvals }),
   });
 }
 
@@ -243,6 +326,20 @@ function cachedVersion(qc: QueryClient, postingId: number): number {
     if (r) return Math.max(r.version, seen);
   }
   return seen;
+}
+
+/** A cached full row that is behind a changed row takes the new lean fields at once (status, section, fit...), and only
+ *  the drawer showing that very row refetches for the rest. Unrelated events no longer refetch the open drawer. */
+function refreshCachedDetails(qc: QueryClient, rows: JobRow[]) {
+  for (const r of rows) {
+    const key = keys.job(r.job_key);
+    const old = qc.getQueryData<JobRow | null>(key);
+    if (!old || old.version >= r.version) continue;
+    const merged: Record<string, unknown> = { ...old };
+    for (const k of LEAN_FIELDS) merged[k] = r[k];
+    qc.setQueryData(key, merged as unknown as JobRow);
+    void qc.invalidateQueries({ queryKey: key, refetchType: 'active' });
+  }
 }
 
 let countsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -382,7 +479,7 @@ export function useRealtimeSync() {
           if (!alive) return;
           const found = new Set(rows.map((r) => r.posting_id));
           patchJobs(qc, rows, ids.filter((id) => !found.has(id)));
-          void qc.invalidateQueries({ queryKey: keys.jobAny, refetchType: 'active' });
+          refreshCachedDetails(qc, rows);
         } catch {
           void qc.invalidateQueries({ queryKey: keys.jobs });
         }
@@ -400,8 +497,6 @@ export function useRealtimeSync() {
       void qc.invalidateQueries({ queryKey: keys.questions });
       void qc.invalidateQueries({ queryKey: keys.runs });
       void qc.invalidateQueries({ queryKey: keys.commands });
-      void qc.invalidateQueries({ queryKey: keys.approvals });
-      void qc.invalidateQueries({ queryKey: keys.approvalAny });
       void qc.invalidateQueries({ queryKey: keys.agent });
       countsSoon(qc, 0);
     };
@@ -421,18 +516,16 @@ export function useRealtimeSync() {
         if (!jobsTimer) jobsTimer = setTimeout(() => void flush(), REALTIME_DEBOUNCE_MS);
         return;
       }
-      if (table === 'commands' || table === 'approvals') {
+      if (table === 'commands') {
         // Small rows carried in the payload: patch the cache, no request.
         const row = info?.row;
-        if (!row) { void qc.invalidateQueries({ queryKey: table === 'commands' ? keys.commands : keys.approvals }); return; }
+        if (!row) { void qc.invalidateQueries({ queryKey: keys.commands }); return; }
         if (info.event === 'DELETE') {
           const id = Number(row.id);
-          if (table === 'commands') qc.setQueryData<CommandRow[]>(keys.commands, (l) => l?.filter((c) => c.id !== id));
-          else if (table === 'approvals') for (const [k, l] of qc.getQueriesData<ApprovalRow[]>({ queryKey: keys.approvals })) if (l) qc.setQueryData(k, l.filter((a) => a.id !== id));
+          qc.setQueryData<CommandRow[]>(keys.commands, (l) => l?.filter((c) => c.id !== id));
           return;
         }
-        if (table === 'commands') patchCommand(qc, toCommand(row));
-        else patchApproval(qc, toApproval(row));
+        patchCommand(qc, toCommand(row));
         return;
       }
       if (small.has(table)) return;
