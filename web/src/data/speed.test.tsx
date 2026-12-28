@@ -136,7 +136,7 @@ describe('persisted cache', () => {
   it('keeps only job rows, counts and document metadata; never searches, descriptions, questions or failures', () => {
     expect(shouldPersist(q(['jobs', { search: null }]))).toBe(true);
     expect(shouldPersist(q(['job-counts']))).toBe(true);
-    expect(shouldPersist(q(['job', 'k']))).toBe(true);
+    expect(shouldPersist(q(['job', 'k']))).toBe(false); // R2-05: full rows (private notes) are never stored
     expect(shouldPersist(q(['documents', 'k']))).toBe(true);
     expect(shouldPersist(q(['jobs', { search: 'acme' }]))).toBe(false);
     expect(shouldPersist(q(['description', 4], 'text'))).toBe(false);
@@ -233,5 +233,22 @@ describe('round-1 fixes (F)', () => {
   it('R1-13: my_notes and confirmation never reach the stored cache', () => {
     const out = JSON.stringify({ rows: [{ job_key: 'k', my_notes: 'private', confirmation: 'c', title: 't' }] }, stripPrivate);
     expect(out).toBe('{"rows":[{"job_key":"k","title":"t"}]}');
+  });
+
+  it('R2-01: a scroll right after scheduling (row scrolled into view) keeps the prefetch; a later scroll cancels it', async () => {
+    const { data, wrapper } = setup();
+    const jobs = renderHook(() => useJobs({}), { wrapper });
+    await waitFor(() => expect(jobs.result.current.data).toBeDefined());
+    const [a, b] = jobs.result.current.data!;
+    const pf = renderHook(() => usePrefetchJob(), { wrapper });
+    data.calls.length = 0;
+    pf.result.current.schedule(a!.job_key, 150);
+    window.dispatchEvent(new Event('scroll')); // within the grace window
+    await waitFor(() => expect(count(data, 'getJobDetail')).toBe(1));
+    pf.result.current.schedule(b!.job_key, 400);
+    await new Promise((r) => setTimeout(r, 150));
+    window.dispatchEvent(new Event('scroll')); // the user scrolls on
+    await new Promise((r) => setTimeout(r, 450));
+    expect(count(data, 'getJobDetail')).toBe(1);
   });
 });

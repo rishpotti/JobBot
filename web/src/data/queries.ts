@@ -135,18 +135,23 @@ function prefetchBudget(qc: QueryClient, jobKey: string): boolean {
 
 /** Prefetch for intent: `schedule(key)` after the pointer or focus rests on a row (the last one wins), `cancel()` when it leaves
  *  (also on touchmove/touchend and any scroll). */
+const SCROLL_GRACE_MS = 100;
 export function usePrefetchJob() {
   const { data } = useBackend();
   const qc = useQueryClient();
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const scheduledAt = useRef(0);
   useEffect(() => {
-    const stop = () => clearTimeout(timer.current);
+    // A scroll that starts while the pointer rests cancels; one within SCROLL_GRACE_MS of scheduling is the row being
+    // scrolled (or focused) into view, not the user moving on.
+    const stop = () => { if (Date.now() - scheduledAt.current >= SCROLL_GRACE_MS) clearTimeout(timer.current); };
     window.addEventListener('scroll', stop, { capture: true, passive: true });
     return () => { stop(); window.removeEventListener('scroll', stop, { capture: true }); };
   }, []);
   const cancel = useCallback(() => clearTimeout(timer.current), []);
   const schedule = useCallback((jobKey: string, delay = PREFETCH_INTENT_MS) => {
     clearTimeout(timer.current);
+    scheduledAt.current = Date.now();
     if (!prefetchAllowed()) return;
     timer.current = setTimeout(() => { if (prefetchBudget(qc, jobKey)) void prefetchJob(qc, data, jobKey); }, delay);
   }, [qc, data]);

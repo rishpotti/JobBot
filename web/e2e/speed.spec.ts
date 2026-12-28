@@ -84,10 +84,11 @@ test('resting the pointer on a row prefetches it: opening it costs nothing', asy
   await openJobs(page);
   await warmUp(page);
   const row = page.locator('button[data-row-key]').nth(15);
+  await row.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(500); // let the scroll settle: a real scroll cancels a pending prefetch
   await row.hover();
-  await page.waitForTimeout(LATENCY + 300);
+  await expect.poll(async () => (await calls(page)).filter((m) => m === 'getJobDetail').length, { timeout: LATENCY + 3000 }).toBe(1);
   const before = await calls(page);
-  expect(before.filter((m) => m === 'getJobDetail')).toHaveLength(1);
   const { ms } = await openAt(page, 15);
   await expect(page.getByRole('dialog').getByText('Fit notes')).toBeVisible();
   await page.waitForTimeout(400);

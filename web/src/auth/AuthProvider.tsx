@@ -2,14 +2,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useQueryClient } from '@tanstack/react-query';
 import type { AuthApi } from '../data/api';
 import { useBackend } from '../data/backend';
-import { clearPersistedCache } from '../data/persist';
+import { allowPersist, wipeCache } from '../data/persist';
 import { ApiError, errorMessage } from '../data/errors';
 import { useToast } from '../ui/Toast';
 
 export type SessionInfo = { email: string; aal: 'aal1' | 'aal2'; hasTotp: boolean } | null;
 export type AuthState =
   | { status: 'loading' }
-  | { status: 'error'; message: string }
+  | { status: 'error'; message: string; code?: string }
   | { status: 'offline'; message: string }
   | { status: 'ready'; session: SessionInfo };
 
@@ -36,14 +36,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       next = e instanceof ApiError && e.code === 'network'
         ? { status: 'offline', message: 'You are offline and your sign-in has expired. Sign in again when online.' }
-        : { status: 'error', message: e instanceof Error ? e.message : 'Could not check your session' };
+        : { status: 'error', message: e instanceof Error ? e.message : 'Could not check your session', code: e instanceof ApiError ? e.code : undefined };
     }
-    // A session that cannot be refreshed (expired token, refresh error): nothing of it stays on the device either.
-    if (next.status === 'error' || next.status === 'offline') void clearPersistedCache();
+    // A session that is definitively gone (refresh token rejected or expired): nothing of it stays, in memory or on the device.
+    // A transient failure (network, 5xx) keeps the cache: the refresh token still exists.
+    const gone = next.status === 'error' && next.code === 'auth_expired';
+    if (gone) await wipeCache(qc);
+    else if (next.status === 'ready' && next.session) allowPersist();
     const sig = JSON.stringify(next);
     if (sig === last.current) return; // token refreshes must not re-render the app
     last.current = sig;
-    if (next.status === 'ready' && !next.session) { qc.clear(); void clearPersistedCache(); } // nothing from a signed-out user stays, in memory or on the device
+    if (next.status === 'ready' && !next.session) await wipeCache(qc); // nothing from a signed-out user stays, in memory or on the device
     setState(next);
   }, [auth, qc]);
 
@@ -69,9 +72,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         toast.show({ tone: 'error', message: `Sign out failed: ${errorMessage(e)}` });
       }
     }
-    void clearPersistedCache(); // do not rely on the throttled persister write racing the sign-out
+    await wipeCache(qc); // block the throttled persister write, empty memory, then remove the stored copy
     await refresh();
-  }, [auth, refresh, toast]);
+  }, [auth, qc, refresh, toast]);
 
   const value = useMemo(() => ({ state, auth, refresh, signOut }), [state, auth, refresh, signOut]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
