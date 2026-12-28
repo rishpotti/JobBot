@@ -8,9 +8,13 @@ The target must be empty (no tables in `public` / `jobbot_private`). On a plain 
 what Supabase provides and the dump references (the roles anon/authenticated/service_role/jobbot_*, schema `auth` with
 `auth.users`, `auth.uid()`, `auth.jwt()`, `auth.role()`) and, between the data and the constraints, one `auth.users`
 row per distinct `user_id` found in the restored tables, so the foreign keys to `auth.users` can be created. The dump
-holds no `auth` data and no passwords. The restore runs `pg_restore --no-owner --no-privileges` in three sections.
-Refuses a target that looks like production (same host as a configured JOBBOT_*PG_DSN, or a Supabase host) unless
---force-production. Never prints a DSN or a key.
+holds no `auth` data and no passwords. The restore runs `pg_restore --no-owner` in three sections; privileges (GRANTs,
+default privileges) and row level security policies are IN the dump, so the roles must exist first (the stub creates
+them; Supabase has them). `--into-migrated` is the other route, for a NEW Supabase project: run `scripts.db migrate`
+there, create the owner with the old UUID, then restore only the data section into the migrated schema.
+Procedure: OPERATOR.md, section "Backups and restore".
+Refuses a target that looks like production (same host as a configured JOBBOT_*PG_DSN, or a Supabase host)
+unless --force-production. Never prints a DSN or a key.
 """
 
 from __future__ import annotations
@@ -33,7 +37,7 @@ do $$
 declare r text;
 begin
   foreach r in array array['anon', 'authenticated', 'service_role', 'jobbot_agent', 'jobbot_scraper',
-                           'jobbot_backup'] loop
+                           'jobbot_backup', 'postgres', 'supabase_admin'] loop
     if not exists (select from pg_roles where rolname = r) then
       execute format('create role %I nologin', r);
     end if;
@@ -130,11 +134,15 @@ def decrypt(src: Path, key: Path, out: Path) -> None:
     _run(["age", "--decrypt", "-i", str(key), "-o", str(out), str(src)])
 
 
-def restore_dump(dump: Path, dsn: str, stub_auth: bool) -> None:
-    """pre-data → data → (seed auth.users) → post-data, into an empty target."""
+def restore_dump(dump: Path, dsn: str, stub_auth: bool, into_migrated: bool = False) -> None:
+    """pre-data → data → (seed auth.users) → post-data, into an empty target; or only the data section."""
     if stub_auth:
         run_sql(dsn, STUB_SQL)
-    common = ["pg_restore", "--no-owner", "--no-privileges", "--exit-on-error", f"--dbname={dsn}"]
+    # privileges stay in the dump (grants + default privileges); policies are post-data
+    common = ["pg_restore", "--no-owner", "--exit-on-error", f"--dbname={dsn}"]
+    if into_migrated:
+        _run([*common, "--data-only", str(dump)], dsn)
+        return
     _run([*common, "--section=pre-data", str(dump)], dsn)
     _run([*common, "--section=data", str(dump)], dsn)
     if stub_auth:
@@ -148,8 +156,11 @@ def plan(args, encrypted: bool) -> list[str]:
         steps.append("decrypt the file with age into a private temp directory")
     if args.stub_auth:
         steps.append("create the roles and the stub auth schema on the target")
-    steps.append("pg_restore pre-data, data" + (", seed auth.users from user_id columns" if args.stub_auth else "")
-                 + ", post-data (--no-owner --no-privileges)")
+    if args.into_migrated:
+        steps.append("pg_restore --data-only into the already migrated schema (the owner must exist in auth.users)")
+    else:
+        steps.append("pg_restore pre-data, data" + (", seed auth.users from user_id columns" if args.stub_auth else "")
+                     + ", post-data (--no-owner; privileges and policies come from the dump)")
     steps.append("delete the temp directory")
     return steps
 
@@ -162,6 +173,8 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--target-dsn", help="connection string of the EMPTY target database")
     g.add_argument("--target-dsn-env", help="name of the variable holding the target DSN")
     p.add_argument("--stub-auth", action="store_true", help="create roles + stub auth schema (plain Postgres)")
+    p.add_argument("--into-migrated", action="store_true",
+                   help="target already has the schema (scripts.db migrate): restore the data section only")
     p.add_argument("--force-production", action="store_true", help="allow a target that looks like production")
     p.add_argument("--env-file", type=Path, default=DEFAULT_ENV)
     p.add_argument("--dry-run", action="store_true", help="print the plan; change nothing")
@@ -183,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
             for s in plan(args, encrypted):
                 print(f"  - {s}")
             return 0
-        n = target_table_count(dsn)
+        n = 0 if args.into_migrated else target_table_count(dsn)
         if n:
             raise RestoreError(f"the target already has {n} table(s) in public/jobbot_private; restore needs an empty "
                                "database")
@@ -194,10 +207,11 @@ def main(argv: list[str] | None = None) -> int:
             if encrypted:
                 dump = tmp / "restore.dump"
                 decrypt(args.file, args.key, dump)
-            restore_dump(dump, dsn, args.stub_auth)
+            restore_dump(dump, dsn, args.stub_auth, args.into_migrated)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-        print("restored; run `python -m scripts.backup_check` or inspect the tables to verify")
+        print("restored; verify with `python -m scripts.backup_check --live-counts counts.json` when you have the "
+              "fingerprint, else inspect the tables")
         return 0
     except RestoreError as e:
         print(f"error: {_scrub(str(e), dsn)}", file=sys.stderr)

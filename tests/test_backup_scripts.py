@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts import backup_check, restore_backup
+from scripts import backup_check, backup_dump, restore_backup
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = (ROOT / ".github" / "workflows" / "backup.yml").read_text(encoding="utf-8")
@@ -17,45 +17,71 @@ LOCAL = "postgresql://postgres:pw@127.0.0.1:5432/postgres"
 
 # ── backup_check ────────────────────────────────────────────────────────────────────────────────────────────────
 
-def test_compare_accepts_small_drift_and_skipped_data():
-    live = {"public.user_jobs": 1000, "public.runs": 10, "public.pending_jobs": 500, "jobbot_private.agent_owners": 1}
-    restored = {"public.user_jobs": 990, "public.runs": 12, "public.pending_jobs": 0, "jobbot_private.agent_owners": 1}
-    assert backup_check.compare(live, restored) == []
+def fp(counts, hashes=None, meta=None):
+    return {"counts": counts, "hashes": hashes or {}, "meta": meta or {"policies": 5, "functions": 3, "migrations": 9}}
 
 
-def test_compare_flags_missing_empty_and_big_differences():
-    live = {"public.a": 1000, "public.b": 5, "public.c": 100, "public.d": 0}
-    restored = {"public.a": 800, "public.b": 0, "public.d": 0}
+def test_compare_is_exact_and_skips_undumped_data():
+    live = fp({"public.user_jobs": 1000, "public.runs": 10, "public.documents": 7, "public.pending_jobs": 500},
+              {"public.runs": "abc"})
+    ok = fp({"public.user_jobs": 1000, "public.runs": 10, "public.documents": 0, "public.pending_jobs": 0},
+            {"public.runs": "abc"})
+    assert backup_check.compare(live, ok) == []
+    off_by_one = fp({"public.user_jobs": 999, "public.runs": 10, "public.documents": 0, "public.pending_jobs": 0},
+                    {"public.runs": "abc"})
+    assert any(p.startswith("public.user_jobs:") for p in backup_check.compare(live, off_by_one))
+
+
+def test_compare_flags_missing_checksum_and_catalog_differences():
+    live = fp({"public.a": 3, "public.b": 5}, {"public.a": "h1"})
+    restored = fp({"public.a": 3}, {"public.a": "h2"}, {"policies": 4, "functions": 3, "migrations": 9})
     problems = backup_check.compare(live, restored)
-    assert any(p.startswith("public.a:") for p in problems)
-    assert any(p.startswith("public.b:") and "none" in p for p in problems)
-    assert any(p.startswith("public.c:") and "missing" in p for p in problems)
-    assert not any(p.startswith("public.d:") for p in problems)
+    assert any(p.startswith("public.b:") and "missing" in p for p in problems)
+    assert any(p.startswith("public.a:") and "checksum" in p for p in problems)
+    assert any(p.startswith("policies:") for p in problems)
+    assert not any(p.startswith("functions:") or p.startswith("migrations:") for p in problems)
 
 
-def test_backup_check_dry_run_connects_to_nothing(capsys, monkeypatch):
-    monkeypatch.setenv("JOBBOT_BACKUP_PG_DSN", "postgresql://u:secretpw@host/db")
+def test_backup_check_dry_run_connects_to_nothing(capsys, monkeypatch, tmp_path):
     monkeypatch.delenv("RESTORE_CHECK_DSN", raising=False)
-    assert backup_check.main(["--dry-run"]) == 0
-    out = capsys.readouterr().out
-    assert "JOBBOT_BACKUP_PG_DSN (set)" in out and "RESTORE_CHECK_DSN (not set)" in out and "secretpw" not in out
+    assert backup_check.main(["--live-counts", str(tmp_path / "c.json"), "--dry-run"]) == 0
+    assert "RESTORE_CHECK_DSN (not set)" in capsys.readouterr().out
 
 
-def test_backup_check_needs_both_dsns(capsys, monkeypatch):
-    monkeypatch.delenv("JOBBOT_BACKUP_PG_DSN", raising=False)
+def test_backup_check_needs_the_restored_dsn(monkeypatch, tmp_path):
     monkeypatch.delenv("RESTORE_CHECK_DSN", raising=False)
-    assert backup_check.main([]) == 1
+    assert backup_check.main(["--live-counts", str(tmp_path / "c.json")]) == 1
 
 
-def test_backup_check_compares_via_counts(monkeypatch, capsys):
-    monkeypatch.setenv("JOBBOT_BACKUP_PG_DSN", "live")
+def test_backup_check_end_to_end_with_a_counts_file(monkeypatch, capsys, tmp_path):
+    import json
+
+    f = tmp_path / "counts.json"
+    live = {**fp({"public.x": 100}, {"public.x": "h"}), "skip_data": ["public.documents"]}
+    f.write_text(json.dumps(live), encoding="utf-8")
     monkeypatch.setenv("RESTORE_CHECK_DSN", "restored")
-    data = {"live": {"public.x": 100}, "restored": {"public.x": 100}}
-    monkeypatch.setattr(backup_check, "count_tables", lambda dsn: data[dsn])
-    assert backup_check.main([]) == 0
-    data["restored"] = {"public.x": 10}
-    assert backup_check.main([]) == 1
+    got = {"v": fp({"public.x": 100}, {"public.x": "h"})}
+    monkeypatch.setattr(backup_check, "restored_fingerprint", lambda dsn: got["v"])
+    assert backup_check.main(["--live-counts", str(f)]) == 0
+    got["v"] = fp({"public.x": 99}, {"public.x": "h"})
+    assert backup_check.main(["--live-counts", str(f)]) == 1
     assert "FAIL public.x" in capsys.readouterr().err
+
+
+# ── backup_dump ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_backup_dump_argv_uses_the_snapshot_keeps_privileges_and_skips_documents_data():
+    argv = backup_dump.pg_dump_argv("postgresql://u:p@h/db", "00000003-1", Path("x.dump"))
+    assert "--snapshot=00000003-1" in argv and "--no-privileges" not in argv and "--enable-row-security" in argv
+    assert "--exclude-table-data=public.documents" in argv and "--exclude-table-data=public.pending_jobs" in argv
+    assert argv.count("-n") == 2
+
+
+def test_backup_dump_dry_run(capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("JOBBOT_BACKUP_PG_DSN", "postgresql://u:secretpw@h/db")
+    assert backup_dump.main(["--out", str(tmp_path / "d"), "--counts", str(tmp_path / "c"), "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "snapshot" in out and "secretpw" not in out
 
 
 # ── restore_backup ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -92,8 +118,20 @@ def test_restore_plain_dump_runs_three_sections_in_order(fake, tmp_path):
     assert restore_backup.main(["--file", str(dump), "--target-dsn", LOCAL, "--stub-auth"]) == 0
     assert [next(a for a in c if a.startswith("--section=")) for c in fake.calls] == \
         ["--section=pre-data", "--section=data", "--section=post-data"]
-    assert all("--no-owner" in c and "--no-privileges" in c for c in fake.calls)
+    assert all("--no-owner" in c and "--no-privileges" not in c for c in fake.calls)
     assert len(fake.sql) == 2  # stub, then the auth.users seed
+
+
+def test_restore_into_migrated_restores_only_the_data(fake, tmp_path):
+    dump = tmp_path / "jobbot.dump"
+    dump.write_bytes(b"PGDMP")
+    assert restore_backup.main(["--file", str(dump), "--target-dsn", LOCAL, "--into-migrated"]) == 0
+    assert len(fake.calls) == 1 and "--data-only" in fake.calls[0] and fake.sql == []
+
+
+def test_stub_creates_every_role_the_dump_grants_to():
+    for role in ("anon", "authenticated", "service_role", "jobbot_agent", "jobbot_scraper", "jobbot_backup"):
+        assert f"'{role}'" in restore_backup.STUB_SQL
 
 
 def test_restore_encrypted_dump_decrypts_to_a_temp_file_and_cleans_up(fake, tmp_path):
@@ -159,18 +197,21 @@ def test_production_detection_by_host(monkeypatch, tmp_path):
 def test_workflow_shape():
     assert "cron: '15 7 * * *'" in WORKFLOW and "workflow_dispatch" in WORKFLOW
     assert "group: jobbot-backup" in WORKFLOW
-    assert "--exclude-table-data=public.pending_jobs" in WORKFLOW
-    for flag in ("--format=custom", "--no-owner", "--no-privileges", "--enable-row-security", "-n public",
-                 "-n jobbot_private"):
-        assert flag in WORKFLOW
+    assert "scripts.backup_dump" in WORKFLOW and "--no-privileges" not in WORKFLOW
     assert "retention-days: 14" in WORKFLOW and "image: postgres:17" in WORKFLOW
-    assert "postgresql-client-17" in WORKFLOW
+    assert "postgresql-client-17" in WORKFLOW and "Backups and restore" in WORKFLOW
     for secret in ("secrets.JOBBOT_BACKUP_PG_DSN", "secrets.BACKUP_AGE_RECIPIENT"):
         assert secret in WORKFLOW
 
 
+def test_workflow_fails_on_missing_secrets_and_big_dumps():
+    gate = WORKFLOW[WORKFLOW.index("Check the secrets exist"):WORKFLOW.index("actions/checkout")]
+    assert "exit 1" in gate and "::error::" in gate and "skipped" not in gate
+    assert "83886080" in WORKFLOW and "GITHUB_STEP_SUMMARY" in WORKFLOW
+
+
 def test_workflow_encrypts_before_upload_and_deletes_the_plain_dump():
-    i_dump, i_check = WORKFLOW.index("pg_dump "), WORKFLOW.index("scripts.backup_check")
+    i_dump, i_check = WORKFLOW.index("scripts.backup_dump --"), WORKFLOW.index("scripts.backup_check --")
     i_age, i_rm = WORKFLOW.index("age -r"), WORKFLOW.index('rm -f "$WORK/jobbot.dump"')
     i_up = WORKFLOW.index("upload-artifact")
     assert i_dump < i_check < i_age < i_rm < i_up

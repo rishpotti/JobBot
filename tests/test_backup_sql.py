@@ -155,3 +155,22 @@ def test_setup_backup(pg_db, tmp_path, monkeypatch, capsys):
     assert "cannot write" in out
     with psycopg.connect(dsn) as conn:
         assert conn.execute("select current_user").fetchone()[0] == "jobbot_backup"
+
+
+def test_fingerprint_is_stable_and_restore_comparison_matches(pg_db):
+    from scripts import backup_check, backup_dump
+
+    owner = add_auth_user(pg_db, "me@example.com")
+    with _admin(pg_db) as conn:
+        conn.execute("insert into jobbot_private.agent_owners (role_name, user_id) values ('jobbot_agent', %s)",
+                     (owner,))
+    a, b = (backup_check.restored_fingerprint(pg_db) for _ in range(2))
+    assert a == b and a["counts"]["jobbot_private.agent_owners"] == 1
+    assert "jobbot_private.agent_owners" in a["hashes"] and "public.documents" not in a["hashes"]
+    assert a["meta"]["migrations"] > 0 and a["meta"]["policies"] > 0
+    assert backup_check.compare(a, b) == []
+    with _admin(pg_db) as conn:
+        conn.execute("delete from jobbot_private.agent_owners")
+    c = backup_check.restored_fingerprint(pg_db)
+    assert backup_check.compare(a, c)
+    assert backup_dump.SKIP_DATA == backup_check.DEFAULT_SKIP_DATA

@@ -2,7 +2,13 @@ name: Backup
 
 # Nightly encrypted dump of the Postgres database (public + jobbot_private), restore-checked against a throwaway
 # postgres:17 service container, encrypted with age to the PUBLIC key in BACKUP_AGE_RECIPIENT and kept as a workflow
-# artifact for 14 days. The private key is never on GitHub. Restore: docs/OPERATOR.md ("Backups").
+# artifact for 14 days. The private key is never on GitHub. Restore: docs/OPERATOR.md ("Backups and restore").
+# One exported snapshot feeds both pg_dump and the fingerprint (row counts, row checksums of small tables, policy/
+# function/migration counts) that the restore check must match exactly (scripts/backup_dump.py). Privileges and policies
+# are in the dump. public.documents (PDFs, rebuilt by scripts.docs_sync from the laptop's files) and public.pending_jobs
+# keep their schema but no data, so the expected dump is a few MB to ~20 MB/night (postings + user_jobs text); the
+# run fails above 80 MB (egress budget) and records the size in the job summary.
+# A missing secret FAILS the run (red, GitHub emails), scheduled or manual: no silent green.
 # Secrets: JOBBOT_BACKUP_PG_DSN (python -m scripts.db setup-backup), BACKUP_AGE_RECIPIENT (age public key).
 
 on:
@@ -40,11 +46,10 @@ jobs:
         id: gate
         run: |
           if [ -z "$JOBBOT_BACKUP_PG_DSN" ] || [ -z "$BACKUP_AGE_RECIPIENT" ]; then
-            echo "::notice::Backup skipped: set the secrets JOBBOT_BACKUP_PG_DSN and BACKUP_AGE_RECIPIENT."
-            echo "go=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "go=true" >> "$GITHUB_OUTPUT"
+            echo "::error::Backup cannot run: set the secrets JOBBOT_BACKUP_PG_DSN and BACKUP_AGE_RECIPIENT."
+            exit 1
           fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         if: steps.gate.outputs.go == 'true'
       - uses: actions/setup-python@v5
@@ -70,16 +75,21 @@ jobs:
           WORK="$RUNNER_TEMP/jobbot-backup"
           mkdir -p "$WORK"
           echo "WORK=$WORK" >> "$GITHUB_ENV"
-          pg_dump "$JOBBOT_BACKUP_PG_DSN" --format=custom --no-owner --no-privileges --no-publications \
-            --enable-row-security -n public -n jobbot_private --exclude-table-data=public.pending_jobs \
-            --file "$WORK/jobbot.dump"
-          ls -l "$WORK/jobbot.dump" | awk '{print "dump bytes:", $5}'
+          python -m scripts.backup_dump --dsn-env JOBBOT_BACKUP_PG_DSN --out "$WORK/jobbot.dump" \
+            --counts "$WORK/counts.json"
+          BYTES="$(stat -c %s "$WORK/jobbot.dump")"
+          echo "dump bytes: $BYTES"
+          echo "Dump size: $((BYTES / 1048576)) MB" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$BYTES" -gt 83886080 ]; then
+            echo "::error::The dump is over 80 MB; check what grew (egress budget)."
+            exit 1
+          fi
       - name: Restore check
         if: steps.gate.outputs.go == 'true'
         run: |
           set +x
           python -m scripts.restore_backup --file "$WORK/jobbot.dump" --target-dsn-env RESTORE_CHECK_DSN --stub-auth
-          python -m scripts.backup_check --live-dsn-env JOBBOT_BACKUP_PG_DSN --restored-dsn-env RESTORE_CHECK_DSN
+          python -m scripts.backup_check --live-counts "$WORK/counts.json" --restored-dsn-env RESTORE_CHECK_DSN
       - name: Encrypt, delete the plain dump
         id: enc
         if: steps.gate.outputs.go == 'true'
