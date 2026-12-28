@@ -161,6 +161,37 @@ cover-letter PDFs are stored in Postgres (`documents`, synced by `python -m scri
 skipped or archived) and opened from the job panel. Realtime carries `commands` only among the 3b tables (no bytes;
 the agent row is polled on Activity/Settings).
 
+**Maintenance in GitHub Actions (phase 3c).** `.github/workflows/maintenance.yml` (10:40, 14:40, 18:40, 22:40 UTC +
+dispatch; group `jobbot-writer`; only when `vars.JOBBOT_CLOUD_STORE == 'pg'`; secret `JOBBOT_SCRAPER_PG_DSN`) runs
+`python -m scripts.maintenance`: posting-text backfill, Indeed link resolving and archive, under the database lease
+`jobs-writer` (`jobbot_private.leases`; Actions holds it 30 min, job timeout 25, released in an `always()` step). It
+records a `runs` row with mode `maintenance` only when backfill and links both succeeded (`maintenance-partial`
+otherwise). Reprioritize stays on the laptop (it needs `candidate/targets.yaml`). The laptop's rating run takes the same
+lease (`python -m scripts.runlock lease-take|lease-release`, 60 min, renewed each chunk), waits up to 30 minutes when
+Actions holds it, never blocks on a database outage, and skips its own backfill/links when Actions maintenance
+succeeded within 6 hours (`python -m scripts.maintenance recent --hours 6`). The pause switch (`work/PAUSE`) is local and
+does not stop Actions maintenance (it never applies to anything).
+
+**Backups and restore (phase 3c).** `.github/workflows/backup.yml` (nightly 07:15 UTC + dispatch) dumps `public` and
+`jobbot_private` with `jobbot_backup` (read-only role, migration `20261229000200_backup.sql`; secret
+`JOBBOT_BACKUP_PG_DSN`, written by `python -m scripts.db setup-backup`, session pooler port 5432), without the data of
+`pending_jobs` (transient) and `documents` (PDFs, rebuilt by `scripts.docs_sync`). `scripts/backup_dump.py`
+fingerprints the database inside the dump's snapshot; the dump is restored into a throwaway Postgres 17 in the job
+and `scripts/backup_check.py --live-counts` requires an exact match (row counts, small-table checksums, policies,
+functions, migrations); then it is encrypted with `age` to secret `BACKUP_AGE_RECIPIENT` and kept 14 days as the
+artifact `jobbot-backup-<date>`. A missing secret fails the run; a dump over 80 MB fails it. Every later migration
+that creates an RLS table ends with `select jobbot_private.grant_backup_policies();`. The age private key is only
+with the user (password manager / offline copy); Claude never sees it.
+Restore:
+1. Download the newest `jobbot-backup-*` artifact from the Actions run (GitHub, signed in) and keep the user's age key file at hand.
+2. Rehearsal on an empty Postgres 17: `python -m scripts.restore_backup --file X.dump.age --key <key file>
+   --target-dsn-env RESTORE_DSN --stub-auth` (add `--dry-run` first), then `python -m scripts.backup_check --live-counts
+   <counts.json>`. It refuses production hosts and non-empty targets unless `--force-production`.
+3. Real recovery into a new Supabase project: `python -m scripts.db migrate`, recreate the owner in `auth.users` with
+   the old user id (sign up, then match the UUID) and re-enrol TOTP, then `restore_backup --into-migrated` (data
+   only). Then `python -m scripts.db setup`, `setup-scraper`, `setup-backup` (new DSNs into `.env` and the GitHub
+   secrets) and `python -m scripts.docs_sync --all` to rebuild the PDFs. Realtime comes from the migrations.
+
 **Apply sessions** (interactive, need Chrome with the Claude extension connected and the user at hand or on Remote
 Control): `powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 3 [-Ats ashby] [-Job KEY[,KEY]] [-Dry]
 [-Unattended]`. It opens a new terminal running `claude "/apply-batch ..." --model sonnet --chrome --remote-control
