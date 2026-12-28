@@ -7,8 +7,8 @@ Runs only with JOBBOT_STORE_JOBS=pg (otherwise it skips with exit 0). Takes the 
 (holder `actions:<run id>`) so the laptop's rating runs and this never write Jobs together; a busy lease skips the run
 (exit 0). Every step is guarded: a failing step logs a warning and the rest continue; the exit code is non-zero when
 any step failed. A live run records one `runs` row: mode `maintenance` when backfill and links both ran without
-failing (status ok/error), else `maintenance-partial`. run_rating.ps1 reads `recent` (mode `maintenance`, ok) to skip its own
-backfill/links.
+failing (status ok/error), else `maintenance-partial`. run_rating.ps1 reads `recent` (mode `maintenance`, ok) to
+skip its own backfill/links.
 
 Egress: the steps work on a lean view of the Jobs tab (every column except the description, which is replaced by a
 "has text" flag), read once for backfill+links and once for archive, and Archive is never downloaded (its rows are
