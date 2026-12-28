@@ -257,6 +257,23 @@ def test_notify_hot_is_idempotent_and_records(monkeypatch):
     assert sent == ["Acme \u2014 ML Engineer (fit 8)"]
 
 
+
+def test_notify_hot_pushes_rated_rows_without_waiting_for_a_resume(monkeypatch):
+    """Hot starts at fit 7, tailoring at 8: a rated fit-7 hot row is pushed at once, marked "no resume yet";
+    applied rows and rows that are not hot are not."""
+    monkeypatch.setenv("NTFY_TOPIC", "secret-topic")
+    calls = capture(monkeypatch)
+    sh = FakeSheet()
+    sh.add("Jobs", **job("r", company="Beta", title="Data Scientist", status="rated", hot=ago(1), fit_score="7"))
+    sh.add("Jobs", **job("x", status="applied", hot=ago(1), fit_score="9"))
+    sh.add("Jobs", **job("n", status="rated", fit_score="7"))
+    sh.add("Jobs", **job("old", status="rated", hot=ago(72), fit_score="7"))  # older than the 48 h hot window
+    assert notify.notify_hot(sh)["pushed"] == 1
+    assert sh.jobs()["r"]["hot_notified"] and not sh.jobs()["x"]["hot_notified"]
+    assert [c[0].data.decode() for c in calls] == ["Beta \u2014 Data Scientist (fit 7, no resume yet)"]
+    assert notify.notify_hot(sh)["pushed"] == 0
+
+
 def test_failed_push_is_not_recorded(monkeypatch):
     monkeypatch.setenv("NTFY_TOPIC", "secret-topic")
     capture(monkeypatch, fail=True)
@@ -279,6 +296,8 @@ def test_run_rating_allows_notify_hot():
     text = (Path(__file__).resolve().parent.parent / "scripts" / "run_rating.ps1").read_text(encoding="utf-8")
     assert "'Bash(python -m scripts.notify hot*)'" in text and "'PowerShell(python -m scripts.notify hot*)'" in text
     assert "[switch]$Fresh" in text
+    # after the chunk loop, outside Claude: a run that stopped early still pushes waiting hot rows
+    assert text.index("& python -m scripts.notify hot 2>&1") > text.index("for ($chunk = 1;")
 
 
 def test_prescore_terms_from_candidate_skills_and_off_when_none(monkeypatch):

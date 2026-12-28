@@ -4,7 +4,9 @@ target): never the description or any candidate data. The topic is a secret read
 never logged or committed.
 
     python -m scripts.notify test
-    python -m scripts.notify hot [--dry-run]     push each hot row not yet notified, stamping hot_notified per push
+    python -m scripts.notify hot [--dry-run]     push each hot row not yet notified (rated, ready or manual: a row
+                                                 below the tailor floor is pushed too, marked "no resume yet"),
+                                                 stamping hot_notified per push
     python -m scripts.notify audit --file logs/audit-YYYY-MM-DD.md [--dry-run]
                                                  one push with the counts from the file's AUDIT_SUMMARY line
                                                  (no job text); a no-op without NTFY_TOPIC
@@ -95,19 +97,35 @@ def push(title: str, message: str, url: str | None = None, dry_run: bool = False
 def hot_message(row: dict) -> tuple[str, str]:
     fit = row.get("fit_score")
     fit_txt = f"{float(fit):g}" if q.num(fit) is not None else "?"
-    return "Hot job", f"{row.get('company', '')} \u2014 {row.get('title', '')} (fit {fit_txt})"
+    # a rated row has no resume yet (fit below the tailor floor, or not tailored so far): Tailor it from the app
+    tail = ", no resume yet" if str(row.get("status", "")).strip().lower() == "rated" else ""
+    return "Hot job", f"{row.get('company', '')} \u2014 {row.get('title', '')} (fit {fit_txt}{tail})"
+
+
+def _recently_hot(row: dict, hours: float | None = None) -> bool:
+    """A rated row is pushed only while its hot stamp is within hot_max_age_hours (older ones were never pushed
+    because they waited for a resume: no backlog of stale pushes)."""
+    if hours is None:
+        try:
+            hours = float(q.get_targets().get("hot_max_age_hours", q.DEFAULTS["hot_max_age_hours"]))
+        except Exception:  # noqa: BLE001 - unreadable targets.yaml: the code default
+            hours = float(q.DEFAULTS["hot_max_age_hours"])
+    ts = q.parse_ts(row.get("hot"))
+    return ts is not None and (q.now() - ts).total_seconds() <= hours * 3600
 
 
 def notify_hot(sh, dry_run: bool = False, max_pushes: int | None = None) -> dict:
     """Pushes the hot rows not yet notified: the first `max_pushes` one by one (each stamped right after its push),
-    the remainder as a single summary push (all stamped once that push succeeds)."""
+    the remainder as a single summary push (all stamped once that push succeeds). Rated rows count too: hot starts at
+    hot_min_fit (7) but tailoring at min_fit_tailor (8), so waiting for a resume would never push a fit-7 job."""
     if max_pushes is None:
         try:
             max_pushes = int(q.get_targets().get("notify_max_per_run", DEFAULT_MAX_PER_RUN))
         except Exception:  # noqa: BLE001 - unreadable targets.yaml: the code default
             max_pushes = DEFAULT_MAX_PER_RUN
     max_pushes = max(0, max_pushes)
-    rows = [r for r in q.hot_rows(sh) if not str(r.get("hot_notified", "")).strip()]
+    rows = [r for r in q.hot_rows(sh, include_rated=True) if not str(r.get("hot_notified", "")).strip()
+            and (str(r.get("status", "")).strip().lower() != "rated" or _recently_hot(r))]
     sent: list[str] = []
     for r in rows[:max_pushes]:
         title, message = hot_message(r)

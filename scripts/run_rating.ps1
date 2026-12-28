@@ -286,6 +286,14 @@ if (-not $Dry) {
         } catch {
             Write-Log "WARNING: notify accounts failed: $($_.Exception.Message)"
         }
+        # Hot pushes also run here (no Claude): a run that stopped before its first chunk still sends hot rows that
+        # are waiting (the skill's own step 11 covers the rows a chunk just rated; a row is pushed once).
+        try {
+            & python -m scripts.notify hot 2>&1 | ForEach-Object { Write-Log "hot: $_" }
+            if ($LASTEXITCODE -ne 0) { Write-Log "WARNING: notify hot failed with exit $LASTEXITCODE" }
+        } catch {
+            Write-Log "WARNING: notify hot failed: $($_.Exception.Message)"
+        }
     }
 }
 

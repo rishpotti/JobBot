@@ -172,7 +172,8 @@ and ahead of the others in the manual top-N; `python -m scripts.sheet hot --json
 
 `/rate-jobs fresh` (scheduled every 2 hours, 08:00-22:00 as "JobBot Fresh Rating", `run_rating.ps1 -Fresh`) rates only
 postings from the last 24 hours (at most `fresh_max_per_run`, default 10) and tailors only hot rows. Every rating run ends with
-`python -m scripts.notify hot`, which pushes each new hot row to your phone once (recorded in `hot_notified`).
+`python -m scripts.notify hot`, which pushes each new hot row to your phone once (recorded in `hot_notified`), as soon
+as it is rated: a hot row below the tailor floor (`min_fit_tailor`) says "no resume yet" (Tailor it from the web app).
 
 Setup:
 1. Install the ntfy app and subscribe to a long random topic (for example 30 random characters).
