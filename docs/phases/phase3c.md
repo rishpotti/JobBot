@@ -151,6 +151,29 @@ increase. File ownership is set by the lead when the list is known; F and P must
 time (P owns Settings, the service worker, push code; F owns the data layer and list/drawer screens; shared
 `queries.ts`/`supabase.ts` edits are F's, P adds its two RPC calls in a separate file `web/src/data/push.ts`).
 
+**Selected for F (lead, 2026-12-28; numbers are the report's table, see its "Lead measurements"):**
+1. Drawer opens instantly from the list row (`placeholderData` from cached list rows; header, status and actions
+   render at once; heavy fields show a small skeleton until the full row arrives). Target: open-to-paint < 20 ms.
+2. No waterfall: documents and the description are requested in parallel with the row, from the URL key.
+3. One RPC `public.job_detail(p_job_key text) returns jsonb` (row + documents list + description), migration
+   `20261229000500_job_detail.sql` (security invoker, stable, owner checks via RLS as everything else; call
+   `jobbot_private.grant_backup_policies()` is not needed: no new table); `getJob` uses it and seeds the
+   `documents`/`description` caches. Fake backend mirrors it. Regenerate db-types after P (or coordinate: F runs
+   `gen_types` last).
+4. Prefetch on intent: pointer enter/focus/touchstart (debounced ~80 ms), j/k next/previous, and the top ~10 rows of
+   the visible section once the list is idle, in ONE batched request (lean egress: under 60 KB per list load).
+5. Persist the React Query cache in IndexedDB (`@tanstack/query-sync-storage-persister` or the async persister +
+   `idb-keyval`; pinned), maxAge 24 h, only `jobs`/`counts`/`job`/`documents` metadata (never PDF bytes), buster =
+   app version, cleared on sign-out; lists render from it at launch and revalidate in the background.
+6. Realtime churn: coalesce `user_jobs` events (300-500 ms) and update the open drawer from the payload when its
+   version is newer instead of refetching `select *` per event.
+7. Route-level code splitting for non-Jobs screens (`React.lazy` + Suspense fallbacks).
+8. `preconnect` + `dns-prefetch` for the Supabase origin, generated from `VITE_SUPABASE_URL` at build time (CSP
+   unchanged).
+Not now: count/paging changes and trigram search indexes (no gain at this size).
+Measure before/after with Playwright on the fake backend (time from click to drawer header visible) and report
+request counts per drawer open (target: 0 requests for a prefetched job, 1 otherwise).
+
 ## Subprojects and waves
 
 - **Wave 1 (parallel):** **C** (cleanup), **B** (backup), **M** (maintenance). File sets are disjoint: C owns the
