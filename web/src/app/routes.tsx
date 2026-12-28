@@ -1,8 +1,26 @@
-import { lazy, Suspense } from 'react';
+import { lazy as reactLazy, Suspense, type ComponentType } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { EmptyState, Spinner } from '../ui';
 import { Jobs } from '../screens/Jobs';
 import { Today } from '../screens/Today';
+
+/** After a release an open tab asks for a hashed chunk that no longer exists: reload once (a sessionStorage flag stops a loop). */
+export function lazy(load: () => Promise<{ default: ComponentType<any> }>) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  return reactLazy(async () => {
+    try {
+      const m = await load();
+      sessionStorage.removeItem('chunk-reload');
+      return m;
+    } catch (e) {
+      if (sessionStorage.getItem('chunk-reload') !== '1') {
+        sessionStorage.setItem('chunk-reload', '1');
+        window.location.reload();
+        return new Promise<never>(() => undefined);
+      }
+      throw e;
+    }
+  });
+}
 
 // Jobs and Today (the landing page) are in the entry bundle; the other screens load on first visit (the service worker
 // precaches every chunk, so a repeat visit does not wait for the network).

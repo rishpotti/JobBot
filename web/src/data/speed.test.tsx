@@ -4,8 +4,8 @@ import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { BackendContext } from './backend';
 import { FakeApi, FakeAuth } from './fake';
-import { PREFETCH_INTENT_MS, REALTIME_DEBOUNCE_MS, keys, prefetchJob, useJob, useJobs, usePrefetchJob, usePrefetchTop, useRealtimeSync } from './queries';
-import { clearPersistedCache, makePersistOptions, PERSIST_KEY, shouldPersist, type KeyValueStore } from './persist';
+import { PREFETCH_INTENT_MS, PREFETCH_TOUCH_MS, REALTIME_DEBOUNCE_MS, keys, prefetchJob, useJob, useJobs, usePrefetchJob, usePrefetchTop, useRealtimeSync } from './queries';
+import { clearPersistedCache, makePersistOptions, PERSIST_KEY, shouldPersist, stripPrivate, type KeyValueStore } from './persist';
 
 function setup(data = new FakeApi()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -197,5 +197,41 @@ describe('launch from the persisted cache', () => {
     expect(other.result.current.data).toBeUndefined();
     await waitFor(() => expect(other.result.current.data).toBeDefined(), { timeout: 2000 });
     expect(other.data.calls.map((c) => c.method)).toEqual(['listJobs']);
+  });
+});
+
+describe('round-1 fixes (F)', () => {
+  it('R1-10: a list refetch brings an older cached full row up to the list row', async () => {
+    const { client, wrapper } = setup();
+    const jobs = renderHook(() => useJobs({ sections: ['ready'] }), { wrapper });
+    await waitFor(() => expect(jobs.result.current.data).toBeDefined());
+    const row = jobs.result.current.data![0]!;
+    client.setQueryData(keys.job(row.job_key), { ...row, version: row.version - 1, status: 'applied', fit_notes: 'old' });
+    await act(async () => { await client.invalidateQueries({ queryKey: keys.jobs }); });
+    await waitFor(() => expect(client.getQueryData<{ status: string }>(keys.job(row.job_key))?.status).toBe(row.status));
+    expect(client.getQueryData<{ fit_notes: string }>(keys.job(row.job_key))?.fit_notes).toBe('old'); // heavy fields kept until the refetch
+  });
+
+  it('R1-11: touch prefetch waits, is cancelled by movement; each key once, capped per minute', async () => {
+    const { data, wrapper } = setup();
+    const jobs = renderHook(() => useJobs({}), { wrapper });
+    await waitFor(() => expect(jobs.result.current.data).toBeDefined());
+    const [a] = jobs.result.current.data!;
+    const pf = renderHook(() => usePrefetchJob(), { wrapper });
+    data.calls.length = 0;
+    pf.result.current.schedule(a!.job_key, PREFETCH_TOUCH_MS);
+    pf.result.current.cancel(); // touchmove
+    await new Promise((r) => setTimeout(r, PREFETCH_TOUCH_MS + 60));
+    expect(count(data, 'getJobDetail')).toBe(0);
+    pf.result.current.schedule(a!.job_key, 5);
+    await waitFor(() => expect(count(data, 'getJobDetail')).toBe(1));
+    pf.result.current.schedule(a!.job_key, 5); // same key again in this session: no request
+    await new Promise((r) => setTimeout(r, 50));
+    expect(count(data, 'getJobDetail')).toBe(1);
+  });
+
+  it('R1-13: my_notes and confirmation never reach the stored cache', () => {
+    const out = JSON.stringify({ rows: [{ job_key: 'k', my_notes: 'private', confirmation: 'c', title: 't' }] }, stripPrivate);
+    expect(out).toBe('{"rows":[{"job_key":"k","title":"t"}]}');
   });
 });

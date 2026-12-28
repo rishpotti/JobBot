@@ -42,7 +42,13 @@ const LIST_OPTS = { staleTime: 5 * MIN, refetchOnWindowFocus: false } as const;
 
 export function useJobs(opts: JobsQuery = {}) {
   const { data } = useBackend();
-  return useQuery({ queryKey: keys.jobsList(opts), queryFn: () => data.listJobs(opts), ...LIST_OPTS,
+  const qc = useQueryClient();
+  return useQuery({ queryKey: keys.jobsList(opts), queryFn: async () => {
+    const rows = await data.listJobs(opts);
+    // Any refetch (focus, invalidation, reconnect) brings the lean rows up to date; cached full rows must not stay behind them.
+    if (!opts.search) refreshCachedDetails(qc, rows);
+    return rows;
+  }, ...LIST_OPTS,
     ...(opts.search ? { placeholderData: keepPreviousData } : {}) });
 }
 
@@ -107,17 +113,42 @@ export function prefetchJob(qc: QueryClient, data: DataApi, jobKey: string): Pro
   return prefetchAllowed() ? qc.prefetchQuery(jobQuery(qc, data, jobKey)) : Promise.resolve();
 }
 
-/** Prefetch for intent: `schedule(key)` after the pointer or focus rests on a row (the last one wins), `cancel()` when it leaves. */
+/** Touch must rest this long without moving before the row is prefetched (a finger scrolling the list fetches nothing). */
+export const PREFETCH_TOUCH_MS = 150;
+/** Intent prefetches (hover/focus/touch) per minute, and each key at most once per session. Egress estimate: a prefetch is
+ *  one job_detail call, about 5-8 KB plus the 2-3 KB description, so the cap is at most ~300 KB/min and a heavy session
+ *  (a few hundred prefetches, deduped) is well under 2 MB; the idle top-10 batch adds ~50 KB per list load, no descriptions. */
+export const PREFETCH_PER_MIN = 30;
+const prefetchLog = new WeakMap<QueryClient, { seen: Set<string>; times: number[] }>();
+
+function prefetchBudget(qc: QueryClient, jobKey: string): boolean {
+  let st = prefetchLog.get(qc);
+  if (!st) prefetchLog.set(qc, (st = { seen: new Set(), times: [] }));
+  if (st.seen.has(jobKey)) return false;
+  const now = Date.now();
+  st.times = st.times.filter((t) => now - t < MIN);
+  if (st.times.length >= PREFETCH_PER_MIN) return false;
+  st.seen.add(jobKey);
+  st.times.push(now);
+  return true;
+}
+
+/** Prefetch for intent: `schedule(key)` after the pointer or focus rests on a row (the last one wins), `cancel()` when it leaves
+ *  (also on touchmove/touchend and any scroll). */
 export function usePrefetchJob() {
   const { data } = useBackend();
   const qc = useQueryClient();
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    const stop = () => clearTimeout(timer.current);
+    window.addEventListener('scroll', stop, { capture: true, passive: true });
+    return () => { stop(); window.removeEventListener('scroll', stop, { capture: true }); };
+  }, []);
   const cancel = useCallback(() => clearTimeout(timer.current), []);
   const schedule = useCallback((jobKey: string, delay = PREFETCH_INTENT_MS) => {
     clearTimeout(timer.current);
     if (!prefetchAllowed()) return;
-    timer.current = setTimeout(() => void prefetchJob(qc, data, jobKey), delay);
+    timer.current = setTimeout(() => { if (prefetchBudget(qc, jobKey)) void prefetchJob(qc, data, jobKey); }, delay);
   }, [qc, data]);
   return useMemo(() => ({ schedule, cancel }), [schedule, cancel]);
 }

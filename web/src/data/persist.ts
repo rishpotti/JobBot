@@ -13,6 +13,10 @@ const PERSISTED_ROOTS: ReadonlySet<unknown> = new Set(['jobs', 'job-counts', 'jo
 /** Changes with every build, so a new release never reads a cache written in another shape. */
 export const APP_BUILD = (import.meta.env.VITE_APP_BUILD as string | undefined) ?? 'dev';
 
+/** Free-text fields of a full job row that stay off the device (they refetch when the drawer opens). */
+const PRIVATE_FIELDS: ReadonlySet<string> = new Set(['my_notes', 'confirmation']);
+export const stripPrivate = (_k: string, v: unknown) => (PRIVATE_FIELDS.has(_k) ? undefined : v);
+
 export function shouldPersist(q: Pick<Query, 'queryKey' | 'state'>): boolean {
   if (q.state.status !== 'success' || q.state.data === undefined || q.state.data === null) return false;
   const [root, arg] = q.queryKey;
@@ -46,7 +50,7 @@ function safe(s: KeyValueStore): KeyValueStore {
 
 export function makePersistOptions(storage: KeyValueStore = idbStore, buster: string = APP_BUILD): Omit<PersistQueryClientOptions, 'queryClient'> {
   return {
-    persister: createAsyncStoragePersister({ storage: safe(storage), key: PERSIST_KEY, throttleTime: 2000 }),
+    persister: createAsyncStoragePersister({ storage: safe(storage), key: PERSIST_KEY, throttleTime: 2000, serialize: (c) => JSON.stringify(c, stripPrivate) }),
     maxAge: PERSIST_MAX_AGE_MS,
     buster,
     dehydrateOptions: { shouldDehydrateQuery: shouldPersist },

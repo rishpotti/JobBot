@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import type { UseQueryResult } from '@tanstack/react-query';
 import type { JobRow } from '../data/api';
 import { errorMessage } from '../data/errors';
-import { useJob, usePrefetchJob } from '../data/queries';
+import { PREFETCH_TOUCH_MS, useJob, usePrefetchJob } from '../data/queries';
 import { Badge, cn, ErrorState, Spinner, StatusPill } from '../ui';
 
 /** Select mode: which jobs are ticked, and how to tick one. */
@@ -45,7 +45,8 @@ export const JobItem = memo(function JobItem({ job, onOpen, selection, prefetch 
       <button type="button" data-row-key={job.job_key} onClick={() => onOpen(job.job_key)}
         onPointerEnter={prefetch && (() => prefetch.schedule(job.job_key))} onPointerLeave={prefetch?.cancel}
         onFocus={prefetch && (() => prefetch.schedule(job.job_key))} onBlur={prefetch?.cancel}
-        onTouchStart={prefetch && (() => prefetch.schedule(job.job_key))}
+        onTouchStart={prefetch && (() => prefetch.schedule(job.job_key, PREFETCH_TOUCH_MS))}
+        onTouchMove={prefetch?.cancel} onTouchEnd={prefetch?.cancel} onTouchCancel={prefetch?.cancel}
         className={cn('flex w-full min-w-0 flex-1 cursor-pointer flex-col gap-1 rounded-lg border border-line bg-card p-3 text-left hover:border-link',
           'md:min-h-11 md:flex-row md:items-center md:gap-3 md:rounded-none md:border-0 md:border-b md:bg-transparent md:px-3 md:py-1.5')}>
         <span className="w-14 shrink-0 tabular-nums text-mut md:text-right">

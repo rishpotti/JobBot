@@ -38,6 +38,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ? { status: 'offline', message: 'You are offline and your sign-in has expired. Sign in again when online.' }
         : { status: 'error', message: e instanceof Error ? e.message : 'Could not check your session' };
     }
+    // A session that cannot be refreshed (expired token, refresh error): nothing of it stays on the device either.
+    if (next.status === 'error' || next.status === 'offline') void clearPersistedCache();
     const sig = JSON.stringify(next);
     if (sig === last.current) return; // token refreshes must not re-render the app
     last.current = sig;
@@ -67,6 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         toast.show({ tone: 'error', message: `Sign out failed: ${errorMessage(e)}` });
       }
     }
+    void clearPersistedCache(); // do not rely on the throttled persister write racing the sign-out
     await refresh();
   }, [auth, refresh, toast]);
 
