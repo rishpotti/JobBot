@@ -73,6 +73,8 @@ export default defineConfig(({ command, mode }) => {
           navigateFallback: '/index.html',
           runtimeCaching: [],
           cleanupOutdatedCaches: true,
+          // Web push handlers (public/push-sw.js): push + notificationclick.
+          importScripts: ['push-sw.js'],
           // A new release takes over at once (next open or reload gets it); without these it waited until every
           // tab and the installed app were closed.
           skipWaiting: true,

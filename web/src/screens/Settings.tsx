@@ -2,6 +2,7 @@ import { SignOutButton } from '../auth/AuthLayout';
 import { useAuth } from '../auth/AuthProvider';
 import { Card, useTheme, type ThemeChoice } from '../ui';
 import { PauseControls } from './PauseControls';
+import { PushControl } from './PushControl';
 import { Page } from './parts';
 
 const THEMES: { id: ThemeChoice; label: string }[] = [
@@ -30,6 +31,10 @@ export function Settings() {
       <Card className="flex flex-col gap-1">
         <h2 className="font-semibold">Laptop: scheduled runs</h2>
         <PauseControls />
+      </Card>
+      <Card className="flex flex-col gap-1">
+        <h2 className="font-semibold">Notifications on this device</h2>
+        <PushControl />
       </Card>
       <Card className="flex flex-col gap-1">
         <h2 className="font-semibold">Account</h2>
