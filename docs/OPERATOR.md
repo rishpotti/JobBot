@@ -167,7 +167,7 @@ dispatch; group `jobbot-writer`; only when `vars.JOBBOT_CLOUD_STORE == 'pg'`; se
 `jobs-writer` (`jobbot_private.leases`; Actions holds it 30 min, job timeout 25, released in an `always()` step). It
 records a `runs` row with mode `maintenance` only when backfill and links both succeeded (`maintenance-partial`
 otherwise). Reprioritize stays on the laptop (it needs `candidate/targets.yaml`). The laptop's rating run takes the same
-lease (`python -m scripts.runlock lease-take|lease-release`, 60 min, renewed each chunk), waits up to 30 minutes when
+lease (`python -m scripts.runlock lease-take|lease-release`, 150 min, longer than one chunk, renewed each chunk), waits up to 30 minutes when
 Actions holds it, never blocks on a database outage, and skips its own backfill/links when Actions maintenance
 succeeded within 6 hours (`python -m scripts.maintenance recent --hours 6`). The pause switch (`work/PAUSE`) is local and
 does not stop Actions maintenance (it never applies to anything).
@@ -184,7 +184,8 @@ keygen` writes `VAPID_PRIVATE_KEY`/`VAPID_PUBLIC_KEY` to `.env` and the public k
 
 **Backups and restore (phase 3c).** `.github/workflows/backup.yml` (nightly 07:15 UTC + dispatch) dumps `public` and
 `jobbot_private` with `jobbot_backup` (read-only role, migration `20261229000200_backup.sql`; secret
-`JOBBOT_BACKUP_PG_DSN`, written by `python -m scripts.db setup-backup`, session pooler port 5432), without the data of
+`JOBBOT_BACKUP_PG_DSN`, written by `python -m scripts.db setup-backup`, session pooler port 5432: the dump uses an
+exported snapshot, which the transaction pooler (6543) cannot hold), without the data of
 `pending_jobs` (transient) and `documents` (PDFs, rebuilt by `scripts.docs_sync`). `scripts/backup_dump.py`
 fingerprints the database inside the dump's snapshot; the dump is restored into a throwaway Postgres 17 in the job
 and `scripts/backup_check.py --live-counts` requires an exact match (row counts, small-table checksums, policies,
