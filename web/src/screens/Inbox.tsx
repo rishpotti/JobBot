@@ -57,7 +57,7 @@ export function Inbox() {
       <section aria-labelledby="ap-h" className="flex flex-col gap-2">
         <h2 id="ap-h" className="text-lg font-semibold">Approvals</h2>
         <Loaded q={approvals}>{(rows) => rows.length === 0
-          ? <EmptyState title="Nothing to approve">When the laptop is ready to submit an application, or has a question, it shows up here.</EmptyState>
+          ? <EmptyState title="Approvals are in the Claude app">Sessions started from here ask for your go, and any question, in the Claude app (Remote Control): open the session named “JobBot apply #…” or “JobBot tailor #…”.</EmptyState>
           : <ul aria-label="Approvals" className="flex flex-col gap-2">{rows.map((a) => <ApprovalListItem key={a.id} a={a} />)}</ul>}
         </Loaded>
       </section>

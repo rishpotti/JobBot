@@ -6,8 +6,8 @@
   keeps its status.
 
 .PARAMETER Phone
-  Started by the laptop agent for a command queued in the web app (needs -CommandId): questions go through the app
-  (JOBBOT_APPROVAL_CHANNEL=app) instead of the chat.
+  Started by the laptop agent for a command queued in the web app (needs -CommandId). Questions stay in the chat:
+  the session is named "JobBot tailor #<CommandId>" in the Claude app (Remote Control) for answering from the phone.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\tailor_session.ps1 -Job "ashby:abc...,lever:def..." [-Dry]
@@ -51,14 +51,9 @@ $Allowed = @(
     'PowerShell(python -m scripts.sheet export-tailor-backlog *)', 'PowerShell(python -m scripts.sheet import-ratings *)',
     'PowerShell(python -m scripts.render_resume *)', 'PowerShell(python -m scripts.coverage *)'
 )
-if ($Phone) {
-    $Allowed += @('Bash(python -m scripts.approvals *)', 'PowerShell(python -m scripts.approvals *)')
-    $env:JOBBOT_APPROVAL_CHANNEL = 'app'
-    $env:JOBBOT_COMMAND_ID = [string]$CommandId
-} else {
-    Remove-Item Env:JOBBOT_APPROVAL_CHANNEL -ErrorAction SilentlyContinue
-    Remove-Item Env:JOBBOT_COMMAND_ID -ErrorAction SilentlyContinue
-}
+# Questions are always in the chat (typed here or from the Claude app over Remote Control), also with -Phone.
+Remove-Item Env:JOBBOT_APPROVAL_CHANNEL -ErrorAction SilentlyContinue
+Remove-Item Env:JOBBOT_COMMAND_ID -ErrorAction SilentlyContinue
 $Allowed = $Allowed -join ','
 
 $ends = $(if ($Force) { 'each keeps its status' } else { 'each ends as manual (you apply by hand)' })
@@ -76,7 +71,9 @@ Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Exe
     ('"{0}"' -f (Join-Path $PSScriptRoot 'apply_session_watch.ps1')), '-ParentPid', $PID, '-Session',
     $env:JOBBOT_TAILOR_SESSION, '-MarkerDir', 'tailor_sessions') | Out-Null
 # The prompt goes first: --allowedTools takes a list and would swallow a prompt placed after it.
-& $ClaudePath $prompt --model sonnet --permission-mode default --allowedTools $Allowed
+# Remote Control is on from the start, so the session shows up in the Claude app on your phone.
+$rcName = $(if ($Phone) { "JobBot tailor #$CommandId" } else { "JobBot tailor " + (Get-Date -Format 'MMM d HH:mm') })
+& $ClaudePath $prompt --model sonnet --remote-control $rcName --permission-mode default --allowedTools $Allowed
 $code = $LASTEXITCODE
 $done = Join-Path $Repo "work\tailor_sessions\session-$($env:JOBBOT_TAILOR_SESSION).done"
 $doneMarker = Test-Path $done

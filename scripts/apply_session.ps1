@@ -22,8 +22,9 @@
   powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -Phone -CommandId 42 -N 3   (the laptop agent, from the web app)
 
 .PARAMETER Phone
-  Started by the laptop agent for a command queued in the web app (needs -CommandId). Approvals (Submit, questions)
-  go through the app instead of the chat (JOBBOT_APPROVAL_CHANNEL=app); always supervised, never -Unattended.
+  Started by the laptop agent for a command queued in the web app (needs -CommandId); always supervised, never
+  -Unattended. Approvals stay in the chat: the session is named "JobBot apply #<CommandId>" in the Claude app (Remote
+  Control), where the user answers the Submit go, the permission prompt and any question from the phone.
 #>
 param(
     [ValidateRange(1, 25)][int]$N = 1,
@@ -83,15 +84,9 @@ $Fill = @(
 # by applier_guard.py: after the applier reports awaiting_go, every click or keypress is blocked until the supervisor
 # records your go with `apply_tools approve`.
 $Allowed = $Supervisor + $Fill + @('mcp__claude-in-chrome__computer')
-if ($Phone) {
-    # approvals (Submit, questions) are asked and answered in the web app; keep in sync with the apply-batch allowed-tools
-    $Allowed += @('Bash(python -m scripts.approvals *)', 'PowerShell(python -m scripts.approvals *)')
-    $env:JOBBOT_APPROVAL_CHANNEL = 'app'
-    $env:JOBBOT_COMMAND_ID = [string]$CommandId
-} else {
-    Remove-Item Env:JOBBOT_APPROVAL_CHANNEL -ErrorAction SilentlyContinue
-    Remove-Item Env:JOBBOT_COMMAND_ID -ErrorAction SilentlyContinue
-}
+# Approvals are always in the chat (typed here or from the Claude app over Remote Control), also with -Phone.
+Remove-Item Env:JOBBOT_APPROVAL_CHANNEL -ErrorAction SilentlyContinue
+Remove-Item Env:JOBBOT_COMMAND_ID -ErrorAction SilentlyContinue
 if ($Unattended) {
     Remove-Item Env:JOBBOT_APPLY_SUPERVISED -ErrorAction SilentlyContinue
 } else {
@@ -113,7 +108,7 @@ if ($Unattended) {
     Write-Host "UNATTENDED apply session: graduated auto-submit ATSs submit without your go." -ForegroundColor Yellow
     Write-Host "Guards left: applier rules, guard hook (URL allow-list, action cap), presubmit checks." -ForegroundColor Yellow
 } else {
-    $where = $(if ($Phone) { "your go in the web app (command $CommandId)" } else { "your go in the chat" })
+    $where = $(if ($Phone) { "your go in the Claude app (command $CommandId)" } else { "your go in the chat" })
     Write-Host "Supervised apply session: every submit waits for $where." -ForegroundColor Cyan
 }
 Write-Host "Starting: claude --chrome `"$prompt`""
@@ -126,7 +121,7 @@ $entry = @{ ts = (Get-Date).ToUniversalTime().ToString('s') + 'Z'; action = 'app
 
 # The prompt goes first: --allowedTools takes a list and would swallow a prompt placed after it.
 # Remote Control is on from the start, so the session shows up in the Claude app on your phone (answer `go` there).
-$rcName = "JobBot apply " + (Get-Date -Format 'MMM d HH:mm')
+$rcName = $(if ($Phone) { "JobBot apply #$CommandId" } else { "JobBot apply " + (Get-Date -Format 'MMM d HH:mm') })
 # The supervisor model is pinned: otherwise it follows whatever default model was last picked with /model.
 # When the batch is over (the skill runs `apply_tools session-done`), a hidden watcher stops claude about 30 seconds
 # later and this window closes. -KeepOpen, or /exit yourself, to keep control of it.

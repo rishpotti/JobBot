@@ -379,6 +379,7 @@ describe('Activity', () => {
     expect(await screen.findByText('Online')).toBeInTheDocument();
     expect(screen.getByText('LAPTOP-DEMO')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Running now' })).toBeInTheDocument();
+    expect(await screen.findByText('Answer it in the Claude app: session “JobBot apply #11”.')).toBeInTheDocument();
     const queue = await screen.findByRole('list', { name: 'Commands' });
     expect(within(queue).getAllByRole('listitem')).toHaveLength(3);
     expect(within(queue).getByText('exit 1')).toBeInTheDocument();           // the failed rating run's error

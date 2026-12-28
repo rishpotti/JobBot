@@ -471,6 +471,9 @@ Summary of the review:
    role cannot answer approvals; one go = one click). The laptop agent is registered in Task Scheduler (approved).
    PDFs and approval screenshots are stored in Postgres (`bytea`, RLS RPCs), not Supabase Storage, so no Supabase
    secret key is needed on the laptop. Actions moves, encrypted backups and web push move to phase 3c.
+   Changed after the build (2026-12-27): approvals are answered in the Claude app over Remote Control, not in the
+   web app (waiting in Remote Control costs no usage; an in-app approval polls). The web app starts the work, the
+   agent's sessions run in chat mode with Remote Control on. The in-app approval code is unused (ISSUES P3B-D-01).
 
 Build order from here: dashboard quick wins → phase 1 → phase 2 → phase 3 → phase 4 → revisit the API option.
 

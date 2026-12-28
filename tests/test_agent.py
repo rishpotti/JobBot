@@ -558,17 +558,19 @@ def ps(name):
 
 @pytest.mark.parametrize("name", ["apply_session.ps1", "tailor_session.ps1"])
 def test_session_scripts_phone_switches(name):
+    """Phone-started sessions keep approvals in the chat, answered from the Claude app over Remote Control."""
     text = ps(name)
     assert "[switch]$Phone" in text and "[long]$CommandId" in text
-    assert "$env:JOBBOT_APPROVAL_CHANNEL = 'app'" in text and "$env:JOBBOT_COMMAND_ID" in text
-    assert "'Bash(python -m scripts.approvals *)'" in text and "'PowerShell(python -m scripts.approvals *)'" in text
     assert "-Phone needs -CommandId" in text
+    assert "$env:JOBBOT_APPROVAL_CHANNEL = " not in text and "scripts.approvals" not in text
+    assert "Remove-Item Env:JOBBOT_APPROVAL_CHANNEL" in text
+    kind = "apply" if name.startswith("apply") else "tailor"
+    assert f'"JobBot {kind} #$CommandId"' in text and "--remote-control $rcName" in text
 
 
 def test_apply_session_phone_is_supervised():
     text = ps("apply_session.ps1")
-    assert "-Phone is always supervised" in text
-    assert text.index("if ($Phone) {") < text.index("if ($Unattended) {\n    Remove-Item")
+    assert 'if ($Phone -and $Unattended) { throw "-Phone is always supervised' in text
 
 
 def test_install_scripts_text():

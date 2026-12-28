@@ -144,7 +144,7 @@ the repo `.env` (`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`). Types: `python -m 
 tests, build, then fast-forwards the `release` branch, which is Cloudflare Pages' production branch; pushes to main
 never spend a build). CI: `.github/workflows/web.yml` (web/** only).
 
-**Phone control (phase 3b): the laptop agent and in-app approvals.** The web app queues commands (`apply`, `tailor`,
+**Phone control (phase 3b): the laptop agent; approvals in the Claude app.** The web app queues commands (`apply`, `tailor`,
 `rate`, `pause`, `resume`) through the SQL function `queue_command` (migration `20261228000200_agent.sql`; validated
 payloads, owned job keys, caps 10 to apply / 25 to tailor, at most 20 queued). `python -m scripts.agent run` (Task
 Scheduler task "JobBot Agent" at logon, hidden; install with `powershell -ExecutionPolicy Bypass -File
@@ -153,12 +153,11 @@ claims one command at a time, re-validates it and starts the same session script
 -CommandId N` (apply/tailor/rate are exclusive; pause/resume are applied at once even while a session runs; cancel
 from the app kills the session window). `python -m scripts.agent status`; log `logs/agent.log`; state
 `work/agent_state.json` (a session that outlives an agent restart is adopted, unwritten outcomes are retried).
-In phone mode the apply-batch skill never asks in the chat: every question and every Submit becomes an **approval**
-(`python -m scripts.approvals ask|wait|show`, ntfy push with a link when `JOBBOT_APP_URL` is set in `.env`). The user
-answers in the app (Go / Fix / Skip, with the applier's screenshot of the filled form). The submit gate allows the one
-Submit click only after `consume_go`: an answered-in-the-app `go` on that exact job, kind submit, at most 15 minutes old,
-not voided (session end voids unused goes), used once. The agent's database role cannot answer, alter or forge an
-approval (trigger `approvals_guard` + column grants), and the applier cannot call `scripts.approvals`. Resume and
+Approvals stay in the chat (decision 2026-12-27: Remote Control waits for free, an in-app approval polls): the agent's
+sessions start with `--remote-control "JobBot apply #N"` / `"JobBot tailor #N"`, and the user answers the Submit go,
+the Submit permission prompt and any question from the Claude app (Activity names the session). The in-app approval
+path (`scripts.approvals`, `approvals` tables, `consume_go`, JOBBOT_APPROVAL_CHANNEL=app) is still in the code but
+nothing turns it on (P3B-D-01). Resume and
 cover-letter PDFs are stored in Postgres (`documents`, synced by `python -m scripts.docs_sync`, pruned when a job is
 skipped or archived) and opened from the job panel; approval screenshots live in `approval_media`. Realtime carries
 `commands` and `approvals` only (no bytes; the agent row is polled on Activity/Settings).

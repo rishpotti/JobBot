@@ -10,6 +10,11 @@ application's Submit, answer the session's questions and see the filled form**, 
 The laptop runs a small agent (registered in Task Scheduler at logon, approved) that picks up the queue and starts the
 same Claude Code sessions as the dashboard does today.
 
+**Changed after the build (2026-12-27, the user):** "the approvals are just in the Claude code app". The agent's
+sessions run in chat mode with Remote Control on (`JobBot apply #N`, `JobBot tailor #N`); the Submit go, its
+permission prompt and any question are answered in the Claude app. The in-app approval sections below are built
+but unused (ISSUES P3B-D-01).
+
 **Phase split:** 3b = phone control (this spec). 3c (later) = moving non-Claude jobs to Actions, encrypted backups,
 web push. Pushes in 3b reuse the existing ntfy channel (`scripts/notify.py`, `NTFY_TOPIC` is already set).
 

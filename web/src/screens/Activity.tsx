@@ -76,6 +76,9 @@ function RunningNow() {
                 <Badge tone="hot">Running</Badge>
                 <span className="font-semibold">{KIND_LABEL[r.kind] ?? r.kind}</span>
                 <span className="text-mut">#{r.command_id} · started {age(r.started_at)} ago{r.job_keys.length ? ` · ${plural(r.job_keys.length, 'job')}` : ''}</span>
+                {(r.kind === 'apply' || r.kind === 'tailor') && (
+                  <p className="w-full text-sm text-mut">Answer it in the Claude app: session “JobBot {r.kind} #{r.command_id}”.</p>
+                )}
               </Card>
             </li>
           ))}
