@@ -11,6 +11,11 @@ export function supabaseOrigins(url: string): { https: string; wss: string } | n
   }
 }
 
+/** The Supabase API origin for `<link rel="preconnect">`, or null (no URL, or fake backend). The same origin as connect-src. */
+export function preconnectOrigin(supabaseUrl: string): string | null {
+  return supabaseOrigins(supabaseUrl)?.https ?? null;
+}
+
 export function buildCsp(supabaseUrl: string): string {
   const o = supabaseOrigins(supabaseUrl);
   const connect = ["'self'", ...(o ? [o.https, o.wss] : [])].join(' ');

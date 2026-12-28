@@ -1,5 +1,8 @@
 import { useEffect, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { JobAction, JobRow } from '../data/api';
+import { useBackend } from '../data/backend';
+import { prefetchJob, PREFETCH_INTENT_MS } from '../data/queries';
 import { safeHttpUrl } from '../ui';
 import { useJobActions } from './actions';
 
@@ -20,6 +23,9 @@ const rowEl = (key: string) => document.querySelector<HTMLElement>(`[data-row-ke
  */
 export function useTriageKeys(rows: JobRow[], onSearch?: () => void) {
   const { act, undoLast } = useJobActions();
+  const { data } = useBackend();
+  const qc = useQueryClient();
+  const ahead = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const rowsRef = useRef(rows);
   const cur = useRef<string | null>(null);
   const pending = useRef<{ key: string; next: string | null } | null>(null);
@@ -40,7 +46,14 @@ export function useTriageKeys(rows: JobRow[], onSearch?: () => void) {
       const k = e.key;
       if (k === 'j' || k === 'k') {
         const to = list[idx < 0 ? 0 : Math.max(0, Math.min(list.length - 1, idx + (k === 'j' ? 1 : -1)))];
-        if (to) { e.preventDefault(); rowEl(to.job_key)?.focus(); }
+        if (to) {
+          e.preventDefault();
+          rowEl(to.job_key)?.focus();
+          // The row focus warms (focus handler) is the one just reached; also warm the next one in the direction of travel.
+          const next = list[list.indexOf(to) + (k === 'j' ? 1 : -1)];
+          clearTimeout(ahead.current);
+          if (next) ahead.current = setTimeout(() => void prefetchJob(qc, data, next.job_key), PREFETCH_INTENT_MS * 2);
+        }
       } else if (k === '/' && cb.current.onSearch) {
         e.preventDefault();
         cb.current.onSearch();
@@ -62,8 +75,8 @@ export function useTriageKeys(rows: JobRow[], onSearch?: () => void) {
     };
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('focusin', onFocusIn); document.removeEventListener('keydown', onKey); };
-  }, []);
+    return () => { document.removeEventListener('focusin', onFocusIn); document.removeEventListener('keydown', onKey); clearTimeout(ahead.current); };
+  }, [qc, data]);
 
   // A row that left the list after an action hands focus to its neighbour.
   useEffect(() => {

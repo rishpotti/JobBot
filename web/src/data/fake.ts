@@ -1,5 +1,5 @@
 import { LEAN_FIELDS, toLean, type AgentStatus, type AuthApi, type ChangeInfo, type CommandKind, type CommandRow, type DataApi,
-  type DocumentRow, type JobAction, type JobRow, type JobsQuery, type QuestionRow, type RunRow, type Section, type Table } from './api';
+  type DocumentRow, type JobDetail, type JobAction, type JobRow, type JobsQuery, type QuestionRow, type RunRow, type Section, type Table } from './api';
 import { ApiError } from './errors';
 import { makeSeed, sectionOf, type Seed } from './seed';
 
@@ -103,6 +103,27 @@ export class FakeApi implements DataApi {
     await this.tick();
     const row = this.jobs.find((j) => j.job_key === jobKey);
     return this.rec('getJob', row ? { ...row } : null);
+  }
+
+  async getJobDetail(jobKey: string): Promise<JobDetail | null> {
+    await this.tick();
+    const row = this.jobs.filter((j) => j.job_key === jobKey).sort((a, b) => Number(a.archived) - Number(b.archived))[0];
+    return this.rec('getJobDetail', row ? { row: { ...row }, documents: this.docsOf(jobKey), description: this.descriptions[row.posting_id] ?? '' } : null);
+  }
+
+  /** Batch variant: at most 25 keys, no descriptions. */
+  async getJobDetails(jobKeys: string[]): Promise<JobDetail[]> {
+    await this.tick();
+    const out: JobDetail[] = [];
+    for (const key of [...new Set(jobKeys)].slice(0, 25)) {
+      const row = this.jobs.filter((j) => j.job_key === key).sort((a, b) => Number(a.archived) - Number(b.archived))[0];
+      if (row) out.push({ row: { ...row }, documents: this.docsOf(key), description: null });
+    }
+    return this.rec('getJobDetails', out);
+  }
+
+  private docsOf(jobKey: string): DocumentRow[] {
+    return this.documents.filter((d) => d.job_key === jobKey).sort((a, b) => a.kind.localeCompare(b.kind)).map((d) => ({ ...d }));
   }
 
   async countJobs(): Promise<Record<Section, number>> {

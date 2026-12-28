@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCsp, checkPublicEnv, headersFile } from '../../headers';
+import { buildCsp, checkPublicEnv, headersFile, preconnectOrigin } from '../../headers';
 
 describe('security headers', () => {
   it('derives connect-src from the Supabase URL and keeps everything else on self', () => {
@@ -16,6 +16,15 @@ describe('security headers', () => {
     expect(f.startsWith('/*\n  Content-Security-Policy:')).toBe(true);
     expect(f).toContain('Referrer-Policy: no-referrer');
     expect(f).toContain('Strict-Transport-Security');
+  });
+});
+
+describe('preconnectOrigin', () => {
+  it('is the origin already allowed in connect-src, and nothing when there is no Supabase URL', () => {
+    expect(preconnectOrigin('https://abc.supabase.co/rest/v1?x=1')).toBe('https://abc.supabase.co');
+    expect(buildCsp('https://abc.supabase.co')).toContain(`connect-src 'self' ${preconnectOrigin('https://abc.supabase.co')} `);
+    expect(preconnectOrigin('')).toBeNull();
+    expect(preconnectOrigin('javascript:alert(1)')).toBeNull();
   });
 });
 

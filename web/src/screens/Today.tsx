@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { INPUT } from '../auth/AuthLayout';
-import { useJobCounts, useJobs, useQuestions } from '../data/queries';
+import { useJobCounts, useJobs, usePrefetchTop, useQuestions } from '../data/queries';
 import { Button, Card, Checkbox, EmptyState } from '../ui';
 import { SECTION_CHIPS, sortJobs } from './jobsView';
 import { DrawerHost, JobList, Loaded, Page, useDrawerParam } from './parts';
@@ -25,6 +25,7 @@ export function Today() {
     topTotal: live.filter((j) => j.section === 'top_fit').length,
   }), [live]);
   const keyRows = useMemo(() => [...lists.hot, ...lists.top], [lists]);
+  usePrefetchTop(keyRows);
   useTriageKeys(keyRows);
   const questions = open.data?.length ?? 0;
 

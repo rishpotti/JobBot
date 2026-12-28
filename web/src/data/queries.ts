@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { toLean, type AgentStatus, type CommandKind, type CommandRow, type DataApi, type JobAction, type JobRow, type JobsQuery,
+import { LEAN_FIELDS, toLean, type AgentStatus, type CommandKind, type CommandRow, type DataApi, type JobAction, type JobDetail, type JobRow, type JobsQuery,
   type QuestionRow, type Section } from './api';
 import { useBackend } from './backend';
 import { COMMANDS_LIMIT, isOnline, toCommand } from './remote';
@@ -52,16 +52,109 @@ export function useJobCounts() {
   return useQuery({ queryKey: keys.counts, queryFn: () => data.countJobs(), ...LIST_OPTS });
 }
 
-/** The one full row (every column), for the drawer. */
+/** A full row stays fresh this long: Realtime refreshes the rows that change, so it need not be refetched on a timer. */
+const JOB_STALE_MS = 5 * MIN;
+/** Hover/focus/touch must rest this long on a row before its detail is prefetched (a sweep across the list fetches nothing). */
+export const PREFETCH_INTENT_MS = 80;
+/** How many rows at the top of a list are prefetched, in one request, once the list is idle. */
+export const PREFETCH_TOP = 10;
+const PREFETCH_IDLE_MS = 400;
+
+/** The detail call put into the caches it feeds: the documents list always, the description when it came along. */
+function seedDetail(qc: QueryClient, d: JobDetail) {
+  qc.setQueryData(keys.documents(d.row.job_key), d.documents);
+  if (d.description !== null) qc.setQueryData(keys.description(d.row.posting_id), d.description);
+}
+
+/** One call (job_detail) for the full row, its documents and the description; the extras are cached for the drawer. */
+function jobQuery(qc: QueryClient, data: DataApi, jobKey: string) {
+  return {
+    queryKey: keys.job(jobKey),
+    queryFn: async (): Promise<JobRow | null> => {
+      const d = await data.getJobDetail(jobKey);
+      if (!d) return null;
+      seedDetail(qc, d);
+      return d.row;
+    },
+    staleTime: JOB_STALE_MS,
+  };
+}
+
+/** The lean row of any cached list, to show the drawer's header and actions before the full row arrives. */
+function listedRow(qc: QueryClient, jobKey: string): JobRow | undefined {
+  for (const [, list] of lists(qc)) {
+    const r = list?.find((x) => x.job_key === jobKey);
+    if (r) return r;
+  }
+  return undefined;
+}
+
+/** The one full row (every column), for the drawer. While it loads, the row the lists already hold stands in for it
+ *  (`isPlaceholderData`): the drawer paints at once and only the heavy fields wait. */
 export function useJob(jobKey: string | null) {
   const { data } = useBackend();
+  const qc = useQueryClient();
   return useQuery({
-    queryKey: keys.job(jobKey ?? ''),
-    queryFn: () => data.getJob(jobKey as string),
+    ...jobQuery(qc, data, jobKey ?? ''),
     enabled: !!jobKey,
-    staleTime: 30_000,
     refetchOnWindowFocus: false,
+    placeholderData: () => (jobKey ? listedRow(qc, jobKey) : undefined),
   });
+}
+
+/** Warm the drawer's data for one row (a no-op when it is fresh in the cache). */
+export function prefetchJob(qc: QueryClient, data: DataApi, jobKey: string): Promise<void> {
+  return prefetchAllowed() ? qc.prefetchQuery(jobQuery(qc, data, jobKey)) : Promise.resolve();
+}
+
+/** Prefetch for intent: `schedule(key)` after the pointer or focus rests on a row (the last one wins), `cancel()` when it leaves. */
+export function usePrefetchJob() {
+  const { data } = useBackend();
+  const qc = useQueryClient();
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const cancel = useCallback(() => clearTimeout(timer.current), []);
+  const schedule = useCallback((jobKey: string, delay = PREFETCH_INTENT_MS) => {
+    clearTimeout(timer.current);
+    if (!prefetchAllowed()) return;
+    timer.current = setTimeout(() => void prefetchJob(qc, data, jobKey), delay);
+  }, [qc, data]);
+  return useMemo(() => ({ schedule, cancel }), [schedule, cancel]);
+}
+
+function prefetchAllowed(): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  const c = (navigator as { connection?: { saveData?: boolean } }).connection;
+  return !c?.saveData;
+}
+
+/** Once a list has settled, the top rows' details come in ONE request (rows + documents, no descriptions: about 5 KB a row),
+ *  skipping rows that are already fresh in the cache. Opening any of them then needs no request at all. */
+export function usePrefetchTop(rows: JobRow[]) {
+  const { data } = useBackend();
+  const qc = useQueryClient();
+  const wanted = rows.slice(0, PREFETCH_TOP).map((r) => r.job_key).join('\n');
+  useEffect(() => {
+    if (!wanted || !prefetchAllowed()) return;
+    const t = setTimeout(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const started = Date.now();
+      const keysToGet = wanted.split('\n').filter((k) => {
+        const st = qc.getQueryState(keys.job(k));
+        return !st?.dataUpdatedAt || Date.now() - st.dataUpdatedAt >= JOB_STALE_MS || st.isInvalidated;
+      });
+      if (!keysToGet.length) return;
+      data.getJobDetails(keysToGet).then((details) => {
+        for (const d of details) {
+          // Something fresher (an action, a realtime refresh, the drawer's own fetch) landed meanwhile: keep that.
+          if ((qc.getQueryState(keys.job(d.row.job_key))?.dataUpdatedAt ?? 0) > started) continue;
+          qc.setQueryData(keys.job(d.row.job_key), d.row);
+          seedDetail(qc, d);
+        }
+      }, () => { /* a prefetch that fails costs nothing: the drawer fetches on open */ });
+    }, PREFETCH_IDLE_MS);
+    return () => clearTimeout(t);
+  }, [wanted, qc, data]);
 }
 
 export function useJobDescription(postingId: number | null) {
@@ -197,6 +290,20 @@ function cachedVersion(qc: QueryClient, postingId: number): number {
     if (r) return Math.max(r.version, seen);
   }
   return seen;
+}
+
+/** A cached full row that is behind a changed row takes the new lean fields at once (status, section, fit...), and only
+ *  the drawer showing that very row refetches for the rest. Unrelated events no longer refetch the open drawer. */
+function refreshCachedDetails(qc: QueryClient, rows: JobRow[]) {
+  for (const r of rows) {
+    const key = keys.job(r.job_key);
+    const old = qc.getQueryData<JobRow | null>(key);
+    if (!old || old.version >= r.version) continue;
+    const merged: Record<string, unknown> = { ...old };
+    for (const k of LEAN_FIELDS) merged[k] = r[k];
+    qc.setQueryData(key, merged as unknown as JobRow);
+    void qc.invalidateQueries({ queryKey: key, refetchType: 'active' });
+  }
 }
 
 let countsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -336,7 +443,7 @@ export function useRealtimeSync() {
           if (!alive) return;
           const found = new Set(rows.map((r) => r.posting_id));
           patchJobs(qc, rows, ids.filter((id) => !found.has(id)));
-          void qc.invalidateQueries({ queryKey: keys.jobAny, refetchType: 'active' });
+          refreshCachedDetails(qc, rows);
         } catch {
           void qc.invalidateQueries({ queryKey: keys.jobs });
         }

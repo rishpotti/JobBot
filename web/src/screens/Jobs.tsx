@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { SEARCH_LIMIT, SEARCH_MIN, type JobsQuery } from '../data/api';
-import { useJobCounts, useJobs } from '../data/queries';
+import { useJobCounts, useJobs, usePrefetchTop } from '../data/queries';
 import { Button, Checkbox, EmptyState, Kbd, cn } from '../ui';
 import { INPUT } from '../auth/AuthLayout';
 import { ALL_LIMIT, ALL_SECTIONS, BELOW_TOP, SECTION_CHIPS, SORTS, parseSection, parseSort, viewJobs } from './jobsView';
@@ -61,6 +61,7 @@ export function Jobs() {
   const all = q.data;
   const view = useMemo(() => viewJobs(all ?? [], { section, q: serverSearch || text.trim().length >= SEARCH_MIN ? '' : text, sort, archived, showAll: showAll || !!serverSearch }), [all, section, text, serverSearch, sort, archived, showAll]);
   const total = section === 'below' ? counts?.below ?? view.total : section === 'all' ? ALL_SECTIONS.reduce((n, s) => n + (counts?.[s] ?? 0), 0) : view.total;
+  usePrefetchTop(serverSearch || text ? [] : view.rows);
   useTriageKeys(view.rows, () => search.current?.focus());
 
   return (

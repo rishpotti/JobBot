@@ -34,6 +34,15 @@ function Description({ postingId }: { postingId: number }) {
   return <pre className="max-h-96 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-line bg-card p-3 font-sans">{q.data || 'No description saved.'}</pre>;
 }
 
+/** Placeholder lines for the fields that arrive with the full row. */
+function Skeleton() {
+  return (
+    <div role="status" aria-label="Loading details" className="flex flex-col gap-3">
+      {[60, 90, 75, 40].map((w) => <div key={w} aria-hidden="true" className="h-4 animate-pulse rounded bg-card" style={{ width: `${w}%` }} />)}
+    </div>
+  );
+}
+
 const KIND_LABEL = { resume: 'Resume (PDF)', cover_letter: 'Cover letter (PDF)' } as const;
 
 /** Buttons for the stored PDFs: tap fetches the content and opens it in a new tab. */
@@ -81,7 +90,8 @@ function Documents({ jobKey }: { jobKey: string }) {
 }
 
 /** Everything about one job. All posting-derived text renders as text only. */
-export function JobDrawer({ job, loading, onClose }: { job: JobRow | null; loading: boolean; onClose: () => void }) {
+/** `partial`: `job` is the lean row from the list; the heavy fields, documents and description are still arriving. */
+export function JobDrawer({ job, loading, partial = false, onClose }: { job: JobRow | null; loading: boolean; partial?: boolean; onClose: () => void }) {
   const { act, canUndo, pending } = useJobActions();
   const { queue, pending: queuing } = useQueue();
   const [shown, setShown] = useState<number | null>(null);
@@ -121,11 +131,11 @@ export function JobDrawer({ job, loading, onClose }: { job: JobRow | null; loadi
               )}
             </div>
           )}
-          {!job.archived && ['ready', 'manual'].includes(job.status.trim().toLowerCase()) && applyBlock(job) && (
+          {!partial && !job.archived && ['ready', 'manual'].includes(job.status.trim().toLowerCase()) && applyBlock(job) && (
             <p className="text-mut">{applyBlock(job)}</p>
           )}
-          <Documents jobKey={job.job_key} />
-          <dl className="grid gap-3">
+          {partial ? <Skeleton /> : <Documents jobKey={job.job_key} />}
+          {partial ? null : <dl className="grid gap-3">
             <Field name="Needs you">{job.needs_human_reason}</Field>
             <Field name="Fit / pay / priority">
               {[job.fit_score !== null && `Fit ${job.fit_score}`, job.pay_score !== null && `Pay ${job.pay_score}`, job.priority !== null && `Priority ${job.priority}`].filter(Boolean).join(' · ')}
@@ -146,9 +156,9 @@ export function JobDrawer({ job, loading, onClose }: { job: JobRow | null; loadi
             <Field name="Confirmation">{job.confirmation}</Field>
             <Field name="Outcome">{[job.outcome, dateOnly(job.outcome_date)].filter(Boolean).join(' · ')}</Field>
             <Field name="My notes">{job.my_notes}</Field>
-          </dl>
+          </dl>}
           <section aria-label="Description">
-            {shown === job.posting_id
+            {partial ? <Button disabled>Show description</Button> : shown === job.posting_id
               ? <Description postingId={job.posting_id} />
               : <Button onClick={() => setShown(job.posting_id)}>Show description</Button>}
           </section>

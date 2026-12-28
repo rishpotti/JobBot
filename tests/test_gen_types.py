@@ -27,6 +27,12 @@ def test_committed_types_match_the_database(pg_db, tmp_path, capsys):
     assert "  queue_command: { Args: { p_kind: string; p_payload: Json }; Returns: CommandsRow };" in text
     assert "  cancel_command: { Args: { p_id: number }; Returns: CommandsRow };" in text
     assert "  document_content: { Args: { p_id: number }; Returns: string | null };" in text
+    assert "  job_detail: { Args: { p_job_key: string }; Returns: Json };" in text
+    assert "  job_details: { Args: { p_job_keys: string[] }; Returns: Json };" in text
+    assert "export interface PushSubscriptionsRow {" in text
+    assert ("  save_push_subscription: { Args: { p_endpoint: string; p_p256dh: string; p_auth: string; "
+            "p_user_agent: string }; Returns: void };") in text
+    assert "  delete_push_subscription: { Args: { p_endpoint: string }; Returns: void };" in text
     assert "export interface PostingDescription {" in text and text.endswith("\n")
 
     out = tmp_path / "t.ts"

@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { EMPTY_JOB, LEAN_FIELDS, type AgentStatus, type AuthApi, type ChangeInfo, type CommandKind, type CommandRow,
-  type DataApi, type DocumentRow, type JobAction, type JobRow, type JobsQuery, type QuestionRow, type RunRow, type Section, type Table } from './api';
+  type DataApi, type DocumentRow, type JobDetail, type JobAction, type JobRow, type JobsQuery, type QuestionRow, type RunRow, type Section, type Table } from './api';
 import type { FunctionName, JobsBoardRow, QuestionsRow, RunsRow } from './db-types';
 import { ApiError } from './errors';
 import { AGENT_FIELDS, COMMAND_FIELDS, COMMANDS_LIMIT, DOCUMENT_FIELDS, toAgent, toCommand, toDocument } from './remote';
@@ -38,6 +38,14 @@ export function searchFilter(term: string): string {
 
 function fail(e: { message: string; code?: string }): never {
   throw new ApiError(e.message, e.code ?? '');
+}
+
+const DETAIL_BATCH = 25;
+const DETAIL_FN = 'job_detail' satisfies FunctionName;
+const DETAILS_FN = 'job_details' satisfies FunctionName;
+function toDetail(r: Record<string, unknown>): JobDetail {
+  return { row: lean(r.row), documents: ((r.documents ?? []) as Record<string, unknown>[]).map(toDocument),
+    description: typeof r.description === 'string' ? r.description : null };
 }
 
 const lean = (r: unknown): JobRow => ({ ...EMPTY_JOB, ...(r as Partial<JobRow>) });
@@ -107,6 +115,19 @@ export class SupabaseApi implements DataApi {
       .order('archived').limit(1).maybeSingle();
     if (error) fail(error);
     return data ? lean(data) : null;
+  }
+
+  async getJobDetail(jobKey: string): Promise<JobDetail | null> {
+    const { data, error } = await this.sb.rpc(DETAIL_FN, { p_job_key: jobKey });
+    if (error) fail(error);
+    return data ? toDetail(data as Record<string, unknown>) : null;
+  }
+
+  async getJobDetails(jobKeys: string[]): Promise<JobDetail[]> {
+    if (!jobKeys.length) return [];
+    const { data, error } = await this.sb.rpc(DETAILS_FN, { p_job_keys: jobKeys.slice(0, DETAIL_BATCH) });
+    if (error) fail(error);
+    return ((data ?? []) as Record<string, unknown>[]).map(toDetail);
   }
 
   async countJobs(): Promise<Record<Section, number>> {

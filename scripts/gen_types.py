@@ -4,7 +4,8 @@
 
 Introspects pg_catalog: the `jobs_board` view, the `questions`, `runs`, `commands`, `agents` and
 `documents` (without `content`) tables, the `postings` description lookup and the signatures of the job
-transition functions, `answer_question`, `job_counts` and the phase-3b functions. `--check` writes nothing and exits
+transition functions, `answer_question`, `job_counts`, the phase-3b functions, `job_detail`/`job_details` (the drawer
+in one call) and the push subscription table and functions. `--check` writes nothing and exits
 1 when the file differs from what the database would produce. The DSN is never printed.
 """
 
@@ -19,10 +20,11 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "web" / "src" / "data" / "db-types.ts"
 ADMIN_ENV = "JOBBOT_PG_ADMIN_DSN"
 ROWS = (("JobsBoardRow", "jobs_board"), ("QuestionsRow", "questions"), ("RunsRow", "runs"),
-        ("CommandsRow", "commands"), ("AgentsRow", "agents"), ("DocumentsRow", "documents"))
+        ("CommandsRow", "commands"), ("AgentsRow", "agents"), ("DocumentsRow", "documents"),
+        ("PushSubscriptionsRow", "push_subscriptions"))
 FUNCTIONS = ("mark_applied", "mark_not_interested", "mark_manual_only", "back_to_ready", "undo_last",
              "answer_question", "job_counts", "queue_command", "cancel_command",
-             "document_content")
+             "document_content", "job_detail", "job_details", "save_push_subscription", "delete_push_subscription")
 EXCLUDE = {("documents", "content")}  # bytes are fetched on demand through document_content(), never selected
 NULLABLE_RETURNS = {"document_content"}
 SECTIONS = ("hot", "top_fit", "ready", "manual", "needs", "applied", "below", "new", "other")
@@ -30,7 +32,7 @@ OVERRIDES = {("jobs_board", "section"): "Section"}
 TS_TYPES = {"int2": "number", "int4": "number", "int8": "number", "numeric": "number", "float4": "number",
             "float8": "number", "text": "string", "varchar": "string", "bpchar": "string", "uuid": "string",
             "bool": "boolean", "timestamptz": "string", "timestamp": "string", "date": "string",
-            "jsonb": "Json", "json": "Json"}
+            "jsonb": "Json", "json": "Json", "void": "void"}
 VIEW_NOT_NULL = {("jobs_board", "updated_at")}  # view columns that cannot be null although the catalog cannot say
 VIEW_NULLABLE = {"numeric", "timestamptz", "timestamp", "date", "jsonb", "json"}  # views carry no NOT NULL info
 

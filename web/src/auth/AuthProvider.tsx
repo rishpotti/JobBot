@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useQueryClient } from '@tanstack/react-query';
 import type { AuthApi } from '../data/api';
 import { useBackend } from '../data/backend';
+import { clearPersistedCache } from '../data/persist';
 import { ApiError, errorMessage } from '../data/errors';
 import { useToast } from '../ui/Toast';
 
@@ -40,7 +41,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const sig = JSON.stringify(next);
     if (sig === last.current) return; // token refreshes must not re-render the app
     last.current = sig;
-    if (next.status === 'ready' && !next.session) qc.clear(); // nothing from a signed-out user stays in memory
+    if (next.status === 'ready' && !next.session) { qc.clear(); void clearPersistedCache(); } // nothing from a signed-out user stays, in memory or on the device
     setState(next);
   }, [auth, qc]);
 

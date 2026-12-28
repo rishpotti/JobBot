@@ -116,6 +116,18 @@ export interface DocumentsRow {
   updated_at: string;
 }
 
+export interface PushSubscriptionsRow {
+  id: number;
+  user_id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  user_agent: string;
+  created_at: string;
+  last_ok_at: string | null;
+  failures: number;
+}
+
 /** The posting text, fetched on demand: `from('postings').select('id, description')`. */
 export interface PostingDescription {
   id: number;
@@ -126,12 +138,16 @@ export interface Functions {
   answer_question: { Args: { p_id: number; p_answer: string }; Returns: QuestionsRow };
   back_to_ready: { Args: { p_job_key: string }; Returns: string };
   cancel_command: { Args: { p_id: number }; Returns: CommandsRow };
+  delete_push_subscription: { Args: { p_endpoint: string }; Returns: void };
   document_content: { Args: { p_id: number }; Returns: string | null };
   job_counts: { Args: {}; Returns: Json };
+  job_detail: { Args: { p_job_key: string }; Returns: Json };
+  job_details: { Args: { p_job_keys: string[] }; Returns: Json };
   mark_applied: { Args: { p_job_key: string }; Returns: string };
   mark_manual_only: { Args: { p_job_key: string }; Returns: string };
   mark_not_interested: { Args: { p_job_key: string }; Returns: string };
   queue_command: { Args: { p_kind: string; p_payload: Json }; Returns: CommandsRow };
+  save_push_subscription: { Args: { p_endpoint: string; p_p256dh: string; p_auth: string; p_user_agent: string }; Returns: void };
   undo_last: { Args: { p_job_key: string }; Returns: string };
 }
 

@@ -43,6 +43,9 @@ export interface AgentStatus { online: boolean; last_seen_at: string | null; hos
   paused_until: string | null; running: { command_id: number; kind: string; started_at: string; job_keys: string[] }[] }
 export interface DocumentRow { id: number; job_key: string; kind: 'resume' | 'cover_letter'; file_name: string;
   size: number; updated_at: string }
+/** What the drawer shows, fetched in one call: the full row, its document list and the posting text. A batch (prefetch)
+ *  carries no description (`null`): it is fetched when the user asks for it. */
+export interface JobDetail { row: JobRow; documents: DocumentRow[]; description: string | null }
 export type Table = 'user_jobs' | 'questions' | 'runs' | 'commands';
 /** Per-event info. Jobs carry the id/version (the row is fetched lean); the small tables carry the changed row itself
  *  (`row` = the new row, or the old key for a delete), so the cache is patched from the payload without a refetch. */
@@ -51,6 +54,8 @@ export interface DataApi {
   listJobs(opts?: JobsQuery): Promise<JobRow[]>;                    // lean rows (LEAN_FIELDS)
   jobsByPostingIds(ids: number[]): Promise<JobRow[]>;               // lean rows, archived included
   getJob(jobKey: string): Promise<JobRow | null>;                   // the one full row (drawer, after an action)
+  getJobDetail(jobKey: string): Promise<JobDetail | null>;          // row + documents + description, one call (rpc job_detail)
+  getJobDetails(jobKeys: string[]): Promise<JobDetail[]>;           // up to 25 keys, no descriptions, one call (rpc job_details)
   countJobs(): Promise<Record<Section, number>>;                    // active rows per section
   jobDescription(postingId: number): Promise<string>;
   act(jobKey: string, action: JobAction): Promise<string>;          // resolves to the new status
