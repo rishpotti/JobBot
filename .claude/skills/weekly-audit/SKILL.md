@@ -2,7 +2,7 @@
 name: weekly-audit
 description: Weekly review of the applier's efficiency and a sample of the job-scorer's ratings. Writes logs/audit-YYYY-MM-DD.md with proposed instruction changes (proposals only, never edits) and sends one summary push. Scheduled weekly (Sunday 10:00).
 argument-hint: ""
-allowed-tools: Bash(python -m scripts.apply_tools efficiency*) Bash(python -m scripts.audit_tools *) Bash(python -m scripts.notify audit*) PowerShell(python -m scripts.apply_tools efficiency*) PowerShell(python -m scripts.audit_tools *) PowerShell(python -m scripts.notify audit*) Read(/work/**) Read(/.claude/agents/**) Write(/logs/**)
+allowed-tools: Bash(python -m scripts.apply_tools efficiency*) Bash(python -m scripts.audit_tools *) Bash(python -m scripts.notify audit*) PowerShell(python -m scripts.apply_tools efficiency*) PowerShell(python -m scripts.audit_tools *) PowerShell(python -m scripts.notify audit*) Read(/work/**) Read(/.claude/agents/**) Edit(/logs/audit-*.md)
 model: opus
 ---
 

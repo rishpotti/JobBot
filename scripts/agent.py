@@ -5,11 +5,11 @@
 
 One instance (work/agent.lock). Every 30 s and on every change it writes a heartbeat (paused state, running
 sessions); every `--poll` seconds it claims the oldest queued command, re-validates the payload (it is data from the
-database, never trusted), and starts the same Claude Code session the dashboard starts: an argument list for
+database, never trusted), and starts the same Claude Code session the old local dashboard started: an argument list for
 PowerShell (never a shell string), in a new console. A running session is tracked until it exits or the app asks to
 cancel it (the process tree is killed). Its documents are synced when it ends, and an
 ntfy push says how it went. Only the laptop's own rules apply: paused, a live rating run, or another session running
-refuse a command (the same checks as scripts/dashboard.py).
+refuse a command (the same checks the old live dashboard made).
 """
 
 from __future__ import annotations

@@ -259,7 +259,10 @@ def test_weekly_audit_skill_and_script():
     for needed in ("Bash(python -m scripts.apply_tools efficiency*)", "Bash(python -m scripts.audit_tools *)",
                    "PowerShell(python -m scripts.notify audit*)", "Read"):
         assert needed in allowed
-    for banned in ("Edit", "WebFetch", "WebSearch", "Agent", "Gmail", "scripts.sheet"):
+    # the only write it may make is its own report (Edit rules cover the Write tool; Write(path) rules never match)
+    assert re.findall(r"Edit\([^)]*\)", allowed) == ["Edit(/logs/audit-*.md)"]
+    assert "Write(" not in allowed
+    for banned in ("WebFetch", "WebSearch", "Agent", "Gmail", "scripts.sheet"):
         assert banned not in allowed
     body = skill_path("weekly-audit").read_text(encoding="utf-8")
     assert "RUN_STATUS: ok" in body and "AUDIT_SUMMARY:" in body and "NEVER edit" in body

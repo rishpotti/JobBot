@@ -12,13 +12,13 @@
 
   -Unattended: ATSs that are in auto_submit_ats AND have passed the scorecard submit without a go; everything else
   still waits for your go. Other guards: applier rules, the guard hook (URL allow-list, LinkedIn and mail blocked,
-  action cap) and the presubmit checks. Only you start it; scheduled tasks and the dashboard never do.
+  action cap) and the presubmit checks. Only you start it; scheduled tasks never do (the web app starts one only when you ask, through the laptop agent).
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 3
   powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 5 -Ats ashby -Unattended
   powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -Job lever:5688c106-... -Dry
-  powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 2 -Job "ashby:abc...,lever:def..."   (dashboard: Apply to selected)
+  powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 2 -Job "ashby:abc...,lever:def..."   (the web app: Apply to selected)
   powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -Phone -CommandId 42 -N 3   (the laptop agent, from the web app)
 
 .PARAMETER Phone
@@ -67,14 +67,16 @@ $Supervisor = @(
     'PowerShell(python -m scripts.notify ack-poll*)',
     'mcp__claude_ai_Gmail__search_threads', 'mcp__claude_ai_Gmail__get_thread', 'mcp__claude_ai_Gmail__get_message',
     # retailor skill (an outdated resume is re-tailored before applying); keep in sync with .claude/skills/retailor
-    'Write(/work/**)', 'Bash(python -m scripts.runlock status*)', 'Bash(python -m scripts.rating_tools *)',
+    'Edit(/work/judgments.json)', 'Edit(/work/plans/**)', 'Edit(/work/covers/**)', 'Edit(/work/apply/*/derived.json)',
+    'Bash(python -m scripts.runlock status*)', 'Bash(python -m scripts.rating_tools *)',
     'Bash(python -m scripts.render_resume *)', 'Bash(python -m scripts.coverage keywords *)',
     'PowerShell(python -m scripts.runlock status*)', 'PowerShell(python -m scripts.rating_tools *)',
     'PowerShell(python -m scripts.render_resume *)', 'PowerShell(python -m scripts.coverage keywords *)'
 )
-# Applier tools that fill but never submit (keep in sync with .claude/agents/applier.md tools).
+# Applier tools that fill but never submit (keep in sync with .claude/agents/applier.md tools). The allow list is
+# session-wide, so the supervisor may also write result.json/page.txt unprompted; the submit gate still needs your go.
 $Fill = @(
-    'Write(/work/apply/*/result.json)',
+    'Edit(/work/apply/*/result.json)', 'Edit(/work/apply/*/page.txt)',
     'mcp__claude-in-chrome__tabs_context_mcp', 'mcp__claude-in-chrome__tabs_create_mcp',
     'mcp__claude-in-chrome__tabs_close_mcp', 'mcp__claude-in-chrome__navigate', 'mcp__claude-in-chrome__read_page',
     'mcp__claude-in-chrome__find', 'mcp__claude-in-chrome__form_input', 'mcp__claude-in-chrome__file_upload',

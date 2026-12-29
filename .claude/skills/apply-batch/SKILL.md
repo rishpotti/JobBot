@@ -2,7 +2,7 @@
 name: apply-batch
 description: Supervised application session. Claims ready jobs, has the applier subagent fill each form in Chrome, asks the user before every submit, and records results. Interactive (claude --chrome); pass "dry" for a rehearsal that never submits.
 argument-hint: "N [--ats X] [--job KEY[,KEY...]] [dry]"
-allowed-tools: Bash(python -m scripts.sheet *) Bash(python -m scripts.apply_tools *) PowerShell(python -m scripts.sheet *) PowerShell(python -m scripts.apply_tools *) Bash(python -m scripts.notify ack-poll*) PowerShell(python -m scripts.notify ack-poll*) Read Write(work/apply/*/derived.json) Agent SendMessage mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread mcp__claude_ai_Gmail__get_message Skill mcp__claude-in-chrome__computer
+allowed-tools: Bash(python -m scripts.sheet *) Bash(python -m scripts.apply_tools *) PowerShell(python -m scripts.sheet *) PowerShell(python -m scripts.apply_tools *) Bash(python -m scripts.notify ack-poll*) PowerShell(python -m scripts.notify ack-poll*) Read Edit(/work/apply/*/derived.json) Agent SendMessage mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread mcp__claude_ai_Gmail__get_message Skill mcp__claude-in-chrome__computer
 model: sonnet
 hooks:
   PreToolUse:
@@ -12,7 +12,7 @@ hooks:
           command: "python -m scripts.submit_gate"
 ---
 
-Apply to up to N jobs with the user watching, one at a time. Arguments: `$ARGUMENTS` (N, optional `--ats X`, optional `--job KEY` or `--job KEY1,KEY2,...` (jobs the user picked on the dashboard), optional
+Apply to up to N jobs with the user watching, one at a time. Arguments: `$ARGUMENTS` (N, optional `--ats X`, optional `--job KEY` or `--job KEY1,KEY2,...` (jobs the user picked in the web app), optional
 `dry`). Let DRY = `--dry-run` if `dry` is given, else nothing. Append DRY wherever a step shows it. `--allow-example`
 is added to `session-start` ONLY when dry.
 

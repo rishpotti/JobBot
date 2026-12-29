@@ -16,7 +16,6 @@ from jobbot import config
 from jobbot import jobqueue as q
 from jobbot.sinks import sheet as sink
 from scripts import backfill_text as bf
-from scripts import dashboard as dash
 from scripts import find_emails, notify, runlock
 from scripts import rating_tools as rt
 from scripts import sheet as cli
@@ -293,7 +292,7 @@ def test_scheduler_scripts_set_utf8_and_marker():
     assert "'CreateNew'" in lock and "ToFileTimeUtc" in lock
 
 
-# ── 7. locks, dashboard apply guard ──────────────────────────────────────────
+# ── 7. locks ──────────────────────────────────────────
 
 def test_lock_is_live_needs_matching_pid_and_start_time(tmp_path):
     lock = tmp_path / "rating.lock"
@@ -309,45 +308,6 @@ def test_lock_is_live_needs_matching_pid_and_start_time(tmp_path):
     assert runlock.lock_is_live(lock) is False
     lock.write_text("garbage", encoding="ascii")
     assert runlock.lock_is_live(lock) is False
-
-
-@pytest.fixture
-def dash_env(tmp_path, monkeypatch):
-    monkeypatch.setattr(dash.pause, "PAUSE_FILE", tmp_path / "PAUSE")
-    monkeypatch.setattr(runlock, "LOCK_FILE", tmp_path / "rating.lock")
-    monkeypatch.setattr(dash, "_is_windows", lambda: True)
-    monkeypatch.setattr(dash.shutil, "which", lambda name: f"C:/bin/{name}.exe")
-    return tmp_path
-
-
-def test_dashboard_apply_refuses_when_paused_locked_or_already_running(dash_env, monkeypatch):
-    state = dash.DashboardState(FakeSheet(), root=dash_env, log_path=dash_env / "log.jsonl")
-    launched = []
-
-    class Proc:
-        alive = True
-
-        def poll(self):
-            return None if self.alive else 0
-
-    proc = Proc()
-    monkeypatch.setattr(dash.subprocess, "Popen", lambda *a, **k: launched.append(a) or proc)
-    dash.pause.pause_on()
-    with pytest.raises(dash.ActionError) as e:
-        state._do_apply(2, False)
-    assert e.value.status == 409 and "paused" in e.value.message
-    dash.pause.pause_off()
-    (dash_env / "rating.lock").write_text(f"{os.getpid()}|{runlock.process_start(os.getpid())}", encoding="ascii")
-    with pytest.raises(dash.ActionError) as e:
-        state._do_apply(2, False)
-    assert e.value.status == 409 and "run is active" in e.value.message
-    (dash_env / "rating.lock").unlink()
-    assert state._do_apply(2, False) == {"started": True}
-    with pytest.raises(dash.ActionError) as e:
-        state._do_apply(2, False)  # the first session is still open
-    assert e.value.status == 409 and "still running" in e.value.message
-    proc.alive = False
-    assert state._do_apply(2, False) == {"started": True} and len(launched) == 2
 
 
 # ── 8. backfill budget, flush, JSON-LD company check ─────────────────────────

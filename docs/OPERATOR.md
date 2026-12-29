@@ -16,7 +16,7 @@ Claude Code (skills and subagents) only judges. No Anthropic API calls in code.
 ```
 GitHub Actions scrapers ──► Google Sheet "Jobs" tab ──► /rate-jobs (scheduled, local) ──► status ready + resume PDF
                                                          │
-          dashboard (local, 127.0.0.1) ◄─────────────────┤
+          static dashboard.html     ◄─────────────────┤
                                                          ▼
                     scripts/apply_session.ps1 ──► /apply-batch supervisor ──► applier subagent in Chrome ──► applied
 ```
@@ -25,8 +25,8 @@ GitHub Actions scrapers ──► Google Sheet "Jobs" tab ──► /rate-jobs (
 
 `new` (scraped) → `rated` (scored; below the ready line or not yet tailored) → `ready` (fit >= `min_fit_tailor`, 8 by
 default, resume tailored; `min_fit_ready` 6 is the floor for ready/manual/hot, so a fit 6-7 row stays `rated` with no
-resume until the user tailors it from the dashboard, which ends it `manual`) → `applying` (claimed by an apply session) → `applied` | `needs_human` | `expired` | `skip`.
-`manual` = the user applies by hand (referral companies, the daily top-N reservation, or the dashboard's "Manual only").
+resume until the user tailors it from the web app, which ends it `manual`) → `applying` (claimed by an apply session) → `applied` | `needs_human` | `expired` | `skip`.
+`manual` = the user applies by hand (referral companies, the daily top-N reservation, or the web app's "Manual only").
 `needs_human` rows stopped only by unanswered questions go back to `ready` on their own (`sheet bank-sync`, run by
 every apply session and daily rating run); any other `needs_human` row the user has sorted out goes back with
 `python -m scripts.sheet requeue KEY --note "<why>"`.
@@ -48,7 +48,7 @@ Posted headers sort a table on click.
 | `.claude/agents/*` | `job-scorer` (haiku/sonnet, rates batches), `tailor` (sonnet, one fresh subagent per resume; guard `scripts/tailor_guard.py`), `applier` (haiku, fills one form in Chrome) |
 | `candidate/` (git-ignored) | The user's data: `profile.yaml`, `resume_master.yaml`, `supplement.yaml`, `variants.yaml` (any variant names; the first is the default), `answer_bank.md`, `targets.yaml`, `resume_guide.md`, `outreach_guide.md`; templates in `candidate.example/` |
 | `work/` (git-ignored) | Scratch: rating stage files, `work/apply/<safe_key>/` per application, `work/PAUSE`, `work/rating.lock` |
-| `resumes/`, `applications/`, `logs/` (git-ignored) | Tailored PDFs in `resumes/<Company>_<Title>_<hash>/` (readable names from `render_resume.resume_dir`; `resumes/base/` holds the base variants; older job-key folders are renamed by `python -m scripts.organize_resumes`), application records, run logs, `logs/dashboard_actions.jsonl` and `logs/dashboard_slow.jsonl` (dashboard buttons that took over 4 s, usually the Sheet API quota backoff) |
+| `resumes/`, `applications/`, `logs/` (git-ignored) | Tailored PDFs in `resumes/<Company>_<Title>_<hash>/` (readable names from `render_resume.resume_dir`; `resumes/base/` holds the base variants; older job-key folders are renamed by `python -m scripts.organize_resumes`), application records, run logs, `logs/dashboard_actions.jsonl` (action log, still appended by the session scripts) |
 | `templates/resume.tex.j2` | The resume layout (LaTeX via tectonic) |
 | `data/` | `companies.csv`, `ats_boards.csv` (boards polled), `yc_companies.csv`, `h1b_sponsors.csv` (H-1B approvals per employer, rebuilt weekly by `weekly.yml` via `scripts/h1b_data.py` from the USCIS H-1B Employer Data Hub; `jobbot/visa.py` `h1b_record`) |
 | Visa filter | `jobbot/flags.py` (`sponsors` tag, `visa_status`), `jobqueue.py` (`visa_filter_on`, `row_visa`, `sponsor_boost`; skip reason `filter:visa (no sponsorship)` in `export_new`), `targets.yaml` `visa_filter: auto\|on\|off` and `sponsor_boost`; scorer brief has "Needs visa sponsorship"; dashboard `visa` pill. Auto = on only when `profile.yaml` work_authorization needs sponsorship in the job's region (unknown region = us); off for everyone else, so their pipeline is unchanged |
@@ -62,38 +62,25 @@ Tests and lint (both clean before finishing any change): `python -m pytest -q` a
 "JobBot Fresh Rating" (09:00, 13:00, 18:00; hot rows only; skips itself when fewer than `-MinFreshRows` (3) new rows
 are waiting and no hot row needs a resume) run `scripts/run_rating.ps1` → `claude -p "/rate-jobs"` in a chunk loop (orchestrator: haiku, fresh runs since 2026-12-19 and daily runs since 2026-12-25 as a cost trial; `-Model sonnet` reverts); "JobBot Contacts" 07:15 runs `/find-contacts`; "JobBot Weekly Audit" Sunday 10:00 runs `/weekly-audit`.
 Re-register after changing times: `powershell -ExecutionPolicy Bypass -File scripts\install_tasks.ps1`.
-Pause all scheduled runs: `python -m scripts.pause on [--hours N]` / `off` (or the dashboard button).
+Pause all scheduled runs: `python -m scripts.pause on [--hours N]` / `off` (or the web app).
 One run at a time: `work/rating.lock` (`python -m scripts.runlock status`). Logs: `logs/rating-*.log`.
 Re-register after the schedule change (first time): `powershell -ExecutionPolicy Bypass -File scripts\install_tasks.ps1`.
 Token cost: the rating loop's mechanical steps are single Python commands (`rating_tools prepare`, `rescore-prep`,
 `finish`, `publish`; the older subcommands still work), the model only dispatches scorers and judges leftovers, and each
 resume is tailored by its own fresh `tailor` subagent so postings and render output never pile up in the orchestrator.
 Automatic tailoring takes every row with fit >= `min_fit_tailor` (`tailor_top_n` is just a per-chunk limit; leftovers
-come back through the next chunk's backlog export). Rows a user names (`/retailor KEY`, the dashboard's Tailor button)
+come back through the next chunk's backlog export). Rows a user names (`/retailor KEY`, the web app's Tailor button)
 skip that floor, and a rated never-tailored one ends `manual`.
 
 **Scrapers (GitHub Actions)**: `ats_poll.yml` (every 2 h; Workday every 6 h), `boards.yml` (3x daily, Indeed/LinkedIn/
 lists, morning digest email), `weekly.yml` (board discovery). Secrets: `GOOGLE_SERVICE_ACCOUNT`, `JOBS_SHEET_ID`,
 `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `EMAIL_*`. Local run: `python job_bot.py --mode ats --dry-run`.
 
-**Dashboard**: static `work/dashboard.html` (regenerated by the run scripts; `python -m scripts.dashboard`) and live
-`python -m scripts.dashboard serve` → http://127.0.0.1:8765 (restarts itself about a second after any `scripts/*.py` or `jobbot/**/*.py` change, same port and token, and open pages reload themselves; `--no-reload` serves in one process; a change to the supervisor code itself still needs one manual restart; token-guarded buttons: mark applied, manual only, not interested, back to ready, undo (toast and recent strip),
-mark account created, pause, start an apply session for the top N). **One tick box per job**; the bar acts on the ticked
-jobs that can take each action: "Apply to selected" (ready rows, and manual rows other than referral companies; a
-picked manual row that is released, requeued or reclaimed goes back to manual, `jobqueue.back_status`) and "Build /
-rebuild resumes" (action `resumes`: one `/retailor` session via `scripts/tailor_session.ps1`; rated rows with no
-resume get one and end `manual`; ready/manual rows with one are rebuilt with `-Force` and keep their status, an
-`as_is` decision gives back the base variant's PDF). A greyed-out tick box says why on hover (Indeed link, referral).
-**Open questions** under Needs you have an answer box: it writes the Questions row (`jobqueue.answer_question`), then
-does what `sheet bank-sync` does (answer bank + needs_human jobs whose questions are all answered back to ready).
-Keys: j/k move, a applied, x not interested, m manual only, r back to ready, space tick, o open, z undo, / filter.
+**Dashboard**: the static, read-only `work/dashboard.html` (regenerated by the run scripts; `python -m scripts.dashboard`). The live local server (`serve`, 127.0.0.1:8765) was retired on 2026-12-28: the web app does the actions (mark applied, manual only, not interested, back to ready, undo, pick jobs to apply or build resumes, answer questions, start sessions, pause) and the laptop agent runs the sessions (`scripts/agent.py`; it uses `pickable`/`tailorable`/`retailorable` from `scripts/dashboard.py`). `sheet` subcommands and `jobqueue` still do the same actions from the command line.
 Sections: Hot, Top fit (ready/manual, fit >= `top_fit_min`, not hot), Other ready and Other referral & manual (the rest:
 no job is listed twice), Needs you, Accounts needed (collapsed), Applied, below the line, Outreach; tiles jump to them;
-under 700 px rows become cards. Live redraws patch only the rows that changed (ticks, typed answers, focus kept). The
-live page caches the Sheet (one batch read, background reload every 20 s; Refresh re-reads at once); each button
-re-reads its row before writing. A sessions line shows apply/resume sessions started from this dashboard and an active
-scheduled run. Changing the dashboard: `scripts/dashboard.py` (HTML/CSS/JS are strings in that file; the JS cannot be
-syntax-checked without Node, so try changes in the browser against a fake Sheet) + `tests/test_dashboard.py`.
+under 700 px rows become cards. Changing the page: `scripts/dashboard.py` (HTML/CSS/JS are strings in that file) +
+`tests/test_dashboard.py`.
 
 **Postgres records (hosted-app plan, phase 1)**: Questions, Runs (rating/contact runs; the scraper's own runs stay
 in the Sheet until phase 2), the accounts ledger and the dashboard action log can live in Supabase Postgres. Every
@@ -106,7 +93,7 @@ append-only). Commands: `python -m scripts.db migrate | setup | setup-scraper | 
 (copies today's records, idempotent, counts + checksum per entity, never changes the source). Env (local `.env`,
 never read by Claude): `JOBBOT_PG_ADMIN_DSN` (postgres role, setup only), `JOBBOT_PG_DSN` (written by `setup`),
 `JOBBOT_SCRAPER_PG_DSN` (phase 2). Switch: user actions in the plan's phase-1 box, `scripts.db setup`,
-`scripts.migrate all` (dry run first), `scripts.db use pg`, then restart `scripts.dashboard serve` once by hand (its supervisor passes the environment it started with to every restarted child, so a `.env` change is not seen until then; scheduled runs start fresh and pick it up). Rollback: `scripts.db use sheet` (or per entity); records
+`scripts.migrate all` (dry run first), `scripts.db use pg` (scheduled runs start fresh and pick up a `.env` change; restart the laptop agent to make it see one). Rollback: `scripts.db use sheet` (or per entity); records
 written to Postgres meanwhile are not copied back (questions/answers: re-enter in the Sheet). Rotate the agent
 password: run `scripts.db setup` again. Tests: `pg`-marked tests use `JOBBOT_TEST_PG_DSN` (CI service container) or a
 local `pgserver`, never Supabase; `tests/conftest.py` pins `JOBBOT_STORE=sheet` for every test.
@@ -121,12 +108,12 @@ the repository variable `JOBBOT_CLOUD_STORE=pg` switches the scraper's Jobs and 
 `JOBBOT_SCRAPER_PG_DSN` secret (role `jobbot_scraper`: postings, its owner's user_jobs and runs only).
 `python -m scripts.sheet_mirror [--tabs Jobs,Archive]` rewrites the Sheet's tabs from Postgres (nightly
 `sheet_mirror.yml`; refuses unless Jobs are on pg or `--force`).
-Cutover runbook: (1) `scripts.pause on`; nobody uses the dashboard. (2) `scripts.migrate jobs --dry-run`, then
+Cutover runbook: (1) `scripts.pause on`; nobody uses the web app. (2) `scripts.migrate jobs --dry-run`, then
 `scripts.migrate jobs` (counts + checksum). (3) The user sets the Actions variable `JOBBOT_CLOUD_STORE=pg`. (4)
 `scripts.migrate jobs --update` (new rows the scraper added to the Sheet meanwhile, and Sheet edits to rows already copied; a location the scraper merged into Postgres in those few minutes is overwritten by the Sheet's). (5) `scripts.db use pg --entity jobs`;
-restart `scripts.dashboard serve`. (6) `/rate-jobs dry`, `/apply-batch dry`, `scripts.db status`. (7) `scripts.pause
+restart the laptop agent. (6) `/rate-jobs dry`, `/apply-batch dry`, `scripts.db status`. (7) `scripts.pause
 off`. Rollback: `scripts.sheet_mirror --force --tabs Jobs,Archive` (Postgres → Sheet), unset the Actions variable,
-`scripts.db use sheet --entity jobs`, restart the dashboard.
+`scripts.db use sheet --entity jobs`, restart the laptop agent.
 
 **Web app (phase 3a, `web/`)**: React + TypeScript + Vite PWA that talks to Supabase directly (publishable key
 only; RLS + aal2 protect the data). Sign-in: email + password + TOTP (enrolled on first sign-in). Screens: Today, Jobs,
@@ -202,6 +189,11 @@ Restore:
    the old user id (sign up, then match the UUID) and re-enrol TOTP, then `restore_backup --into-migrated` (data
    only). Then `python -m scripts.db setup`, `setup-scraper`, `setup-backup` (new DSNs into `.env` and the GitHub
    secrets) and `python -m scripts.docs_sync --all` to rebuild the PDFs. Realtime comes from the migrations.
+Quick check that a backup can be decrypted (no Postgres needed; the user runs it, with the key brought in only for
+this): `age -d -i <key file> -o NUL <file>.dump.age`. age authenticates what it decrypts, so exit 0 means the key
+matches and the file is intact; the contents were checked by the restore check before encryption. No scheduled
+drill (user's choice, 2026-12-28): the nightly restore check is the test. Steps 2-3 need Postgres 17 client tools
+(the laptop's pgserver `pg_restore` is 16 and cannot read a 17 dump).
 
 **Apply sessions** (interactive, need Chrome with the Claude extension connected and the user at hand or on Remote
 Control): `powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 3 [-Ats ashby] [-Job KEY[,KEY]] [-Dry]

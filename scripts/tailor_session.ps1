@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
-  Start a /retailor session in Claude Code for the given jobs (the dashboard's "Tailor selected" button runs this in a
+  Start a /retailor session in Claude Code for the given jobs (the web app's tailor button runs this in a
   new terminal). Never-tailored rated rows end as `manual`: you apply by hand and apply sessions skip them.
-  -Force (the dashboard's "Re-tailor selected"): re-tailor ready/manual rows even when their resume is current; each
+  -Force (the web app's re-tailor): re-tailor ready/manual rows even when their resume is current; each
   keeps its status.
 
 .PARAMETER Phone
@@ -43,7 +43,7 @@ if ($Dry) { $prompt += " dry" }
 
 # Keep in sync with the allowed-tools of .claude/skills/retailor and tailor-resume (no settings files are edited).
 $Allowed = @(
-    'Read', 'Write(/work/**)', 'Edit(/work/**)', 'Agent', 'Skill',
+    'Read', 'Edit(/work/judgments.json)', 'Edit(/work/plans/**)', 'Edit(/work/covers/**)', 'Agent', 'Skill',
     'Bash(python -m scripts.runlock status*)', 'Bash(python -m scripts.rating_tools *)',
     'Bash(python -m scripts.sheet export-tailor-backlog *)', 'Bash(python -m scripts.sheet import-ratings *)',
     'Bash(python -m scripts.render_resume *)', 'Bash(python -m scripts.coverage *)',

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import http.client
 import json
-import threading
 from datetime import timedelta
 
 import pytest
@@ -14,9 +12,7 @@ from test_sheet_cli import NOW, TARGETS, job
 
 from jobbot import jobqueue as q
 from jobbot.sinks import sheet as sink
-from jobbot.store import jobs_pg
 from jobbot.store.jobs_pg import HybridSheet
-from scripts import dashboard as dash
 from scripts import notify
 from scripts import sheet as cli
 
@@ -101,48 +97,6 @@ def test_digest_notify_and_other_readers(sh, monkeypatch):
     assert notify.notify_hot(sh, False, 5)["pushed"] == 0  # hot_notified was stamped
     keys = sink.existing_keys(sh) if hasattr(sink, "existing_keys") else set()
     assert {"a", "b"} <= set(keys)
-
-
-def test_dashboard_action_undo_and_cheap_reload(sh, tmp_path, monkeypatch):
-    from scripts import runlock
-
-    monkeypatch.setattr(dash.pause, "PAUSE_FILE", tmp_path / "PAUSE")
-    monkeypatch.setattr(runlock, "LOCK_FILE", tmp_path / "rating.lock")
-    server = dash.make_server(sh, port=0, token="tok", log_path=tmp_path / "log.jsonl", root=tmp_path)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    port = server.server_address[1]
-
-    def call(method, path="/", body=None):
-        conn = http.client.HTTPConnection("127.0.0.1", port)
-        data = json.dumps(body).encode() if body is not None else b""
-        conn.request(method, path, data, {"X-Dashboard-Token": "tok", "Content-Type": "application/json"})
-        resp = conn.getresponse()
-        return resp.status, resp.read()
-
-    try:
-        code, page = call("GET")
-        assert code == 200 and b"Co" in page
-        assert call("POST", "/action", {"action": "skip", "job_key": "c"})[0] == 200
-        assert status(sh, "c") == "skip"
-        assert call("POST", "/action", {"action": "undo", "job_key": "c"})[0] == 200
-        assert status(sh, "c") == "rated"
-    finally:
-        server.shutdown()
-        server.server_close()
-    # a background reload with nothing changed is one delta query, never a full download
-    sync = jobs_pg.get_sync()
-    cache = dash.SheetCache(sh)
-    cache.reload(full=True)
-    full_loads, deltas = [], []
-    orig_full, orig_run = sync._full, jobs_pg.pg._run
-    monkeypatch.setattr(sync, "_full", lambda: full_loads.append(1) or orig_full())
-    monkeypatch.setattr(jobs_pg.pg, "_run",
-                        lambda sql, *a, **k: deltas.append(sql) or orig_run(sql, *a, **k))
-    version = cache.version
-    cache.reload()
-    assert not full_loads and len(deltas) == 1 and "updated_at >" in deltas[0]
-    assert cache.version == version
-    assert [r["job_key"] for r in q.need_tab(cache, "Jobs").rows][:2] == ["a", "b"]
 
 
 def test_other_scripts_smoke(sh, tmp_path, monkeypatch, capsys):

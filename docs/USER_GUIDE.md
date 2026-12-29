@@ -136,31 +136,31 @@ This registers Windows tasks that run the rating (daily 06:30), contacts, and we
 Try one rehearsal that writes nothing: `powershell -ExecutionPolicy Bypass -File scripts\run_rating.ps1 -Dry`.
 To remove the tasks later add `-Uninstall`. Details: `scripts\README_scheduling.md`.
 
-### Step 11. Start the dashboard
+### Step 11. Look at the dashboard
 ```
-python -m scripts.dashboard serve
+python -m scripts.dashboard --open
 ```
-Open http://127.0.0.1:8765. You see your jobs ranked, with buttons to mark things applied, not interested, or start an
-apply session.
+This writes `work/dashboard.html`, a read-only page with your jobs ranked. The scheduled runs refresh it after each
+run. Actions (mark applied, not interested, start an apply session) are in the web app.
 
 ## 5. Daily use
 
 - **Look at the dashboard** once a day. Green "ready" jobs have a tailored resume and are waiting for you.
-- **Start an apply session** from the dashboard button, or:
+- **Start an apply session** from the web app, or:
   `powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 3`. A new window opens, Chrome opens each
   application, Claude fills it in and then tells you what it filled. Check the form in Chrome and answer `go`,
   `fix <field>: <value>` or `skip`. Add `-Dry` to rehearse without submitting.
 - **Approve from your phone.** Apply sessions start with Claude Code "Remote Control", so you can open the session in
   the Claude mobile app and type `go`.
 - **Accounts.** Some employers (Workday, iCIMS) need an account. **YOU** create it and let the browser save the
-  password; Claude never types passwords. Tell JobBot with the dashboard's "account created" button.
+  password; Claude never types passwords. Tell JobBot with `python -m scripts.apply_tools account SITE --created`.
 - **New question on a form?** JobBot adds it to the Sheet's Questions tab and skips that job until you answer it in
   `candidate/answer_bank.md`.
 - **`/learn-form`**: if you fill in an application by hand, run `/learn-form` with the finished page open; Claude
   proposes new answers for your answer bank and saves only the ones you approve.
 - **`/retailor`**: after editing your resume files, old tailored resumes are flagged outdated and re-made
   automatically; `/retailor KEY` does one on demand.
-- **Pause everything:** `python -m scripts.pause on` (and `off`), or the dashboard button.
+- **Pause everything:** `python -m scripts.pause on` (and `off`), or the web app.
 
 ### International students (visa sponsorship)
 

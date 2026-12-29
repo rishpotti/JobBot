@@ -355,7 +355,7 @@ green. Rollback: flip back to `sheet` and run `scripts.migrate export-to-sheet` 
    install on the phone.
 3. **`jobbot agent`** (`python -m scripts.agent`, Task Scheduler at logon, hidden window): heartbeats to `agents`,
    picks up `commands` (allow-listed kinds), opens the same apply / tailor terminals as today, uploads rendered PDFs to
-   Storage, runs bank-sync. Replaces `scripts.dashboard serve`, which stays as a read-only fallback for one release.
+   Storage, runs bank-sync. Replaces `scripts.dashboard serve`, which stays as a read-only fallback for one release. `serve` was retired on 2026-12-28 and the static `work/dashboard.html` page kept.
 4. **Move non-Claude scheduled work to GitHub Actions:** posting-text backfill (`backfill_text`), hot-job push
    notifications (`notify`), retention job, the Sheet mirror, **nightly encrypted backup** (`pg_dump` → `age` →
    private Storage bucket, keep 14 days; monthly restore test into a scratch database).
