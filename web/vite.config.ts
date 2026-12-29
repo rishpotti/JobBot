@@ -96,6 +96,11 @@ export default defineConfig(({ command, mode }) => {
           // Renamed precache (was the default workbox-precache-v2-...): devices that cached the HTML-as-JS copy fetch
           // every file fresh once; cleanupOutdatedCaches deletes the old cache.
           cacheId: 'jobbot-v2',
+          // Every precached file gets a revision, so the install always fetches it with cache: 'reload' (straight from
+          // the network, refreshing the browser's HTTP cache). The plugin's default skipped revisions for hashed
+          // assets/ files, and those fetches read the HTTP cache: a copy of index.html stored there under a CSS URL
+          // during a release (the /assets/* rule marks responses immutable for a year) was precached again and again.
+          dontCacheBustURLsMatching: /^$/,
           // Navigations go to the network first. With a cache-first shell (navigateFallback) an expired Cloudflare Access
           // session was invisible: the shell kept loading from the cache while every update check for sw.js was
           // redirected to the Access login, so the device stayed on an old build for days. Now an expired session shows
