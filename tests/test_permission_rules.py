@@ -49,6 +49,44 @@ def test_apply_session_write_rules_are_exact() -> None:
         assert rules and rules <= allowed, (skill, rules)
 
 
+def _frontmatter_tools(path: Path) -> list[str]:
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("allowed-tools:"):
+            return line.split(":", 1)[1].split()
+    return []
+
+
+def test_no_bare_write_or_edit_grants() -> None:
+    # a bare Write or Edit pre-approves every file write in the working directory
+    bare = [str(p.relative_to(ROOT)) for p in (ROOT / ".claude" / "skills").glob("*/SKILL.md")
+            if {"Write", "Edit"} & set(_frontmatter_tools(p))]
+    bare += [str(p.relative_to(ROOT)) for p in (ROOT / "scripts").glob("*_session.ps1")
+             if re.search(r"'(Write|Edit)'", p.read_text(encoding="utf-8"))]
+    bare += [str(p.relative_to(ROOT)) for p in (ROOT / "scripts").glob("run_*.ps1")
+             if re.search(r"'(Write|Edit)'", p.read_text(encoding="utf-8"))]
+    assert bare == []
+
+
+def _matches(rule: str, rel: str) -> bool:
+    # gitignore-style, anchored at the repo root: `*` is one path segment, `**` any depth
+    rx = re.escape(rule.lstrip("/")).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+    return re.fullmatch(rx, rel) is not None
+
+
+def test_apply_session_rules_never_cover_gate_or_guard_files() -> None:
+    protected = ["work/apply/greenhouse-1/submit.armed", "work/apply/current-3.json", "work/apply/claim-3.json",
+                 "work/apply/current.json", "work/apply/.guard/state.json", "work/apply/greenhouse-1/claim.json",
+                 "work/apply/greenhouse-1/presubmit.md", "work/apply/greenhouse-1/packet.md",
+                 "work/apply/accounts.jsonl", "work/PAUSE"]
+    rules = _rules(ROOT / "scripts" / "apply_session.ps1", "Edit")
+    # skills that can run inside an apply session (the supervisor has Skill) grant their rules there too
+    for skill in ("apply-batch", "retailor", "tailor-resume"):
+        rules |= _rules(ROOT / ".claude" / "skills" / skill / "SKILL.md", "Edit")
+    hits = [(r, f) for r in sorted(rules) for f in protected if _matches(r, f)]
+    assert hits == []
+    assert _matches("/work/apply/*/result.json", "work/apply/greenhouse-1/result.json")  # the matcher itself works
+
+
 def test_tailor_session_matches_retailor_skill() -> None:
     assert _rules(ROOT / "scripts" / "tailor_session.ps1", "Edit") == \
         _rules(ROOT / ".claude" / "skills" / "retailor" / "SKILL.md", "Edit")

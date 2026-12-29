@@ -2,7 +2,7 @@
 name: setup
 description: Onboard a new user. Reads their resume and answers, drafts the candidate/ files and config/search.yaml for their field, validates them, then walks them through the remaining setup (Google Cloud, Sheet, GitHub secrets, scheduled tasks). Interactive; never handles passwords or keys.
 argument-hint: "[resume path]"
-allowed-tools: Read Edit(/candidate/**) Edit(/candidate/**) Edit(/config/search.yaml) Bash(python -c *) Bash(python -m pytest *) Bash(git diff *) Bash(git status *) PowerShell(python -c *) PowerShell(git diff *)
+allowed-tools: Read Edit(/candidate/**) Edit(/config/search.yaml) Bash(python -c *) Bash(python -m pytest *) Bash(git diff *) Bash(git status *) PowerShell(python -c *) PowerShell(git diff *)
 model: sonnet
 ---
 

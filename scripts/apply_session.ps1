@@ -73,7 +73,8 @@ $Supervisor = @(
     'PowerShell(python -m scripts.runlock status*)', 'PowerShell(python -m scripts.rating_tools *)',
     'PowerShell(python -m scripts.render_resume *)', 'PowerShell(python -m scripts.coverage keywords *)'
 )
-# Applier tools that fill but never submit (keep in sync with .claude/agents/applier.md tools).
+# Applier tools that fill but never submit (keep in sync with .claude/agents/applier.md tools). The allow list is
+# session-wide, so the supervisor may also write result.json/page.txt unprompted; the submit gate still needs your go.
 $Fill = @(
     'Edit(/work/apply/*/result.json)', 'Edit(/work/apply/*/page.txt)',
     'mcp__claude-in-chrome__tabs_context_mcp', 'mcp__claude-in-chrome__tabs_create_mcp',

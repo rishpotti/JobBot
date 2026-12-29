@@ -115,9 +115,8 @@ Jobvite, SmartRecruiters) need none. A site we did not predict is learned: when 
 `apply_tools account-wall <key> <url>`, which records it in `work/apply/account_walls.jsonl`, and stops `needs_human`
 with `account needed: <id>`.
 
-Create accounts yourself: open the job, make the account in Brave and let Brave save the password. Then click
-**Account created** in the web app (or run
-`python -m scripts.apply_tools account SITE --created`; `workday-account` still works). That records the site id (id and
+Create accounts yourself: open the job, make the account in Brave and let Brave save the password. Then run
+`python -m scripts.apply_tools account SITE --created` (`workday-account` still works). That records the site id (id and
 date only) in `work/apply/accounts.jsonl`; the old `workday_accounts.jsonl` is still read.
 `python -m scripts.apply_tools accounts-needed [--json]` lists the sites of ready jobs that still have no account (jobs
 waiting, best priority, an example link). `/apply-batch` claims with `--skip-without-account` (alias
@@ -190,12 +189,11 @@ added by the next scraper run (or by `notify hot` itself).
 
 ### Actions (web app)
 
-The live local dashboard (`scripts.dashboard serve`) was retired on 2026-12-28; the web app does these actions and the laptop agent starts the sessions:
-- **Mark applied**: only for applications you did by hand. Sets `applied`, `applied_at` now and adds `manual-apply:<date>` to `apply_notes` (also `python -m scripts.sheet mark-applied KEY`). Works from ready, manual, rated, new and needs_human.
-- **Not interested**: status `skip`, `fit_notes` prefixed `user: not interested` (also `sheet not-interested KEY`). Not allowed on applied rows.
-- **Undo** puts the previous status, notes and applied_at back.
-- **Account created** (only for sites with ready jobs and no account): records the site like `account SITE --created`. The static page lists them with that command.
-- **Start apply session** (1-10 jobs, optional dry run) opens a new PowerShell window running `scripts\apply_session.ps1 -N <n>` (supervised mode). That terminal is where you approve each submit. Windows only.
+The live local dashboard (`scripts.dashboard serve`) was retired on 2026-12-28. Job actions (mark applied, not interested, undo) are in the web app; Apply and Tailor there queue a command that the laptop agent runs as a session, and each Submit is approved in the Claude app (Remote Control). From the command line:
+- **Mark applied** (only for applications you did by hand): `python -m scripts.sheet mark-applied KEY`. Sets `applied`, `applied_at` now and adds `manual-apply:<date>` to `apply_notes`. Works from ready, manual, rated, new and needs_human.
+- **Not interested**: `python -m scripts.sheet not-interested KEY` (status `skip`, `fit_notes` prefixed `user: not interested`). Not allowed on applied rows.
+- **Account created**: `python -m scripts.apply_tools account SITE --created` (the web app has no button for this; the static page lists the sites that need one with this command).
+- **Apply session**: `scripts\apply_session.ps1 -N <n>` (see above).
 
 Every action is appended to `logs/dashboard_actions.jsonl` (or the events store) with the prior values.
 

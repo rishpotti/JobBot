@@ -3,7 +3,7 @@ name: tailor-resume
 description: Build a tailored one-page resume (and a cover letter only if the posting requires one) for one job. Called by /rate-jobs for swap/reword rows.
 argument-hint: "<job_key> [dry]"
 arguments: [job_key]
-allowed-tools: Bash(python -m scripts.render_resume *) Bash(python -m scripts.coverage keywords *) Read(/work/**) Edit(/work/**) Edit(/resumes/**) PowerShell(python -m scripts.render_resume *) PowerShell(python -m scripts.coverage keywords *)
+allowed-tools: Bash(python -m scripts.render_resume *) Bash(python -m scripts.coverage keywords *) Read(/work/**) Edit(/work/plans/**) Edit(/work/covers/**) Edit(/resumes/**) PowerShell(python -m scripts.render_resume *) PowerShell(python -m scripts.coverage keywords *)
 model: sonnet
 ---
 

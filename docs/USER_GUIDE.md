@@ -153,7 +153,7 @@ run. Actions (mark applied, not interested, start an apply session) are in the w
 - **Approve from your phone.** Apply sessions start with Claude Code "Remote Control", so you can open the session in
   the Claude mobile app and type `go`.
 - **Accounts.** Some employers (Workday, iCIMS) need an account. **YOU** create it and let the browser save the
-  password; Claude never types passwords. Tell JobBot with the web app's "account created" button, or `python -m scripts.apply_tools account SITE --created`.
+  password; Claude never types passwords. Tell JobBot with `python -m scripts.apply_tools account SITE --created`.
 - **New question on a form?** JobBot adds it to the Sheet's Questions tab and skips that job until you answer it in
   `candidate/answer_bank.md`.
 - **`/learn-form`**: if you fill in an application by hand, run `/learn-form` with the finished page open; Claude
