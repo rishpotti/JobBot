@@ -175,3 +175,14 @@ Found on the first staging run against real data (2026-12-27):
   Encrypt: the age recipient is a post-quantum `age1pq1...` key and Ubuntu's apt age (1.1) cannot use it; the
   workflow installs the pinned age v1.4.0 release, sha256-checked. No encrypted backup existed until this fix.
 - [ci] [bug] [fixed] 41d2d79 failed Tests on ruff E501 (a 129-character comment rule in `tests/test_webpush.py`).
+- [web] [bug] [fixed 89b069f] Devices stayed on an old build for days: the service worker served every page from its
+  cache, and once the 24 h Cloudflare Access session expired every sw.js update check was redirected to the login, so
+  the laptop never got phase 3c (drawer waited 2-6 s on `select *`). Navigations are now network-first (3 s timeout,
+  precached shell offline): an expired session shows the Access login and the current build loads.
+- [web] [bug] [fixed 404b270, 9602c1c] The release right after that blanked the app: an asset not yet on the edge was
+  answered with index.html (explicit `/* /index.html 200` + `/assets/*` immutable header), the browser's HTTP cache
+  kept it, and workbox precached it as the JS/CSS (hashed names were fetched with the default cache mode and never
+  revisioned). Now `assets/404.html` makes missing assets a real 404 (install fails and retries), every precache
+  entry is revisioned (fetched with cache: 'reload'), and the precache was renamed (`jobbot-v2`) to drop bad copies.
+- [web] [perf] [fixed 89b069f] Section chips waited ~0.5 s on first open: the other chips' lean lists now load in the
+  background once the open list is in (measured after: 7-46 ms per chip, no request).
