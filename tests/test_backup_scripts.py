@@ -97,7 +97,24 @@ class FakeRun:
             return subprocess.CompletedProcess(argv, 1, "", f"boom {LOCAL}")
         if argv[0] == "age":  # the decrypted file appears where -o points
             Path(argv[argv.index("-o") + 1]).write_bytes(b"PGDMP")
+        if "--list" in argv:
+            return subprocess.CompletedProcess(argv, 0, TOC, "")
+        if any(a.startswith("--use-list=") for a in argv):  # what pg_restore would read
+            self.toc = Path(next(a for a in argv if a.startswith("--use-list="))[11:]).read_text(encoding="utf-8")
         return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+# a real pg_dump -n public -n jobbot_private TOC starts like this (CREATE SCHEMA public is in it: every database
+# already has that schema, so restoring it failed the nightly restore check)
+TOC = """;
+; Archive created at 2026-12-29 07:16:02 UTC
+;
+6; 2615 2200 SCHEMA - public pg_database_owner
+4321; 0 0 COMMENT - SCHEMA public pg_database_owner
+7; 2615 17001 SCHEMA - jobbot_private postgres
+300; 1255 17010 FUNCTION public touch_updated_at() postgres
+301; 1259 17020 TABLE public public_runs postgres
+"""
 
 
 @pytest.fixture
@@ -116,10 +133,24 @@ def test_restore_plain_dump_runs_three_sections_in_order(fake, tmp_path):
     dump = tmp_path / "jobbot.dump"
     dump.write_bytes(b"PGDMP")
     assert restore_backup.main(["--file", str(dump), "--target-dsn", LOCAL, "--stub-auth"]) == 0
-    assert [next(a for a in c if a.startswith("--section=")) for c in fake.calls] == \
+    assert fake.calls[0][:2] == ["pg_restore", "--list"]
+    assert [next(a for a in c if a.startswith("--section=")) for c in fake.calls[1:]] == \
         ["--section=pre-data", "--section=data", "--section=post-data"]
-    assert all("--no-owner" in c and "--no-privileges" not in c for c in fake.calls)
+    assert all("--no-owner" in c and "--no-privileges" not in c for c in fake.calls[1:])
     assert len(fake.sql) == 2  # stub, then the auth.users seed
+
+
+def test_pre_data_skips_only_the_create_schema_public_entry(fake, tmp_path):
+    dump = tmp_path / "jobbot.dump"
+    dump.write_bytes(b"PGDMP")
+    assert restore_backup.main(["--file", str(dump), "--target-dsn", LOCAL, "--stub-auth"]) == 0
+    pre = next(c for c in fake.calls if "--section=pre-data" in c)
+    assert any(a.startswith("--use-list=") for a in pre)
+    assert "SCHEMA - public pg_database_owner" not in fake.toc
+    for kept in ("COMMENT - SCHEMA public", "SCHEMA - jobbot_private", "FUNCTION public touch_updated_at",
+                 "TABLE public public_runs"):
+        assert kept in fake.toc
+    assert not any(a.startswith("--use-list=") for c in fake.calls if "--section=pre-data" not in c for a in c)
 
 
 def test_restore_into_migrated_restores_only_the_data(fake, tmp_path):
@@ -171,7 +202,7 @@ def test_restore_error_never_shows_the_dsn(monkeypatch, fake, tmp_path, capsys):
     fake.fail = "pg_restore"
     assert restore_backup.main(["--file", str(dump), "--target-dsn", LOCAL]) == 1
     err = capsys.readouterr().err
-    assert "pg_restore failed" in err and "pw@" not in err and LOCAL not in err
+    assert "pg_restore" in err and "failed" in err and "pw@" not in err and LOCAL not in err
 
 
 def test_restore_dry_run_touches_nothing(fake, tmp_path, capsys):

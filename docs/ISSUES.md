@@ -169,3 +169,9 @@ Found on the first staging run against real data (2026-12-27):
   ending in "cd" as a `cd` command.
 - [guard] [bug] [fixed d2af7ff] Backslash was not treated as a path separator on Linux, so CI failed on Windows-style
   paths the applier writes.
+- [backup] [bug] [fixed] The nightly Backup run never passed (Dec 28 manual run, Dec 29 schedule). Restore check:
+  `pg_dump -n public` includes `CREATE SCHEMA public`, which every database already has, so `pg_restore
+  --exit-on-error` stopped there; `restore_backup` now restores pre-data from the dump's TOC minus that one entry.
+  Encrypt: the age recipient is a post-quantum `age1pq1...` key and Ubuntu's apt age (1.1) cannot use it; the
+  workflow installs the pinned age v1.4.0 release, sha256-checked. No encrypted backup existed until this fix.
+- [ci] [bug] [fixed] 41d2d79 failed Tests on ruff E501 (a 129-character comment rule in `tests/test_webpush.py`).

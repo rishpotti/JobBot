@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -134,6 +135,24 @@ def decrypt(src: Path, key: Path, out: Path) -> None:
     _run(["age", "--decrypt", "-i", str(key), "-o", str(out), str(src)])
 
 
+PUBLIC_SCHEMA_ENTRY = re.compile(r"^\d+; \d+ \d+ SCHEMA - public(\s|$)")
+
+
+def toc_without_public_schema(dump: Path, out: Path) -> Path:
+    """The dump's table of contents minus its `CREATE SCHEMA public` (pg_dump -n public includes it, and every
+    database already has that schema, so pg_restore --exit-on-error would stop there). Its comment and grants stay."""
+    try:
+        p = subprocess.run(["pg_restore", "--list", str(dump)], capture_output=True, text=True, check=False)
+    except FileNotFoundError as e:
+        raise RestoreError("pg_restore is not installed or not on PATH") from e
+    if p.returncode != 0:
+        tail = " | ".join((p.stderr or "").strip().splitlines()[-5:])
+        raise RestoreError(f"pg_restore --list failed (exit {p.returncode}): {tail}")
+    lines = [ln for ln in (p.stdout or "").splitlines() if not PUBLIC_SCHEMA_ENTRY.match(ln)]
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return out
+
+
 def restore_dump(dump: Path, dsn: str, stub_auth: bool, into_migrated: bool = False) -> None:
     """pre-data → data → (seed auth.users) → post-data, into an empty target; or only the data section."""
     if stub_auth:
@@ -143,7 +162,9 @@ def restore_dump(dump: Path, dsn: str, stub_auth: bool, into_migrated: bool = Fa
     if into_migrated:
         _run([*common, "--data-only", str(dump)], dsn)
         return
-    _run([*common, "--section=pre-data", str(dump)], dsn)
+    with tempfile.TemporaryDirectory(prefix="jobbot-toc-") as tmp:
+        toc = toc_without_public_schema(dump, Path(tmp) / "toc.list")
+        _run([*common, "--section=pre-data", f"--use-list={toc}", str(dump)], dsn)
     _run([*common, "--section=data", str(dump)], dsn)
     if stub_auth:
         run_sql(dsn, SEED_AUTH_SQL)

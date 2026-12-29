@@ -183,7 +183,7 @@ def test_generated_key_loads_back_in_py_vapid():
     assert "Authorization" in claims and pub
 
 
-# ── notify.push: one channel per push ──────────────────────────────────────────────────────────────────────────────────────────
+# ── notify.push: one channel per push ─────────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture
 def channels(monkeypatch):
