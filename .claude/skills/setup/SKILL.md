@@ -59,7 +59,7 @@ and let the user correct them before moving on.
    fork and clone, `pip install -r requirements-dev.txt`, Google Cloud project + Sheets API + service account + JSON
    key + Sheet shared as Editor, the `.env` file (user types `GOOGLE_SERVICE_ACCOUNT_FILE` and `JOBS_SHEET_ID`), optional
    Supabase, GitHub Actions enabled and secrets added, commit and push `config/search.yaml`, run the scraper once so the Sheet gets its tabs (step 8), tectonic installed,
-   `scripts\install_tasks.ps1`, then `python -m scripts.dashboard serve`. If the Claude Chrome extension is connected,
+   `scripts\install_tasks.ps1`, then `python -m scripts.dashboard --open`. If the Claude Chrome extension is connected,
    offer to explain each web page and what to click, but the user creates accounts, keys and passwords themselves and
    pastes secrets into the page; never read them back. Tell them which steps only they can do.
 7. **Finish.** Summarize what was written, list every `TODO` or empty field, and remind them: run

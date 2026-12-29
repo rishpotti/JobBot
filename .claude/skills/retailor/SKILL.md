@@ -19,8 +19,8 @@ These are the tailoring steps of `/rate-jobs` (steps 4-7), for just KEYS. They s
    `python -m scripts.sheet export-tailor-backlog --max 100 --job-key KEYS FORCE DRY` (KEYS separated by spaces). It
    exports only the listed rows that are untailored or have an outdated resume (older than resume_master.yaml,
    supplement.yaml or variants.yaml); with FORCE also listed ready/manual rows whose resume is current (the
-   dashboard's Build / rebuild resumes button). Listed rows skip the `min_fit_tailor` floor. A listed row that is `rated` and never tailored
-   (a dashboard pick) ends as `manual` after step 6, whatever its fit, so apply sessions skip it. If it exports 0 rows, print "nothing to re-tailor" and end with `RETAILOR: ok 0`.
+   web app's Build / rebuild resumes button). Listed rows skip the `min_fit_tailor` floor. A listed row that is `rated` and never tailored
+   (a web app pick) ends as `manual` after step 6, whatever its fit, so apply sessions skip it. If it exports 0 rows, print "nothing to re-tailor" and end with `RETAILOR: ok 0`.
 2. `python -m scripts.rating_tools tailor-plan --only KEYS DRY` (renders the base variants once per day, runs the
    coverage match, writes `work/leftovers.jsonl`).
 3. Read `work/leftovers.jsonl` and `work/candidate_brief.md`. For each listed requirement judge `implied`,
@@ -35,5 +35,5 @@ These are the tailoring steps of `/rate-jobs` (steps 4-7), for just KEYS. They s
 6. `python -m scripts.rating_tools publish DRY` (collect, then `sheet import-ratings work/ready.jsonl`; a ready or manual
    row keeps its status and gets the new resume_file; a never-tailored `rated` row picked by hand becomes `manual`).
 7. Print one line per job (company, decision, resume file), then run `python -m scripts.rating_tools session-done`
-   (in the dashboard's tailor window it closes the window about 30 s later; anywhere else it does nothing), and end
+   (in a tailor session window it closes the window about 30 s later; anywhere else it does nothing), and end
    with `RETAILOR: ok <count>`. Also run it before `RETAILOR: ok 0` in step 1. Never run it after an error or busy.

@@ -11,8 +11,8 @@ Both start `claude --chrome --permission-mode default` with the apply tools pre-
 `-Job KEY`, `-Dry` pass through to `/apply-batch`). The submit gate is your `go` in the chat, typed there or from the
 Remote Control app: once the applier reports `awaiting_go`, `applier_guard.py` blocks every click and keypress until the
 supervisor records your word with `apply_tools approve KEY` (`--fix` for a fix). **Supervised** (the default, and what
-the dashboard button starts) sets `JOBBOT_APPLY_SUPERVISED=1`, so every job waits for a go. **Unattended** lets ATSs in
-`auto_submit_ats` that passed the scorecard submit without one. Only you start it; scheduled tasks and the dashboard never
+the web app starts) sets `JOBBOT_APPLY_SUPERVISED=1`, so every job waits for a go. **Unattended** lets ATSs in
+`auto_submit_ats` that passed the scorecard submit without one. Only you start it; scheduled tasks never
 do. A plain `claude --chrome` session in auto mode cannot submit: its classifier blocks the Submit click.
 `prepare` clears the job dir's action counter, go marker and old result, so every attempt starts fresh.
 
@@ -116,7 +116,7 @@ Jobvite, SmartRecruiters) need none. A site we did not predict is learned: when 
 with `account needed: <id>`.
 
 Create accounts yourself: open the job, make the account in Brave and let Brave save the password. Then click
-**Account created** in the dashboard's "Accounts needed" panel (live dashboard; or run
+**Account created** in the web app (or run
 `python -m scripts.apply_tools account SITE --created`; `workday-account` still works). That records the site id (id and
 date only) in `work/apply/accounts.jsonl`; the old `workday_accounts.jsonl` is still read.
 `python -m scripts.apply_tools accounts-needed [--json]` lists the sites of ready jobs that still have no account (jobs
@@ -188,16 +188,16 @@ added by the next scraper run (or by `notify hot` itself).
 
 `python -m scripts.dashboard --open` (or `start work\dashboard.html`) builds a local, read-only page from the Sheet: hot, ready, referral/manual, needs-you, applied, rated-below-the-line and outreach. `--dry-run` prints the section counts only. `run_rating.ps1` and `run_contacts.ps1` regenerate it after each run; a failure there only logs a warning.
 
-### Live dashboard
+### Actions (web app)
 
-`python -m scripts.dashboard serve [--port N] [--no-open]` runs the same page live from the Sheet on `127.0.0.1` (default port 8765, a free port if taken) and opens the browser. Each job row gets buttons:
+The live local dashboard (`scripts.dashboard serve`) was retired on 2026-12-28; the web app does these actions and the laptop agent starts the sessions:
 - **Mark applied**: only for applications you did by hand. Sets `applied`, `applied_at` now and adds `manual-apply:<date>` to `apply_notes` (also `python -m scripts.sheet mark-applied KEY`). Works from ready, manual, rated, new and needs_human.
 - **Not interested**: status `skip`, `fit_notes` prefixed `user: not interested` (also `sheet not-interested KEY`). Not allowed on applied rows.
-- **Undo** (shown after either action) puts the previous status, notes and applied_at back.
-- **Account created** (panel "Accounts needed", only shown when ready jobs lack an account): records the site like `account SITE --created`; the site must be on the current list. The static page shows the list without the button, and nothing at all if the Sheet cannot be read for it.
-- **Start apply session** (header, 1-10 jobs, optional dry run) opens a new PowerShell window running `scripts\apply_session.ps1 -N <n>` (supervised mode). That terminal is where you approve each submit; the dashboard never submits anything. Windows only.
+- **Undo** puts the previous status, notes and applied_at back.
+- **Account created** (only for sites with ready jobs and no account): records the site like `account SITE --created`. The static page lists them with that command.
+- **Start apply session** (1-10 jobs, optional dry run) opens a new PowerShell window running `scripts\apply_session.ps1 -N <n>` (supervised mode). That terminal is where you approve each submit. Windows only.
 
-Safety: bad `Host` headers are rejected (DNS rebinding), actions are POST-only with a per-process random token and a same-origin check, and every action is appended to `logs/dashboard_actions.jsonl` with the prior values. The static `work/dashboard.html` stays read-only.
+Every action is appended to `logs/dashboard_actions.jsonl` (or the events store) with the prior values.
 
 ## Posting-text backfill
 
@@ -210,7 +210,7 @@ Scheduled runs (daily rating, fresh rating, contacts) share your Claude usage li
 - `python -m scripts.pause on --hours 4`: pause for 4 hours, then resume on its own. Leave out `--hours` to pause until you turn it off.
 - `python -m scripts.pause on --now`: also stop a JobBot task that is running right now. The chunk in progress is lost; rows already rated are kept.
 - `python -m scripts.pause off` to resume, `python -m scripts.pause status` to check.
-- The live dashboard (`python -m scripts.dashboard serve`) has a Pause/Resume button (4 hours).
+- The web app has a Pause/Resume button.
 
 While paused, a rating run stops before its next chunk and the contacts run skips. The flag is the file `work/PAUSE`.
 
@@ -249,7 +249,7 @@ While paused, a rating run stops before its next chunk and the contacts run skip
 
 ## Reclaim and dry runs
 
-Only `/apply-batch` runs `sheet reclaim` (scheduled rating runs never do). An `applying` row is handed back after 12 hours (`RECLAIM_HOURS`); a row with no claim stamp, or with any file under `work/apply/<key>/` (the applier may have submitted), goes to `needs_human` ("possible submit before crash; check") instead of back to `ready`. `finish --status applied` clears a stale `needs_human_reason`. A dry `claim` changes nothing, so pass `--exclude KEY ...` with the keys already handled to move on to the next row. The dashboard "Start apply session" button refuses while JobBot is paused, while a rating/contacts run holds `work/rating.lock`, or while an apply session it launched is still open.
+Only `/apply-batch` runs `sheet reclaim` (scheduled rating runs never do). An `applying` row is handed back after 12 hours (`RECLAIM_HOURS`); a row with no claim stamp, or with any file under `work/apply/<key>/` (the applier may have submitted), goes to `needs_human` ("possible submit before crash; check") instead of back to `ready`. `finish --status applied` clears a stale `needs_human_reason`. A dry `claim` changes nothing, so pass `--exclude KEY ...` with the keys already handled to move on to the next row. The web app's apply button refuses while JobBot is paused, while a rating/contacts run holds `work/rating.lock`, or while another session is still open.
 
 ## Submit approval (supervised runs)
 The applier stops at the end of the form and reports the Submit button (`submit_tab_id`, `submit_ref` in result.json).

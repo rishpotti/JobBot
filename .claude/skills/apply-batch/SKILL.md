@@ -12,7 +12,7 @@ hooks:
           command: "python -m scripts.submit_gate"
 ---
 
-Apply to up to N jobs with the user watching, one at a time. Arguments: `$ARGUMENTS` (N, optional `--ats X`, optional `--job KEY` or `--job KEY1,KEY2,...` (jobs the user picked on the dashboard), optional
+Apply to up to N jobs with the user watching, one at a time. Arguments: `$ARGUMENTS` (N, optional `--ats X`, optional `--job KEY` or `--job KEY1,KEY2,...` (jobs the user picked in the web app), optional
 `dry`). Let DRY = `--dry-run` if `dry` is given, else nothing. Append DRY wherever a step shows it. `--allow-example`
 is added to `session-start` ONLY when dry.
 

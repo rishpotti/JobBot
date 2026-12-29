@@ -43,7 +43,7 @@ report and does everything its name's steps used to do. You only run them, dispa
    none is valid), finalizes, runs `sheet import-ratings`, and plans the tailoring (renders base variants once per day,
    runs the coverage match, writes `work/leftovers.jsonl`). Only rows with fit >= `min_fit_tailor` (8 by default) and not
    disqualified are planned; rows between `min_fit_ready` and that stay `rated` with no resume (the user can tailor one
-   from the dashboard). Every such row is tailored: `tailor_top_n` is only a per-chunk limit, and the rest (`left_over`) are
+   from the web app). Every such row is tailored: `tailor_top_n` is only a per-chunk limit, and the rest (`left_over`) are
    picked up by the next chunk's backlog. FRESH tailors only the hot rows (the command looks them up itself).
 5. Read `work/leftovers.jsonl` (requirements the PDF text did not literally match, per job). For each requirement
    decide: `implied` (clearly shown by a bullet's content even if worded differently), `supported:<ID>` (a bullet ID in the

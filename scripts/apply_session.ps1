@@ -12,13 +12,13 @@
 
   -Unattended: ATSs that are in auto_submit_ats AND have passed the scorecard submit without a go; everything else
   still waits for your go. Other guards: applier rules, the guard hook (URL allow-list, LinkedIn and mail blocked,
-  action cap) and the presubmit checks. Only you start it; scheduled tasks and the dashboard never do.
+  action cap) and the presubmit checks. Only you start it; scheduled tasks never do (the web app starts one only when you ask, through the laptop agent).
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 3
   powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 5 -Ats ashby -Unattended
   powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -Job lever:5688c106-... -Dry
-  powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 2 -Job "ashby:abc...,lever:def..."   (dashboard: Apply to selected)
+  powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 2 -Job "ashby:abc...,lever:def..."   (the web app: Apply to selected)
   powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -Phone -CommandId 42 -N 3   (the laptop agent, from the web app)
 
 .PARAMETER Phone

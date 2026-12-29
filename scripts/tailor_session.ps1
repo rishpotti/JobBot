@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
-  Start a /retailor session in Claude Code for the given jobs (the dashboard's "Tailor selected" button runs this in a
+  Start a /retailor session in Claude Code for the given jobs (the web app's tailor button runs this in a
   new terminal). Never-tailored rated rows end as `manual`: you apply by hand and apply sessions skip them.
-  -Force (the dashboard's "Re-tailor selected"): re-tailor ready/manual rows even when their resume is current; each
+  -Force (the web app's re-tailor): re-tailor ready/manual rows even when their resume is current; each
   keeps its status.
 
 .PARAMETER Phone
