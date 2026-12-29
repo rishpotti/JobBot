@@ -3,6 +3,19 @@
 Running notes on how the engineering loop (`docs/ENGINEERING_LOOP.md`) costs time or tokens, so the loop can be
 refined. Newest first. Each entry: what happened, what it cost, what to try instead.
 
+## Cleanup pass after phase 3c (2026-12-28/29, a small loop: lead + one builder + one review round)
+
+Subagents: docs fetch 43k, dashboard builder 136k, review 112k; the lead made the permission fix and all round-1
+fixes itself. About 0.35M tokens.
+
+- **The worst bug was found in a run log, not in code review:** `logs/audit-2026-12-27.log` said `denied: Write`, which
+  led to `Write(path)` rules being dead everywhere (CL-01). Five phases of review missed it because the rule *looks*
+  right. Try: at the start of each phase, grep the scheduled runs' logs for `denied:` and `status=error` lines.
+- **Check tool semantics against the docs, not memory:** one web-fetch of the permissions page settled `Write` vs
+  `Edit` and path anchoring in a single call. Cheap; do it whenever a rule's meaning is in doubt.
+- **A builder that runs the full suite, then edits tests, reports a stale count.** Ask builders to re-run the files
+  they touched after the last edit and say so; the lead runs the full suite once at the end.
+
 ## Phase 3c: cleanup, backups, maintenance in Actions, web push, speed (2026-12-28, fifth run of the loop)
 
 Subagents: perf review 85k; builders C 195k, B 103k, M 146k, P 131k, F 186k; review 170k + 112k; fixers 67k + 75k
