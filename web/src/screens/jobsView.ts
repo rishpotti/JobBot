@@ -1,4 +1,4 @@
-import type { JobAction, JobRow, Section } from '../data/api';
+import type { JobAction, JobRow, JobsQuery, Section } from '../data/api';
 
 export type SectionFilter = Section | 'all';
 export type SortKey = 'priority' | 'fit' | 'posted';
@@ -102,6 +102,14 @@ export function applyBlock(j: Pick<JobRow, 'status' | 'url'> & { apply_notes?: s
   return ['ready', 'manual'].includes(st) ? '' : 'Not ready to apply';
 }
 export const pickable = (j: Parameters<typeof applyBlock>[0]): boolean => applyBlock(j) === '';
+
+/** What the Jobs list downloads for a chip (no search): the chosen section (or the main sections for All), active rows
+ *  unless archived, the below line cut to its best BELOW_TOP on the server unless "Show all". */
+export function jobsQueryFor(section: SectionFilter, archived: boolean, showAll: boolean): JobsQuery {
+  if (section === 'all') return { sections: ALL_SECTIONS, includeArchived: archived, limit: ALL_LIMIT };
+  if (section === 'below') return { sections: ['below'], includeArchived: archived, ...(showAll ? {} : { limit: BELOW_TOP, orderBy: 'fit' as const }) };
+  return { sections: [section], includeArchived: archived };
+}
 
 export function parseSection(v: string | null): SectionFilter {
   return SECTION_CHIPS.some((c) => c.id === v) ? (v as SectionFilter) : 'all';

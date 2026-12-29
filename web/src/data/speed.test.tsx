@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { BackendContext } from './backend';
 import { FakeApi, FakeAuth } from './fake';
-import { PREFETCH_INTENT_MS, PREFETCH_TOUCH_MS, REALTIME_DEBOUNCE_MS, keys, prefetchJob, useJob, useJobs, usePrefetchJob, usePrefetchTop, useRealtimeSync } from './queries';
+import { PREFETCH_INTENT_MS, PREFETCH_LISTS_IDLE_MS, PREFETCH_TOUCH_MS, REALTIME_DEBOUNCE_MS, keys, prefetchJob, useJob, useJobs, usePrefetchJob, usePrefetchLists, usePrefetchTop, useRealtimeSync } from './queries';
 import { clearPersistedCache, makePersistOptions, PERSIST_KEY, shouldPersist, stripPrivate, type KeyValueStore } from './persist';
 
 function setup(data = new FakeApi()) {
@@ -250,5 +250,33 @@ describe('round-1 fixes (F)', () => {
     window.dispatchEvent(new Event('scroll')); // the user scrolls on
     await new Promise((r) => setTimeout(r, 450));
     expect(count(data, 'getJobDetail')).toBe(1);
+  });
+});
+
+describe('section lists in the background', () => {
+  it('once the open list is in, every chip list loads (one request each, none for one already fresh), then a chip opens from the cache', async () => {
+    const { data, client, wrapper } = setup();
+    const { jobsQueryFor, SECTION_CHIPS } = await import('../screens/jobsView');
+    const chips = SECTION_CHIPS.map((c) => jobsQueryFor(c.id, false, false));
+    const open = jobsQueryFor('all', false, false);
+    const h = renderHook(() => { const q = useJobs(open); usePrefetchLists(chips, q.isSuccess); return q; }, { wrapper });
+    await waitFor(() => expect(h.result.current.isSuccess).toBe(true));
+    expect(count(data, 'listJobs')).toBe(1);
+    await waitFor(() => expect(count(data, 'listJobs')).toBe(SECTION_CHIPS.length), { timeout: PREFETCH_LISTS_IDLE_MS + 1000 });
+    for (const q of chips) expect(client.getQueryData(keys.jobsList(q))).toBeDefined();
+    // a chip tap now paints from the cache, with no request
+    data.calls.length = 0;
+    const hot = renderHook(() => useJobs(jobsQueryFor('hot', false, false)), { wrapper });
+    expect(hot.result.current.data).toBeDefined();
+    expect(count(data, 'listJobs')).toBe(0);
+  });
+
+  it('nothing loads in the background before the open list is in, or with no lists asked for', async () => {
+    const { data, wrapper } = setup();
+    const { jobsQueryFor } = await import('../screens/jobsView');
+    renderHook(() => usePrefetchLists([jobsQueryFor('hot', false, false)], false), { wrapper });
+    renderHook(() => usePrefetchLists([], true), { wrapper });
+    await act(async () => { await new Promise((r) => setTimeout(r, PREFETCH_LISTS_IDLE_MS + 200)); });
+    expect(count(data, 'listJobs')).toBe(0);
   });
 });

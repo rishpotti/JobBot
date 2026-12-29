@@ -84,11 +84,27 @@ export default defineConfig(({ command, mode }) => {
             { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
           ],
         },
-        // App shell only: precache built assets; no runtime caching, so Supabase responses are never stored.
+        // App shell: precache built assets. The only runtime route is page navigations (the 0.7 KB index.html), so
+        // Supabase responses are never stored.
         workbox: {
           globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest}'],
-          navigateFallback: '/index.html',
-          runtimeCaching: [],
+          // Navigations go to the network first. With a cache-first shell (navigateFallback) an expired Cloudflare Access
+          // session was invisible: the shell kept loading from the cache while every update check for sw.js was
+          // redirected to the Access login, so the device stayed on an old build for days. Now an expired session shows
+          // the Access login, and the fresh index.html brings the current build. Offline (or no answer within 3 s), the
+          // last copy of that page or the precached shell is used.
+          navigateFallback: null,
+          runtimeCaching: [{
+            urlPattern: ({ request }) => request.mode === 'navigate',
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'jobbot-pages',
+              networkTimeoutSeconds: 3,
+              cacheableResponse: { statuses: [200] },
+              expiration: { maxEntries: 10 },
+              precacheFallback: { fallbackURL: 'index.html' },
+            },
+          }],
           cleanupOutdatedCaches: true,
           // Web push handlers (public/push-sw.js): push + notificationclick.
           importScripts: ['push-sw.js'],

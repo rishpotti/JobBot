@@ -40,16 +40,43 @@ export const keys = {
 /** Lists change only through Realtime and our own actions, so they are not refetched on focus or soon after. */
 const LIST_OPTS = { staleTime: 5 * MIN, refetchOnWindowFocus: false } as const;
 
+/** One lean list, as useJobs and the background section prefetch both load it. */
+function jobsListQuery(qc: QueryClient, data: DataApi, opts: JobsQuery) {
+  return {
+    queryKey: keys.jobsList(opts),
+    queryFn: async () => {
+      const rows = await data.listJobs(opts);
+      // Any refetch (focus, invalidation, reconnect) brings the lean rows up to date; cached full rows must not stay behind them.
+      if (!opts.search) refreshCachedDetails(qc, rows);
+      return rows;
+    },
+    ...LIST_OPTS,
+  };
+}
+
 export function useJobs(opts: JobsQuery = {}) {
   const { data } = useBackend();
   const qc = useQueryClient();
-  return useQuery({ queryKey: keys.jobsList(opts), queryFn: async () => {
-    const rows = await data.listJobs(opts);
-    // Any refetch (focus, invalidation, reconnect) brings the lean rows up to date; cached full rows must not stay behind them.
-    if (!opts.search) refreshCachedDetails(qc, rows);
-    return rows;
-  }, ...LIST_OPTS,
-    ...(opts.search ? { placeholderData: keepPreviousData } : {}) });
+  return useQuery({ ...jobsListQuery(qc, data, opts), ...(opts.search ? { placeholderData: keepPreviousData } : {}) });
+}
+
+/** After the open list has loaded, the other lists the screen can switch to (the Jobs section chips) are loaded in the
+ *  background, one lean request each and none for a list that is fresh in the cache, so the first tap on a chip paints
+ *  at once instead of waiting ~0.5 s. Egress: every chip's lean rows are ~1,500 rows x ~450 B, about 70 KB gzipped, and
+ *  only when the cached copy is older than LIST_OPTS.staleTime (the lists persist on the device between launches). */
+export const PREFETCH_LISTS_IDLE_MS = 600;
+export function usePrefetchLists(queries: JobsQuery[], ready: boolean) {
+  const { data } = useBackend();
+  const qc = useQueryClient();
+  const wanted = JSON.stringify(queries);
+  useEffect(() => {
+    if (!ready || wanted === '[]' || !prefetchAllowed()) return;
+    const t = setTimeout(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      for (const q of JSON.parse(wanted) as JobsQuery[]) void qc.prefetchQuery(jobsListQuery(qc, data, q));
+    }, PREFETCH_LISTS_IDLE_MS);
+    return () => clearTimeout(t);
+  }, [wanted, ready, qc, data]);
 }
 
 /** Active rows per section (head counts: no row data). */

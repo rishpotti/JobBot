@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { SEARCH_LIMIT, SEARCH_MIN, type JobsQuery } from '../data/api';
-import { useJobCounts, useJobs, usePrefetchTop } from '../data/queries';
+import { useJobCounts, useJobs, usePrefetchLists, usePrefetchTop } from '../data/queries';
 import { Button, Checkbox, EmptyState, Kbd, cn } from '../ui';
 import { INPUT } from '../auth/AuthLayout';
-import { ALL_LIMIT, ALL_SECTIONS, BELOW_TOP, SECTION_CHIPS, SORTS, parseSection, parseSort, viewJobs } from './jobsView';
+import { ALL_LIMIT, ALL_SECTIONS, BELOW_TOP, SECTION_CHIPS, SORTS, jobsQueryFor, parseSection, parseSort, viewJobs } from './jobsView';
 import { DrawerHost, JobList, Loaded, Page, useDrawerParam, type Selection } from './parts';
 import { SelectBar } from './SelectBar';
 import { useTriageKeys } from './useTriageKeys';
@@ -53,10 +53,11 @@ export function Jobs() {
   const serverSearch = debounced.length >= SEARCH_MIN ? debounced : '';
   const query: JobsQuery = serverSearch
     ? { sections: section === 'all' ? undefined : [section], includeArchived: archived, limit: SEARCH_LIMIT, search: serverSearch }
-    : section === 'all' ? { sections: ALL_SECTIONS, includeArchived: archived, limit: ALL_LIMIT }
-    : section === 'below' ? { sections: ['below'], includeArchived: archived, ...(showAll ? {} : { limit: BELOW_TOP, orderBy: 'fit' as const }) }
-      : { sections: [section], includeArchived: archived };
+    : jobsQueryFor(section, archived, showAll);
   const q = useJobs(query);
+  // The other chips' lists load in the background once this one is in, so switching sections paints at once.
+  const chipQueries = useMemo(() => SECTION_CHIPS.map((c) => jobsQueryFor(c.id, archived, false)), [archived]);
+  usePrefetchLists(chipQueries, q.isSuccess);
   const counts = useJobCounts().data;
   const all = q.data;
   const view = useMemo(() => viewJobs(all ?? [], { section, q: serverSearch || text.trim().length >= SEARCH_MIN ? '' : text, sort, archived, showAll: showAll || !!serverSearch }), [all, section, text, serverSearch, sort, archived, showAll]);
