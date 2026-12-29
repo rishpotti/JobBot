@@ -67,14 +67,15 @@ $Supervisor = @(
     'PowerShell(python -m scripts.notify ack-poll*)',
     'mcp__claude_ai_Gmail__search_threads', 'mcp__claude_ai_Gmail__get_thread', 'mcp__claude_ai_Gmail__get_message',
     # retailor skill (an outdated resume is re-tailored before applying); keep in sync with .claude/skills/retailor
-    'Write(/work/**)', 'Bash(python -m scripts.runlock status*)', 'Bash(python -m scripts.rating_tools *)',
+    'Edit(/work/judgments.json)', 'Edit(/work/plans/**)', 'Edit(/work/covers/**)', 'Edit(/work/apply/*/derived.json)',
+    'Bash(python -m scripts.runlock status*)', 'Bash(python -m scripts.rating_tools *)',
     'Bash(python -m scripts.render_resume *)', 'Bash(python -m scripts.coverage keywords *)',
     'PowerShell(python -m scripts.runlock status*)', 'PowerShell(python -m scripts.rating_tools *)',
     'PowerShell(python -m scripts.render_resume *)', 'PowerShell(python -m scripts.coverage keywords *)'
 )
 # Applier tools that fill but never submit (keep in sync with .claude/agents/applier.md tools).
 $Fill = @(
-    'Write(/work/apply/*/result.json)',
+    'Edit(/work/apply/*/result.json)', 'Edit(/work/apply/*/page.txt)',
     'mcp__claude-in-chrome__tabs_context_mcp', 'mcp__claude-in-chrome__tabs_create_mcp',
     'mcp__claude-in-chrome__tabs_close_mcp', 'mcp__claude-in-chrome__navigate', 'mcp__claude-in-chrome__read_page',
     'mcp__claude-in-chrome__find', 'mcp__claude-in-chrome__form_input', 'mcp__claude-in-chrome__file_upload',

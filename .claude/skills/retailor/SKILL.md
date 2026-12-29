@@ -2,7 +2,7 @@
 name: retailor
 description: Re-tailor the resume for specific jobs (rows whose resume predates a resume_master/supplement/variants change, or never tailored). Used by /apply-batch before applying with an outdated resume, and on demand.
 argument-hint: "<job_key> [<job_key> ...] [force] [dry]"
-allowed-tools: Read Write(/work/**) Edit(/work/**) Agent Skill Bash(python -m scripts.runlock status*) Bash(python -m scripts.rating_tools *) Bash(python -m scripts.sheet export-tailor-backlog *) Bash(python -m scripts.sheet import-ratings *) Bash(python -m scripts.render_resume *) Bash(python -m scripts.coverage keywords *) PowerShell(python -m scripts.runlock status*) PowerShell(python -m scripts.rating_tools *) PowerShell(python -m scripts.sheet export-tailor-backlog *) PowerShell(python -m scripts.sheet import-ratings *) PowerShell(python -m scripts.render_resume *) PowerShell(python -m scripts.coverage keywords *)
+allowed-tools: Read Edit(/work/judgments.json) Edit(/work/plans/**) Edit(/work/covers/**) Agent Skill Bash(python -m scripts.runlock status*) Bash(python -m scripts.rating_tools *) Bash(python -m scripts.sheet export-tailor-backlog *) Bash(python -m scripts.sheet import-ratings *) Bash(python -m scripts.render_resume *) Bash(python -m scripts.coverage keywords *) PowerShell(python -m scripts.runlock status*) PowerShell(python -m scripts.rating_tools *) PowerShell(python -m scripts.sheet export-tailor-backlog *) PowerShell(python -m scripts.sheet import-ratings *) PowerShell(python -m scripts.render_resume *) PowerShell(python -m scripts.coverage keywords *)
 model: sonnet
 ---
 

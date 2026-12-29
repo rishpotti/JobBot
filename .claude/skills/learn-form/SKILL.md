@@ -2,7 +2,7 @@
 name: learn-form
 description: Learn approved form answers from an application the user filled in by hand in Chrome (best on Workday's Review page or "View my application"). Reads the open tab only, proposes new or changed answers, and writes the ones the user approves to the answer bank.
 argument-hint: "[tab title or company]"
-allowed-tools: Read Write(/work/learn/**) Bash(python -m scripts.learn_tools *) PowerShell(python -m scripts.learn_tools *) mcp__claude-in-chrome__tabs_context_mcp mcp__claude-in-chrome__read_page mcp__claude-in-chrome__get_page_text mcp__claude-in-chrome__find
+allowed-tools: Read Edit(/work/learn/**) Bash(python -m scripts.learn_tools *) PowerShell(python -m scripts.learn_tools *) mcp__claude-in-chrome__tabs_context_mcp mcp__claude-in-chrome__read_page mcp__claude-in-chrome__get_page_text mcp__claude-in-chrome__find
 model: sonnet
 ---
 

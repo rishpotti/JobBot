@@ -18,7 +18,7 @@ param(
 $AllowedTools = @(
     'Read(/work/**)',
     'Read(/.claude/agents/**)',
-    'Write(/logs/**)',
+    'Edit(/logs/audit-*.md)',
     # On Windows Claude Code runs shell commands with its PowerShell tool, so each command is pre-approved for both tools.
     'Bash(python -m scripts.apply_tools efficiency*)',
     'Bash(python -m scripts.audit_tools *)',

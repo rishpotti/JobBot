@@ -43,7 +43,7 @@ if ($Dry) { $prompt += " dry" }
 
 # Keep in sync with the allowed-tools of .claude/skills/retailor and tailor-resume (no settings files are edited).
 $Allowed = @(
-    'Read', 'Write(/work/**)', 'Edit(/work/**)', 'Agent', 'Skill',
+    'Read', 'Edit(/work/judgments.json)', 'Edit(/work/plans/**)', 'Edit(/work/covers/**)', 'Agent', 'Skill',
     'Bash(python -m scripts.runlock status*)', 'Bash(python -m scripts.rating_tools *)',
     'Bash(python -m scripts.sheet export-tailor-backlog *)', 'Bash(python -m scripts.sheet import-ratings *)',
     'Bash(python -m scripts.render_resume *)', 'Bash(python -m scripts.coverage *)',
