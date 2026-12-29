@@ -183,7 +183,7 @@ def test_generated_key_loads_back_in_py_vapid():
     assert "Authorization" in claims and pub
 
 
-# ── notify.push fan-out ──────────────────────────────────────────────────────────────────────────────────────────
+# ── notify.push: one channel per push ──────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture
 def channels(monkeypatch):
@@ -198,12 +198,27 @@ def channels(monkeypatch):
     return calls
 
 
-def test_push_fans_out_to_both(channels, monkeypatch):
+def test_push_prefers_web_push_and_skips_ntfy(channels, monkeypatch):
+    # the phone must not get the same alert twice
     monkeypatch.setenv("NTFY_TOPIC", "tp")
     channels["web_on"] = True
     assert notify.push("T", "M", "https://job", web_url="https://app/jobs?job=k") is True
-    assert channels["ntfy"] == [("T", "M", "https://job", False)]
     assert channels["web"] == [("T", "M", "https://app/jobs?job=k", False)]
+    assert channels["ntfy"] == []
+
+
+def test_push_falls_back_to_ntfy_when_no_device_gets_it(channels, monkeypatch):
+    monkeypatch.setenv("NTFY_TOPIC", "tp")
+    channels["web_on"] = True
+    channels["sent"] = 0  # no subscription, or every web push failed
+    assert notify.push("T", "M", "https://job", web_url="https://app/jobs?job=k") is True
+    assert channels["ntfy"] == [("T", "M", "https://job", False)]
+
+
+def test_push_uses_ntfy_when_web_push_is_not_set_up(channels, monkeypatch):
+    monkeypatch.setenv("NTFY_TOPIC", "tp")
+    assert notify.push("T", "M", "https://job") is True
+    assert channels["web"] == [] and channels["ntfy"] == [("T", "M", "https://job", False)]
 
 
 def test_push_true_if_either_sent(channels, monkeypatch):
@@ -245,8 +260,13 @@ def test_notify_hot_passes_the_drawer_link_to_web_push_only(channels, monkeypatc
     sh.add("Jobs", **job("a", company="Acme", title="ML", status="ready", hot=ago(1), fit_score="8",
                          url="https://x.test/j"))
     notify.notify_hot(sh)
-    assert channels["ntfy"][0][2] == "https://x.test/j"
     assert channels["web"][0][2].startswith("https://app.example.test/jobs?job=")
+    assert channels["ntfy"] == []
+    channels["sent"] = 0  # the ntfy fallback keeps the posting link
+    sh.add("Jobs", **job("b", company="Beta", title="ML", status="ready", hot=ago(1), fit_score="8",
+                         url="https://x.test/b"))
+    notify.notify_hot(sh)
+    assert channels["ntfy"][0][2] == "https://x.test/b"
 
 
 def test_missing_pywebpush_says_how_to_install(monkeypatch, caplog):

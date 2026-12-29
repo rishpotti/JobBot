@@ -1,8 +1,9 @@
 """
 Phone push for hot jobs through ntfy.sh. Only company, title and fit score are sent (plus the job URL as the tap
 target): never the description or any candidate data. The topic is a secret read from env NTFY_TOPIC (.env) and is
-never logged or committed. A second channel, web push to the phone's installed web app (scripts/webpush.py), is used
-too when VAPID_PRIVATE_KEY and JOBBOT_PG_DSN are set; its tap target is the app's job drawer when JOBBOT_APP_URL is set.
+never logged or committed. Web push to the phone's installed web app (scripts/webpush.py) is used instead of ntfy when
+VAPID_PRIVATE_KEY and JOBBOT_PG_DSN are set and a device is subscribed (one channel per push, never both); its tap
+target is the app's job drawer when JOBBOT_APP_URL is set.
 
     python -m scripts.notify test
     python -m scripts.notify hot [--dry-run]     push each hot row not yet notified (rated, ready or manual: a row
@@ -101,24 +102,27 @@ def _ntfy_push(topic: str, title: str, message: str, url: str | None, dry_run: b
 
 def push(title: str, message: str, url: str | None = None, dry_run: bool = False,
          web_url: str | None = None) -> bool:
-    """Posts one notification to ntfy (when NTFY_TOPIC is set) and to the web app's push subscriptions (when
-    VAPID_PRIVATE_KEY and the agent's database login are set). `web_url` is the tap target for web push (default:
-    `url`). True when either channel sent (or when dry_run); False when skipped or failed. Never raises."""
+    """Posts one notification on ONE channel, so the phone never gets it twice: web push to the web app's
+    subscriptions when it is set up (VAPID_PRIVATE_KEY and the agent's database login) and reaches at least one
+    device; otherwise ntfy (when NTFY_TOPIC is set), also as the fallback when no device is subscribed or every web push
+    failed. `web_url` is the tap target for web push (default: `url`). True when a channel sent (or would, with
+    dry_run); False when skipped or failed. Never raises. ntfy-only pushes (accounts needed, with a reply button) use
+    `push_json` and are not affected."""
     topic = config.env("NTFY_TOPIC")
     web = webpush.configured()
     if not topic and not web:
         log.warning("NTFY_TOPIC is not set; skipping push")
         return False
-    sent = False
-    if topic:
-        sent = _ntfy_push(topic, title, message, url, dry_run)
     if web:
         try:
             res = webpush.send(title, message, web_url or url, dry_run)
-            sent = sent or bool(res.get("sent"))
+            if res.get("sent"):
+                return True
         except Exception as exc:  # noqa: BLE001 - never raises
             log.warning("web push failed: %s", type(exc).__name__)
-    return sent
+    if topic:
+        return _ntfy_push(topic, title, message, url, dry_run)
+    return False
 
 
 def hot_message(row: dict) -> tuple[str, str]:

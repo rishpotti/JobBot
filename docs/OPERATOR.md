@@ -161,9 +161,11 @@ does not stop Actions maintenance (it never applies to anything).
 
 **Web push (phase 3c).** The phone turns it on in Settings ("Notifications on this device"; on iPhone the app must be
 on the home screen first, iOS 16.4+), which stores the subscription in `push_subscriptions` (migration
-`20261229000400_push.sql`; endpoints are allow-listed to the browser push services). `notify.push` sends every push to
-ntfy (`NTFY_TOPIC`) and to web push (`scripts/webpush.py`, when `VAPID_PRIVATE_KEY` and the Postgres store are set):
-title, short message and a link only (hot jobs open `JOBBOT_APP_URL/jobs?job=<key>`). Keys: `python -m scripts.webpush
+`20261229000400_push.sql`; endpoints are allow-listed to the browser push services). `notify.push` sends each push on ONE
+channel so the phone never gets it twice: web push (`scripts/webpush.py`, when `VAPID_PRIVATE_KEY` and the Postgres
+store are set) when at least one device receives it, else ntfy (`NTFY_TOPIC`) as the fallback (no subscription,
+all failed, or Actions). "Accounts needed" stays on ntfy only (its Created reply button). Payload: title, short
+message and a link only (hot jobs open `JOBBOT_APP_URL/jobs?job=<key>`). Keys: `python -m scripts.webpush
 keygen` writes `VAPID_PRIVATE_KEY`/`VAPID_PUBLIC_KEY` to `.env` and the public key to `web/src/push-key.ts`
 (committed, then release); `VAPID_SUBJECT` (mailto: or https) or an https `JOBBOT_APP_URL` is required. Test:
 `python -m scripts.webpush test`. The laptop installs `requirements-laptop.txt` (adds `pywebpush`); Actions installs
