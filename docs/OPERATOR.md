@@ -189,6 +189,11 @@ Restore:
    the old user id (sign up, then match the UUID) and re-enrol TOTP, then `restore_backup --into-migrated` (data
    only). Then `python -m scripts.db setup`, `setup-scraper`, `setup-backup` (new DSNs into `.env` and the GitHub
    secrets) and `python -m scripts.docs_sync --all` to rebuild the PDFs. Realtime comes from the migrations.
+Quick check that a backup can be decrypted (no Postgres needed; the user runs it, with the key brought in only for
+this): `age -d -i <key file> -o NUL <file>.dump.age`. age authenticates what it decrypts, so exit 0 means the key
+matches and the file is intact; the contents were checked by the restore check before encryption. No scheduled
+drill (user's choice, 2026-12-28): the nightly restore check is the test. Steps 2-3 need Postgres 17 client tools
+(the laptop's pgserver `pg_restore` is 16 and cannot read a 17 dump).
 
 **Apply sessions** (interactive, need Chrome with the Claude extension connected and the user at hand or on Remote
 Control): `powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 3 [-Ats ashby] [-Job KEY[,KEY]] [-Dry]
