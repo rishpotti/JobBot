@@ -88,6 +88,14 @@ export default defineConfig(({ command, mode }) => {
         // Supabase responses are never stored.
         workbox: {
           globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest}'],
+          // public/assets/404.html makes Cloudflare Pages answer a MISSING /assets/* file with a real 404 (client routes
+          // keep the SPA fallback to index.html, as there is no top-level 404.html). Before, a file not yet on the edge
+          // right after a release came back as index.html with 200, the install precached that HTML as the app's JS and
+          // CSS (hashed names are never re-fetched), and the app was blank. Now such an install fails and is retried.
+          globIgnores: ['assets/404.html'],
+          // Renamed precache (was the default workbox-precache-v2-...): devices that cached the HTML-as-JS copy fetch
+          // every file fresh once; cleanupOutdatedCaches deletes the old cache.
+          cacheId: 'jobbot-v2',
           // Navigations go to the network first. With a cache-first shell (navigateFallback) an expired Cloudflare Access
           // session was invisible: the shell kept loading from the cache while every update check for sw.js was
           // redirected to the Access login, so the device stayed on an old build for days. Now an expired session shows
