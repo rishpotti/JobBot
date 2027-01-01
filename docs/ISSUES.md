@@ -194,3 +194,7 @@ Found on the first staging run against real data (2026-12-27):
   `backup_dump`; the laptop agent opts out) and the scraper's history read retries timeouts/5xx. Open: find what starves
   the instance (memory/disk IO graphs) and cut idle load (agent polls the queue every 5 s; Realtime WAL polling), or
   move to a larger compute size.
+  Cause seen in the 24 h memory graph: swap 100% used (414 MB on a 411 MB Nano) all day before the stall. Follow-up
+  e3a5033/590ac9e: `db_watchdog.yml` (every 15 min) restarts a stalled project via the Management API (scoped token
+  `SUPABASE_ACCESS_TOKEN`, dry run verified db=ACTIVE_HEALTHY) and re-runs a failed Backup / Sheet mirror. Lasting fix
+  is more memory (larger compute), the user's call.
