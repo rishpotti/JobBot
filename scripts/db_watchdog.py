@@ -113,23 +113,31 @@ def _http(method: str, url: str, token: str, body: dict | None = None, timeout: 
             raw = r.read()
             return r.status, (json.loads(raw) if raw.strip() else {})
     except urllib.error.HTTPError as e:
-        return e.code, {}
+        try:  # the API's own error message (never holds the token), for the log
+            detail = json.loads(e.read() or b"{}")
+        except (ValueError, OSError):
+            detail = {}
+        msg = detail.get("message") if isinstance(detail, dict) else None
+        return e.code, {"message": scrub(str(msg), token)[:200]} if msg else {}
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         return 0, {"error": type(e).__name__}
 
 
-def api_health(ref: str, token: str, http=_http) -> str:
-    """Supabase's own view of db/pooler/rest, for the log only (the decision is the probe's)."""
-    code, body = http("GET", f"{API}/projects/{ref}/health?services=db,pooler,rest&timeout_ms=5000", token)
+def api_health(ref: str, token: str, http=_http) -> tuple[int, str]:
+    """Supabase's own view of the database, for the log only (the decision is the probe's). (HTTP code, text)."""
+    code, body = http("GET", f"{API}/projects/{ref}/health?services=db", token)
     if code != 200 or not isinstance(body, list):
-        return f"health endpoint answered {code}"
-    return ", ".join(f"{s.get('name')}={s.get('status')}" for s in body if isinstance(s, dict))
+        msg = body.get("message") if isinstance(body, dict) else None
+        return code, f"health endpoint answered {code}" + (f": {msg}" if msg else "")
+    return code, ", ".join(f"{s.get('name')}={s.get('status')}" for s in body if isinstance(s, dict))
 
 
 def restart(ref: str, token: str, http=_http) -> tuple[bool, str]:
-    code, _ = http("POST", f"{API}/projects/{ref}/restart", token, body={})
+    code, body = http("POST", f"{API}/projects/{ref}/restart", token, body={})
     hints = {401: "token rejected", 403: "token lacks Project settings write on this project", 429: "rate limited"}
-    return code in (200, 201), f"restart answered {code}" + (f" ({hints[code]})" if code in hints else "")
+    msg = body.get("message") if isinstance(body, dict) else None
+    return code in (200, 201), (f"restart answered {code}" + (f" ({hints[code]})" if code in hints else "")
+                                + (f": {msg}" if msg else ""))
 
 
 def last_restart(repo: str, gh_token: str, http=_http) -> datetime | None:
@@ -170,11 +178,14 @@ def token_check(env: dict, http=_http) -> int:
     except ValueError as e:
         say(f"::error::{e}")
         return 1
-    health = api_health(ref, token, http)
+    code, health = api_health(ref, token, http)
     say(f"Supabase health (token check): {health}")
-    if health.startswith("health endpoint answered"):
-        say("::error::the Management API token did not work; a stall could not be restarted")
+    if code in (0, 401, 403):
+        say("::error::the Management API token did not work (or the API was unreachable); a stall could not be "
+            "restarted")
         return 1
+    if code != 200:
+        say(f"::warning::the token was accepted but the health call answered {code}")
     return 0
 
 
@@ -200,7 +211,7 @@ def run(env: dict, dry_run: bool = False, no_restart: bool = False, check=probe,
         say(f"::error::database stalled; cannot restart: {e}")
         return 1
     if token:
-        say(f"Supabase health: {api_health(ref, token, http)}")
+        say(f"Supabase health: {api_health(ref, token, http)[1]}")
     if no_restart or not token:
         say("::error::database stalled (every probe failed); not restarting: "
             + ("--no-restart" if no_restart else "SUPABASE_ACCESS_TOKEN is not set"))

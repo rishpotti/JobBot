@@ -180,3 +180,21 @@ def test_dry_run_flags_a_token_that_does_not_work():
             return (401, {}) if "/health" in url else super().__call__(method, url, token, body, timeout)
 
     assert wd.run(ENV, dry_run=True, check=Probe(True), http=Rejected()) == 1
+
+
+def test_dry_run_treats_a_non_auth_error_as_an_accepted_token(capsys):
+    class BadRequest(Http):
+        def __call__(self, method, url, token, body=None, timeout=30):
+            if "/health" in url:
+                return 400, {"message": "invalid services"}
+            return super().__call__(method, url, token, body, timeout)
+
+    assert wd.run(ENV, dry_run=True, check=Probe(True), http=BadRequest()) == 0
+    out = capsys.readouterr().out
+    assert "400: invalid services" in out and "accepted" in out
+
+
+def test_health_asks_for_the_database_only():
+    http = Http()
+    code, text = wd.api_health(REF, "sbp_x", http)
+    assert code == 200 and text == "db=UNHEALTHY" and http.calls[0][1].endswith("/health?services=db")
