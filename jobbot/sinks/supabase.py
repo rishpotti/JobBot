@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -10,6 +11,31 @@ from jobbot import config, dedup
 TABLE = "pending_jobs"
 PAGE = 1000
 WRITE_CHUNK = 500
+# Waits before re-reading a history page after a timeout or a 5xx (a short database blip behind the REST API).
+READ_WAITS: tuple[float, ...] = (10.0, 30.0)
+_sleep = time.sleep
+
+
+def _transient(e: Exception) -> bool:
+    """A timeout, a dropped connection or a 5xx from the gateway: worth another try. Anything else is not."""
+    import httpx
+
+    if isinstance(e, httpx.TransportError):  # ReadTimeout, ConnectError, RemoteProtocolError, ...
+        return True
+    code = str(getattr(e, "code", "") or "")
+    return code.startswith("5") or "522" in str(e) or "503" in str(e)
+
+
+def _execute_retrying(query):
+    for attempt in range(len(READ_WAITS) + 1):
+        try:
+            return query.execute()
+        except Exception as e:
+            if attempt == len(READ_WAITS) or not _transient(e):
+                raise
+            print(f"history read failed ({type(e).__name__}); retry in {READ_WAITS[attempt]:.0f}s", flush=True)
+            _sleep(READ_WAITS[attempt])
+    raise AssertionError("unreachable")
 
 
 def get_client():
@@ -83,12 +109,11 @@ def load_history(client, matcher) -> History:
     hist = History()
     start = 0
     while True:
-        res = (
+        res = _execute_retrying(
             client.table(TABLE)
             .select("job_key, company, title, location, job_url, scraped_date")
             .order("job_key")
             .range(start, start + PAGE - 1)
-            .execute()
         )
         rows = res.data or []
         for row in rows:

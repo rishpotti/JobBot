@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from jobbot.companies import CompanyMatcher
 from jobbot.sinks import supabase as sb
 
@@ -118,6 +120,48 @@ def test_load_history_paginates():
     assert c.store["orders"] == ["job_key", "job_key"]  # stable paging
     assert len(h.keys) == 1001
 
+
+
+class FlakyQuery:
+    def __init__(self, errors):
+        self.errors, self.calls = list(errors), 0
+
+    def execute(self):
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        return "ok"
+
+
+def test_history_read_retries_a_timeout_then_succeeds(monkeypatch):
+    import httpx
+
+    waits = []
+    monkeypatch.setattr(sb, "_sleep", waits.append)
+    q = FlakyQuery([httpx.ReadTimeout("The read operation timed out"), httpx.ConnectError("reset")])
+    assert sb._execute_retrying(q) == "ok"
+    assert q.calls == 3 and waits == [10.0, 30.0]
+
+
+def test_history_read_gives_up_after_the_last_wait(monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(sb, "_sleep", lambda s: None)
+    q = FlakyQuery([httpx.ReadTimeout("t")] * 5)
+    with pytest.raises(httpx.ReadTimeout):
+        sb._execute_retrying(q)
+    assert q.calls == 3
+
+
+def test_history_read_does_not_retry_a_client_error(monkeypatch):
+    class APIError(Exception):
+        code = "42501"
+
+    monkeypatch.setattr(sb, "_sleep", lambda s: pytest.fail("slept"))
+    q = FlakyQuery([APIError("permission denied")])
+    with pytest.raises(APIError):
+        sb._execute_retrying(q)
+    assert q.calls == 1
 
 def test_write_history_chunks_and_conflict():
     c = FakeClient()

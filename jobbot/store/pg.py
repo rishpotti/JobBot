@@ -7,7 +7,9 @@ One lazily opened autocommit connection per process per DSN. `user_id` always co
 from __future__ import annotations
 
 import os
+import sys
 import threading
+import time
 from datetime import UTC, datetime
 
 from jobbot.store._common import (
@@ -37,11 +39,34 @@ def _dsn() -> str:
     return dsn
 
 
-def _connect(dsn: str):
+# Waits between connection attempts. Scheduled jobs ride out a short database blip (a restart, a pooler hiccup)
+# instead of failing the run; the laptop agent sets () because it has its own backoff and must not block its tick.
+CONNECT_WAITS: tuple[float, ...] = (10.0, 30.0)
+_sleep = time.sleep
+
+
+def connect_retrying(dsn: str, waits: tuple[float, ...] | None = None, **kwargs):
+    """psycopg.connect, tried again after each of `waits` seconds (default CONNECT_WAITS) when the server cannot be
+    reached. Only connection failures are retried; the last one is raised."""
     import psycopg
 
-    conn = psycopg.connect(dsn, autocommit=True, connect_timeout=10, application_name="jobbot",
-                           prepare_threshold=None)
+    waits = CONNECT_WAITS if waits is None else waits
+    for attempt in range(len(waits) + 1):
+        try:
+            return psycopg.connect(dsn, **kwargs)
+        except psycopg.OperationalError as e:
+            if attempt == len(waits):
+                raise
+            first = (str(e).strip().splitlines() or [""])[0].replace(dsn, "***")[:160]
+            print(f"database unreachable ({type(e).__name__}: {first}); retry in {waits[attempt]:.0f}s",
+                  file=sys.stderr, flush=True)
+            _sleep(waits[attempt])
+    raise AssertionError("unreachable")
+
+
+def _connect(dsn: str):
+    conn = connect_retrying(dsn, autocommit=True, connect_timeout=10, application_name="jobbot",
+                            prepare_threshold=None)
     _conns[dsn] = conn
     return conn
 

@@ -65,9 +65,9 @@ def pg_dump_argv(dsn: str, snapshot: str, out: Path) -> list[str]:
 
 
 def run(dsn: str, out: Path, counts_file: Path, hash_max_rows: int = HASH_MAX_ROWS) -> int:
-    import psycopg
+    from jobbot.store.pg import connect_retrying
 
-    with psycopg.connect(dsn, autocommit=True, connect_timeout=15) as conn:
+    with connect_retrying(dsn, autocommit=True, connect_timeout=15) as conn:
         conn.execute("begin isolation level repeatable read, read only")
         snap = conn.execute("select pg_export_snapshot()").fetchone()[0]
         data = fingerprint(conn, hash_max_rows)

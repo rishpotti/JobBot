@@ -186,3 +186,11 @@ Found on the first staging run against real data (2026-12-27):
   entry is revisioned (fetched with cache: 'reload'), and the precache was renamed (`jobbot-v2`) to drop bad copies.
 - [web] [perf] [fixed 89b069f] Section chips waited ~0.5 s on first open: the other chips' lean lists now load in the
   background once the open list is in (measured after: 7-46 ms per chip, no request).
+- [ops] [bug] [mitigated] Jan 1 ATS poll (x2), Backup and Sheet mirror failed (Dec 30 Backup and Sheet mirror likewise,
+  recovered by itself): the Nano Supabase instance stalled. Trivial statements (agent heartbeat upsert, command
+  claim, Realtime `list_changes`) took 12-96 s, then the database stopped answering (REST 522, pooler EAUTHQUERY /
+  connect timeouts, project "Unhealthy", no metrics) from ~04:40 UTC until a dashboard restart at ~17:05 UTC. Backup
+  #7 passed after the restart. Connects now retry after 10 s and 30 s (`pg.connect_retrying`, used by the store and
+  `backup_dump`; the laptop agent opts out) and the scraper's history read retries timeouts/5xx. Open: find what starves
+  the instance (memory/disk IO graphs) and cut idle load (agent polls the queue every 5 s; Realtime WAL polling), or
+  move to a larger compute size.

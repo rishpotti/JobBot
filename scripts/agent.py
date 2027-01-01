@@ -651,6 +651,9 @@ def main(argv: list[str] | None = None) -> int:
                           "documents_every_s": DOCS_EVERY_S}))
         return 0
     setup_logging()
+    from jobbot.store import pg
+
+    pg.CONNECT_WAITS = ()  # the tick has its own backoff; a connect retry would block it
     if not acquire_lock():
         print("another agent is already running (work/agent.lock)", file=sys.stderr)
         return 1

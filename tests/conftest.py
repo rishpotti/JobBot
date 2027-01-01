@@ -27,6 +27,14 @@ def _no_real_env_file(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_connect_retry_waits(monkeypatch):
+    """A failed Postgres connect is not retried after 10 s and 30 s in tests (tests of the retry set their own)."""
+    from jobbot.store import pg
+
+    monkeypatch.setattr(pg, "CONNECT_WAITS", ())
+
+
+@pytest.fixture(autouse=True)
 def _sheet_store_backend(monkeypatch):
     """Tests use the Sheet/file backends unless a test asks for another. Set (not deleted) so that a local .env
     loaded by config.load_env() (python-dotenv never overrides a variable that is already set) cannot point a test
