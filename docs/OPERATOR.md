@@ -197,6 +197,15 @@ matches and the file is intact; the contents were checked by the restore check b
 drill (user's choice, 2026-12-28): the nightly restore check is the test. Steps 2-3 need Postgres 17 client tools
 (the laptop's pgserver `pg_restore` is 16 and cannot read a 17 dump).
 
+**Database watchdog.** `.github/workflows/db_watchdog.yml` (every 15 min) runs `scripts/db_watchdog.py`: `select 1`
+through the pooler as the scraper login. Three failed probes 60 s apart = a stall (the Nano instance stalled on
+2026-12-30 and 2027-01-01 with swap full: every job failed until a restart). Then it restarts the project through the
+Management API (secret `SUPABASE_ACCESS_TOKEN`: a scoped token, this project only, "Project settings" read and write;
+without it the watchdog only reports), waits up to 12 min, and re-runs a failed Backup / Sheet mirror. At most one
+restart per 6 h (artifact `db-watchdog-restart`); a second stall in that window is reported, not restarted. Any run
+that restarted or could not fix it ends red, so GitHub emails the owner. Manual: dispatch with mode `report` or
+`dry-run`. Jobs themselves retry a connect after 10 s and 30 s (`pg.connect_retrying`) to ride out short blips.
+
 **Apply sessions** (interactive, need Chrome with the Claude extension connected and the user at hand or on Remote
 Control): `powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 3 [-Ats ashby] [-Job KEY[,KEY]] [-Dry]
 [-Unattended]`. It opens a new terminal running `claude "/apply-batch ..." --model sonnet --chrome --remote-control

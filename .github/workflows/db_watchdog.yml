@@ -1,0 +1,62 @@
+name: DB watchdog
+
+# Every 15 minutes: is the database answering? If it has stalled (every probe fails for ~2 minutes), restart the
+# Supabase project through the Management API, wait for it, and re-run a failed Backup / Sheet mirror. At most one
+# restart per 6 hours; a run that restarted (or could not fix it) ends red so GitHub emails the owner.
+# Needs the secret SUPABASE_ACCESS_TOKEN (scoped token: this project only, "Project settings" read and write);
+# without it the watchdog only reports. See scripts/db_watchdog.py.
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'check (restart if stalled), dry-run (never restart) or report (detect only)'
+        default: 'check'
+
+concurrency:
+  group: db-watchdog
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write     # list the restart markers, re-run failed workflows
+
+jobs:
+  watchdog:
+    if: ${{ vars.JOBBOT_CLOUD_STORE == 'pg' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Check the database
+        env:
+          JOBBOT_PG_DSN:          ${{ secrets.JOBBOT_SCRAPER_PG_DSN }}
+          SUPABASE_URL:           ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ACCESS_TOKEN:  ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          GITHUB_TOKEN:           ${{ github.token }}
+          MODE:                   ${{ github.event.inputs.mode }}
+          PYTHONUNBUFFERED:       "1"
+        run: |
+          case "${MODE:-check}" in
+            check)   python -m scripts.db_watchdog ;;
+            dry-run) python -m scripts.db_watchdog --dry-run ;;
+            report)  python -m scripts.db_watchdog --no-restart ;;
+            *) echo "::error::mode must be check, dry-run or report"; exit 2 ;;
+          esac
+      # the cooldown marker: the next runs see it and do not restart again within 6 hours
+      - name: Record the restart
+        if: ${{ always() && hashFiles('work/db-watchdog-restart.txt') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-watchdog-restart
+          path: work/db-watchdog-restart.txt
+          retention-days: 2
