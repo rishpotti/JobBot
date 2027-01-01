@@ -12,7 +12,11 @@
 
   -Unattended: ATSs that are in auto_submit_ats AND have passed the scorecard submit without a go; everything else
   still waits for your go. Other guards: applier rules, the guard hook (URL allow-list, LinkedIn and mail blocked,
-  action cap) and the presubmit checks. Only you start it; scheduled tasks never do (the web app starts one only when you ask, through the laptop agent).
+  action cap) and the presubmit checks. The web app starts one only when you ask, through the laptop agent.
+
+  -Scheduled: the morning task (scripts/morning_apply.ps1, "JobBot Morning Apply"). Unattended, and every ATS with a
+  proven live success (`apply_tools proven-ats`, Workday included) submits without a go. Nobody is at the console: a
+  startup error exits non-zero instead of waiting for Enter.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 3
@@ -33,6 +37,7 @@ param(
     [switch]$Dry,
     [switch]$Unattended,
     [switch]$Phone,
+    [switch]$Scheduled,
     [ValidateRange(0, 2147483647)][long]$CommandId = 0,
     [string]$ClaudePath = "",
     [switch]$KeepOpen    # do not close the window when the batch is over
@@ -41,7 +46,7 @@ param(
 $ErrorActionPreference = 'Stop'
 # The window has no -NoExit (it closes when the session ends), so show a startup error before closing.
 # With -Phone nobody is at the console: never wait for Enter, and exit non-zero so the agent records "failed".
-trap { Write-Host $_ -ForegroundColor Red; if (-not $Phone) { Read-Host 'Press Enter to close' }; exit 1 }
+trap { Write-Host $_ -ForegroundColor Red; if (-not ($Phone -or $Scheduled)) { Read-Host 'Press Enter to close' }; exit 1 }
 $Repo = Split-Path -Parent $PSScriptRoot
 Set-Location $Repo
 $env:PYTHONUTF8 = '1'
@@ -54,7 +59,9 @@ $tectonicDir = Join-Path $HOME '.jobbot\bin'
 if (Test-Path $tectonicDir) { $env:PATH = "$tectonicDir;$env:PATH" }
 
 if ($Phone -and $CommandId -lt 1) { throw "-Phone needs -CommandId" }
-if ($Phone -and $Unattended) { throw "-Phone is always supervised; do not combine it with -Unattended" }
+if ($Phone -and ($Unattended -or $Scheduled)) { throw "-Phone is always supervised; do not combine it with -Unattended or -Scheduled" }
+if ($Scheduled) { $Unattended = $true; $env:JOBBOT_APPLY_AUTO = 'proven' }   # prepare: proven ATSs submit alone
+else { Remove-Item Env:JOBBOT_APPLY_AUTO -ErrorAction SilentlyContinue }
 if ($Ats -and $Ats -notmatch '^[a-z0-9_,]+$') { throw "bad -Ats: $Ats (lowercase ATS names separated by commas)" }
 
 if (-not $ClaudePath) { $ClaudePath = (Get-Command claude -ErrorAction Stop).Source }
@@ -65,6 +72,7 @@ $Supervisor = @(
     'Bash(python -m scripts.sheet *)', 'Bash(python -m scripts.apply_tools *)', 'Bash(python -m scripts.notify ack-poll*)',
     'PowerShell(python -m scripts.sheet *)', 'PowerShell(python -m scripts.apply_tools *)',
     'PowerShell(python -m scripts.notify ack-poll*)',
+    'Bash(python -m scripts.learn_tools add-answer*)', 'PowerShell(python -m scripts.learn_tools add-answer*)',
     'mcp__claude_ai_Gmail__search_threads', 'mcp__claude_ai_Gmail__get_thread', 'mcp__claude_ai_Gmail__get_message',
     # retailor skill (an outdated resume is re-tailored before applying); keep in sync with .claude/skills/retailor
     'Edit(/work/judgments.json)', 'Edit(/work/plans/**)', 'Edit(/work/covers/**)', 'Edit(/work/apply/*/derived.json)',
@@ -105,7 +113,7 @@ if ($Job) {
 if ($Dry) { $prompt += " dry" }
 
 if ($Unattended) {
-    Write-Host "UNATTENDED apply session: graduated auto-submit ATSs submit without your go." -ForegroundColor Yellow
+    Write-Host "UNATTENDED apply session: $(if ($Scheduled) { 'proven ATSs' } else { 'graduated auto-submit ATSs' }) submit without your go." -ForegroundColor Yellow
     Write-Host "Guards left: applier rules, guard hook (URL allow-list, action cap), presubmit checks." -ForegroundColor Yellow
 } else {
     $where = $(if ($Phone) { "your go in the Claude app (command $CommandId)" } else { "your go in the chat" })
@@ -116,12 +124,14 @@ Write-Host "Starting: claude --chrome `"$prompt`""
 $log = Join-Path $Repo 'logs\dashboard_actions.jsonl'
 New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
 $entry = @{ ts = (Get-Date).ToUniversalTime().ToString('s') + 'Z'; action = 'apply_session'; n = $N; ats = $Ats
-            job = $Job; dry = [bool]$Dry; unattended = [bool]$Unattended; phone = [bool]$Phone; command_id = $CommandId } | ConvertTo-Json -Compress
+            job = $Job; dry = [bool]$Dry; unattended = [bool]$Unattended; scheduled = [bool]$Scheduled; phone = [bool]$Phone
+            command_id = $CommandId } | ConvertTo-Json -Compress
 [IO.File]::AppendAllText($log, $entry + "`n", (New-Object Text.UTF8Encoding($false)))  # no BOM: readers parse JSON lines
 
 # The prompt goes first: --allowedTools takes a list and would swallow a prompt placed after it.
 # Remote Control is on from the start, so the session shows up in the Claude app on your phone (answer `go` there).
-$rcName = $(if ($Phone) { "JobBot apply #$CommandId" } else { "JobBot apply " + (Get-Date -Format 'MMM d HH:mm') })
+$rcName = $(if ($Phone) { "JobBot apply #$CommandId" } elseif ($Scheduled) { "JobBot morning apply " + (Get-Date -Format 'MMM d') }
+            else { "JobBot apply " + (Get-Date -Format 'MMM d HH:mm') })
 # The supervisor model is pinned: otherwise it follows whatever default model was last picked with /model.
 # When the batch is over (the skill runs `apply_tools session-done`), a hidden watcher stops claude about 30 seconds
 # later and this window closes. -KeepOpen, or /exit yourself, to keep control of it.
@@ -135,7 +145,8 @@ $code = $LASTEXITCODE
 $done = Join-Path $Repo "work\apply\session-$($env:JOBBOT_APPLY_SESSION).done"
 $doneMarker = Test-Path $done
 if ($doneMarker) { Remove-Item $done -Force }   # closed by the watcher after the batch: nothing to show
-elseif ($code -and -not $Phone) { Write-Host "claude exited with code $code." -ForegroundColor Yellow; Read-Host 'Press Enter to close' }
+elseif ($code -and -not ($Phone -or $Scheduled)) { Write-Host "claude exited with code $code." -ForegroundColor Yellow; Read-Host 'Press Enter to close' }
+if ($Scheduled) { if ($doneMarker) { exit 0 }; exit [int]$code }
 # -Phone: the agent reads this exit code (done / failed). A session closed by the watcher after its done marker is a success.
 if ($Phone) {
     if ($doneMarker) { exit 0 }

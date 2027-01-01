@@ -1213,8 +1213,9 @@ def pick_claim(rows: list[dict], ats: str | None, counts: dict[str, int], cap: i
     ready = [r for r in rows if str(r.get("status", "")).strip().lower() == "ready"
              and counts.get(str(r.get("company", "")).strip().lower(), 0) < cap
              and not (targets and is_manual_company(r, targets))]
-    if ats:
-        pool = [r for r in ready if str(r.get("ats", "")).strip().lower() == ats.lower()]
+    if ats:  # one ATS, or several separated by commas (the morning run passes the proven ones)
+        wanted = {a.strip().lower() for a in ats.split(",") if a.strip()}
+        pool = [r for r in ready if str(r.get("ats", "")).strip().lower() in wanted]
         pool.sort(key=_claim_key, reverse=True)
         return pool[0] if pool else None
     ready.sort(key=_claim_key, reverse=True)

@@ -6,6 +6,7 @@ Applying is interactive: the user watches Chrome and approves every submit. It i
 
     powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 10              # supervised
     powershell -ExecutionPolicy Bypass -File scripts\apply_session.ps1 -N 10 -Unattended  # graduated ATSs auto-submit
+    powershell -ExecutionPolicy Bypass -File scripts\morning_apply.ps1 -DryRun   # the 11:00 task: top 2 on proven ATSs
 
 Both start `claude --chrome --permission-mode default` with the apply tools pre-approved, so nothing prompts (`-Ats X`,
 `-Job KEY`, `-Dry` pass through to `/apply-batch`). The submit gate is your `go` in the chat, typed there or from the

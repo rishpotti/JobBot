@@ -562,7 +562,7 @@ def test_session_scripts_phone_switches(name):
 
 def test_apply_session_phone_is_supervised():
     text = ps("apply_session.ps1")
-    assert 'if ($Phone -and $Unattended) { throw "-Phone is always supervised' in text
+    assert 'if ($Phone -and ($Unattended -or $Scheduled)) { throw "-Phone is always supervised' in text
 
 
 def test_install_scripts_text():
@@ -582,8 +582,10 @@ import subprocess  # noqa: E402
 @pytest.mark.parametrize("name", ["apply_session.ps1", "tailor_session.ps1"])
 def test_phone_sessions_never_wait_for_enter_and_exit_with_claudes_code(name):
     text = ps(name)
-    assert "if (-not $Phone) { Read-Host 'Press Enter to close' }; exit 1 }" in text.split("trap {")[1].splitlines()[0]
-    assert "elseif ($code -and -not $Phone)" in text           # interactive keeps its pause
+    nobody = "($Phone -or $Scheduled)" if name == "apply_session.ps1" else "$Phone"  # -Scheduled: the morning task
+    trap_line = text.split("trap {")[1].splitlines()[0]
+    assert f"if (-not {nobody}) {{ Read-Host 'Press Enter to close' }}; exit 1 }}" in trap_line
+    assert f"elseif ($code -and -not {nobody})" in text       # interactive keeps its pause
     tail = text[text.index("if ($Phone) {\n    if ($doneMarker)"):]
     assert "Read-Host" not in tail and "exit 0" in tail and "exit [int]$code" in tail
 

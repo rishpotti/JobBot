@@ -231,7 +231,15 @@ the guard hook, not the classifier, is the submit gate there.
   (`screenshot_budget`: 8, Workday 15; third identical call; Backspace/Delete only after typing; `computer` needs
   `tabId`) and the go gate. Details: `scripts/README_apply.md` "Budgets, fill plan, preflight, resume".
 - Supervised by default (every submit waits). `-Unattended`: ATSs in `targets.yaml auto_submit_ats` that passed the
-  scorecard (about 10 good supervised reviews) submit alone. Workday is always supervised.
+  scorecard (about 10 good supervised reviews) submit alone. Workday never auto-submits there.
+- Morning apply (user's decision 2027-01-01): task "JobBot Morning Apply" (daily 11:00, `scripts/morning_apply.ps1`)
+  starts `apply_session.ps1 -Scheduled -N 2 -Ats <proven>`: the top 2 ready rows on ATSs with a proven success
+  (`apply_tools proven-ats`: at least `auto_submit_min_success` (default 1) live application that went through, no
+  critical error in any review; Workday included, user 2027-01-01), and each submits without a go (env `JOBBOT_APPLY_AUTO=proven`).
+  Skipped while paused or when no ATS is proven. Its own window with Remote Control ("JobBot morning apply <date>");
+  needs the laptop logged on with Chrome and the extension. Log `logs/morning_apply.log`. Off:
+  `install_tasks.ps1 -NoMorningApply`. An uncovered question, login wall or failed presubmit check still ends that
+  job as needs_human; a question the supervisor must ask (arbitration etc.) waits for the user in the Claude app.
 - Login sites (Workday, iCIMS...): the user creates the account and saves the password in the browser; the applier
   only clicks Sign In when the browser autofilled it. Accounts ledger: `apply_tools account <site> --created` or the
   dashboard. Email codes during sign-in are read (read-only) from Gmail by the supervisor.

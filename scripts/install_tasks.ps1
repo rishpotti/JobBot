@@ -13,6 +13,11 @@
   3 new rows are waiting and no hot row needs a resume (run_rating.ps1 -MinFreshRows).
 .PARAMETER AuditAt
   Sunday start time of the "JobBot Weekly Audit" task, default 10:00 (local time).
+.PARAMETER ApplyAt
+  Daily start time of "JobBot Morning Apply" (scripts/morning_apply.ps1: the top 2 ready jobs on proven ATSs,
+  unattended), default 11:00 (local time). -NoMorningApply leaves that task out (and removes it if registered).
+.PARAMETER Only
+  Register (or with -Uninstall remove) only the tasks with these names, e.g. -Only 'JobBot Morning Apply'.
 .PARAMETER CandidateDir
   Passed to run_rating.ps1, run_contacts.ps1 and run_audit.ps1 as -CandidateDir.
 #>
@@ -23,6 +28,9 @@ param(
     [string]$ContactsAt = '07:15',
     [string[]]$FreshAt = @('09:00', '13:00', '18:00'),
     [string]$AuditAt = '10:00',
+    [string]$ApplyAt = '11:00',
+    [switch]$NoMorningApply,
+    [string[]]$Only = @(),
     [string]$CandidateDir = ''
 )
 
@@ -36,8 +44,24 @@ $Tasks = @(
     @{ Name = 'JobBot Fresh Rating'; Script = 'run_rating.ps1'; Times = $FreshAt; ExtraArgs = '-Fresh'
        Description = 'JobBot: rate brand-new postings 3 times a day (claude -p "/rate-jobs fresh")' },
     @{ Name = 'JobBot Weekly Audit'; Script = 'run_audit.ps1'; Time = $AuditAt; Weekly = 'Sunday'
-       Description = 'JobBot: weekly review of applier efficiency and a ratings sample, proposals only (claude -p /weekly-audit)' }
+       Description = 'JobBot: weekly review of applier efficiency and a ratings sample, proposals only (claude -p /weekly-audit)' },
+    @{ Name = 'JobBot Morning Apply'; Script = 'morning_apply.ps1'; Time = $ApplyAt; Visible = $true
+       Description = 'JobBot: apply to the top 2 ready jobs on proven ATSs, unattended (apply_session.ps1 -Scheduled)' }
 )
+if ($Only.Count) {
+    $unknown = @($Only | Where-Object { $_ -notin $Tasks.Name })
+    if ($unknown.Count) { throw "unknown task name(s): $($unknown -join ', ')" }
+    $Tasks = @($Tasks | Where-Object { $_.Name -in $Only })
+}
+if ($NoMorningApply -and -not $Uninstall) {
+    if (Get-ScheduledTask -TaskName 'JobBot Morning Apply' -ErrorAction SilentlyContinue) {
+        if ($PSCmdlet.ShouldProcess('JobBot Morning Apply', 'Unregister-ScheduledTask')) {
+            Unregister-ScheduledTask -TaskName 'JobBot Morning Apply' -Confirm:$false
+            Write-Host "Removed scheduled task 'JobBot Morning Apply'."
+        }
+    }
+    $Tasks = @($Tasks | Where-Object { $_.Name -ne 'JobBot Morning Apply' })
+}
 
 if ($Uninstall) {
     foreach ($t in $Tasks) {
@@ -61,7 +85,8 @@ $user = "$env:USERDOMAIN\$env:USERNAME"
 foreach ($t in $Tasks) {
     $TaskName = $t.Name
     $script = Join-Path $Repo ('scripts\' + $t.Script)
-    $taskArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`" -ClaudePath `"$claude`""
+    $style = $(if ($t.Visible) { '' } else { '-WindowStyle Hidden ' })   # the apply session needs a real console
+    $taskArgs = "-NoProfile $style-ExecutionPolicy Bypass -File `"$script`" -ClaudePath `"$claude`""
     if ($t.ExtraArgs) { $taskArgs += " $($t.ExtraArgs)" }
     if ($CandidateDir) { $taskArgs += " -CandidateDir `"$CandidateDir`"" }
 

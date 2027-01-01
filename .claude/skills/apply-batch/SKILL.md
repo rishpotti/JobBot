@@ -2,7 +2,7 @@
 name: apply-batch
 description: Supervised application session. Claims ready jobs, has the applier subagent fill each form in Chrome, asks the user before every submit, and records results. Interactive (claude --chrome); pass "dry" for a rehearsal that never submits.
 argument-hint: "N [--ats X] [--job KEY[,KEY...]] [dry]"
-allowed-tools: Bash(python -m scripts.sheet *) Bash(python -m scripts.apply_tools *) PowerShell(python -m scripts.sheet *) PowerShell(python -m scripts.apply_tools *) Bash(python -m scripts.notify ack-poll*) PowerShell(python -m scripts.notify ack-poll*) Read Edit(/work/apply/*/derived.json) Agent SendMessage mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread mcp__claude_ai_Gmail__get_message Skill mcp__claude-in-chrome__computer
+allowed-tools: Bash(python -m scripts.sheet *) Bash(python -m scripts.apply_tools *) Bash(python -m scripts.learn_tools add-answer*) PowerShell(python -m scripts.learn_tools add-answer*) PowerShell(python -m scripts.sheet *) PowerShell(python -m scripts.apply_tools *) Bash(python -m scripts.notify ack-poll*) PowerShell(python -m scripts.notify ack-poll*) Read Edit(/work/apply/*/derived.json) Agent SendMessage mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread mcp__claude_ai_Gmail__get_message Skill mcp__claude-in-chrome__computer
 model: sonnet
 hooks:
   PreToolUse:
@@ -124,9 +124,20 @@ and the Submit permission prompt just come from the phone. Their reply may take 
    `python -m scripts.apply_tools audit` and show its list (written to `work/apply/audit.md`). Tell the user to open each
    listed record and grade it with
    `python -m scripts.apply_tools review KEY --verdict <go|fix> --fixed "<labels>" --critical "<labels>" --post-submit`.
-   Workday (`--ats workday`) sessions are always supervised: workday must never be in `auto_submit_ats`, and `prepare`
-   forces `auto_submit` false for it.
+   Workday never auto-submits through `auto_submit_ats` (`prepare` forces it off); only the scheduled morning run
+   (`JOBBOT_APPLY_AUTO=proven`) may auto-submit a Workday job, once Workday has a proven success.
 4. Run `python -m scripts.apply_tools scorecard` and show its output. Print a summary table: job, ATS, result, reason. If any row has questions added, remind the user to fill the Questions
    tab; the next apply session or daily rating run copies the answers and puts the row back to ready. In dry runs, say nothing was submitted or written to the Sheet.
-5. Last, run `python -m scripts.apply_tools session-done` and tell the user in one line that this window closes in
-   about 30 seconds. (Skip it only if the user asked to keep the session open.)
+5. Last, run `python -m scripts.apply_tools session-done`.
+   - It prints "session marked done": tell the user in one line that this window closes in about 30 seconds.
+   - It prints "KEPT OPEN" (a job of this session needs the user): the window stays open. Show its list (company,
+     what is needed, the questions) and wait for the user, who may be answering from the Claude app later. Then:
+     - An answer to a question: save it with `python -m scripts.learn_tools add-answer --question "<the question as
+       listed>" --answer "<the user's words, exactly>"` (only the user's own words; a refused sensitive field stays
+       for the user to fill in the form themselves). When every question of that job is answered and the user wants it
+       retried, run `python -m scripts.sheet requeue KEY --note "answered in session"` and apply to it again with step
+       2 (`session-start --next --job KEY`). It is still a supervised job unless `prepare` says `auto_submit: true`.
+     - "skip KEY" or "leave it": nothing to do for that job (it stays needs_human for later).
+     - "close", "done", or nothing left to do: run `python -m scripts.apply_tools session-done --force`, then say the
+       window closes in about 30 seconds.
+   (Skip session-done entirely only if the user asked to keep the session open.)

@@ -718,6 +718,13 @@ def cmd_prepare(claim_path: Path, work: Path, root: Path, dry: bool, allow_examp
         if not any(k.lower() == ats and v.get("eligible") for k, v in card.items()):
             auto = False
             print(f"auto-submit not eligible yet for {ats}", file=sys.stderr)
+    # the scheduled morning run (apply_session.ps1 -Scheduled): any ATS with a proven live success submits alone,
+    # Workday included (user's decision 2027-01-01); other unattended sessions keep Workday supervised
+    if (not auto and not dry and os.environ.get("JOBBOT_APPLY_AUTO") == "proven"
+            and os.environ.get("JOBBOT_APPLY_SUPERVISED") != "1"):
+        auto = ats in proven_ats(work, int(targets.get("auto_submit_min_success", 1) or 1))
+        print(f"auto-submit {'on' if auto else 'off'} for {ats}: "
+              f"{'proven' if auto else 'no proven success yet'} (scheduled run)", file=sys.stderr)
     cap = action_cap(targets, ats)
     shots = screenshot_budget(targets, ats)
     claim_url = str(claim.get("url", ""))
@@ -1201,12 +1208,50 @@ def submit_blocked_jobs(work: Path) -> list[dict]:
     return out
 
 
-def cmd_session_done(work: Path) -> str:
+NEEDS_USER = ("needs_human", "submit_blocked", "awaiting_go")
+_SID_START_RE = re.compile(r"^s(\d{14})-")
+
+
+def session_needs_user(work: Path, sid: str) -> list[dict]:
+    """Jobs this session left waiting on the user: result.json written since the session started (its id carries the
+    start time) with a status in NEEDS_USER. Dry runs never count."""
+    m = _SID_START_RE.match(sid)
+    if not m:
+        return []
+    start = datetime.strptime(m.group(1), "%Y%m%d%H%M%S").timestamp() - 5  # the id is local time, as is mtime
+    out = []
+    for f in sorted((work / "apply").glob("*/result.json")):
+        try:
+            if f.stat().st_mtime < start:
+                continue
+        except OSError:
+            continue
+        r = _read_opt(f)
+        if r.get("status") not in NEEDS_USER or _packet_mode(f.parent) == "dry":
+            continue
+        claim = _read_opt(f.parent / "claim.json")
+        out.append({"job_key": r.get("job_key") or claim.get("job_key", ""), "company": claim.get("company", ""),
+                    "title": claim.get("title", ""), "status": r.get("status"),
+                    "reason": one_line(str(r.get("reason", "")), 160),
+                    "questions_added": r.get("questions_added") or []})
+    return out
+
+
+def cmd_session_done(work: Path, force: bool = False) -> str:
     """Marks this apply session's batch as finished (work/apply/session-<id>.done); scripts/apply_session_watch.ps1
-    then closes the session window after a short grace period. No session id: nothing to close."""
+    then closes the session window after a short grace period. No session id: nothing to close.
+    While a job of this session is waiting on the user (needs_human, submit_blocked, awaiting_go) the window stays
+    open, so the user can answer there; --force (the user said close) closes it anyway."""
     sid = session_id()
     if not sid:
         return "no apply session id: nothing to close"
+    waiting = [] if force else session_needs_user(work, sid)
+    if waiting:
+        lines = [f"KEPT OPEN: {len(waiting)} job(s) need you; the window stays open until you say close."]
+        for w in waiting:
+            q = f"; questions: {'; '.join(map(str, w['questions_added']))}" if w["questions_added"] else ""
+            lines.append(f"- {w['company']} / {w['title']} ({w['job_key']}): {w['status']}: {w['reason'] or '-'}{q}")
+        return "\n".join(lines)
     f = work / "apply" / f"session-{sid}.done"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(datetime.now(UTC).isoformat(timespec="seconds"), encoding="utf-8")
@@ -1295,6 +1340,28 @@ def _stats(reviews: list[dict], results: list[dict]) -> dict:
         "top_reasons": sorted(reasons.items(), key=lambda x: -x[1])[:3],
         "mean_actions": round(sum(acts) / len(acts), 1) if acts else None,
     }
+
+
+def proven_ats(work: Path, min_success: int = 1) -> list[str]:
+    """ATSs we have had success on: at least `min_success` live applications that went through (a live result
+    `applied`, or a live review with verdict go) and no critical error in any review or post-submit audit. Only the
+    scheduled morning run uses this list (Workday included)."""
+    reviews, results = load_reviews(work), load_results(work)
+    wins: dict[str, set] = {}
+    bad: set[str] = set()
+    for r in results:
+        ats = str(r.get("ats", "")).strip().lower()
+        if ats and r.get("mode") != "dry" and r.get("status") == "applied":
+            wins.setdefault(ats, set()).add(r.get("job_key") or id(r))
+    for r in reviews:
+        ats = str(r.get("ats", "")).strip().lower()
+        if not ats:
+            continue
+        if r.get("critical_errors"):
+            bad.add(ats)
+        if r.get("mode") == "live" and r.get("verdict") == "go":
+            wins.setdefault(ats, set()).add(r.get("job_key") or id(r))
+    return sorted(a for a, keys in wins.items() if len(keys) >= min_success and a not in bad)
 
 
 def scorecard(work: Path, min_n: int, min_accuracy: float, auto_ats: list | None = None) -> dict:
@@ -1543,7 +1610,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--fix", action="store_true", help="a fix instruction, not the final go")
     g.add_argument("--submit", action="store_true", help="live go: arm the supervisor's one Submit click")
     g.add_argument("--probe", action="store_true", help="dry: arm a harmless hover to test the permission prompt")
-    sub.add_parser("session-done", help="the batch is over: apply_session.ps1 closes its window shortly after")
+    sp = sub.add_parser("session-done", help="the batch is over: apply_session.ps1 closes its window shortly after, "
+                                             "unless a job of this session needs the user")
+    sp.add_argument("--force", action="store_true", help="close even though jobs need the user (the user said close)")
     sp = sub.add_parser("scorecard")
     sp.add_argument("--min-n", type=int, default=10)
     sp.add_argument("--min-accuracy", type=float, default=0.95)
@@ -1563,6 +1632,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("target", help="packet dir or job_key")
     sp.add_argument("url")
     sp.add_argument("--dry-run", action="store_true")
+    sp = sub.add_parser("proven-ats", help="comma-separated ATSs with a proven live success (the morning run's "
+                                           "filter); prints nothing when there are none")
+    sp.add_argument("--min-success", type=int, default=None, help="default: targets.yaml auto_submit_min_success or 1")
     sp = sub.add_parser("session-start", help="housekeeping + claim + alive + resume-check + account check + prepare "
                                               "+ preflight for ONE job, as one JSON line")
     sp.add_argument("--next", action="store_true", help="a later job in the same session: skip the housekeeping")
@@ -1748,7 +1820,7 @@ def run(args) -> int:
         print(json.dumps(cmd_review(work, args.job_key, args.verdict, args.fixed, args.critical, args.note,
                                     args.dry_run_session, args.post_submit), ensure_ascii=False))
     elif cmd == "session-done":
-        print(cmd_session_done(work))
+        print(cmd_session_done(work, force=args.force))
     elif cmd == "approve":
         if args.submit or args.probe:
             print(json.dumps(cmd_arm_submit(work, args.job_key, args.probe)))
@@ -1757,6 +1829,9 @@ def run(args) -> int:
     elif cmd == "scorecard":
         card = scorecard(work, args.min_n, args.min_accuracy, _targets().get("auto_submit_ats", []))
         print(json.dumps(card, ensure_ascii=False, indent=2) if args.json else render_scorecard(card), end="")
+    elif cmd == "proven-ats":
+        n = args.min_success if args.min_success is not None else int(_targets().get("auto_submit_min_success", 1) or 1)
+        print(",".join(proven_ats(work, max(1, n))))
     elif cmd == "audit":
         rate = args.rate if args.rate is not None else float(_targets().get("audit_rate", 0.1))
         out, text, n = cmd_audit(work, args.apps_dir, rate, args.seed, work.parent)

@@ -122,7 +122,8 @@ UKG, Dayforce, ADP, Eightfold, big-tech career sites, ...).
   and carry on from the page it lands on. With `none` or `not needed` never click it (it would create or link an account):
   follow the rules above. Never click any LinkedIn button. Target the button you want by `find` ref, never by coordinates
   near these buttons, so a stray click cannot sign in.
-- Workday sessions are always supervised: never submit without "go", whatever `auto_submit` says.
+- Workday: never submit without "go" unless the packet says `auto_submit: true` (only the scheduled morning run sets
+  it for Workday, once Workday has a proven success).
 - Workday: prefer "Apply Manually" over "Autofill with Resume". Search-and-select fields: the Playbook recipe (type the
   full value, one `find` for the option, click its ref). Field of Study: the packet's field of study if offered, else
   its fallbacks. Check each pick with ONE `find "<field label>"` (it shows the selected value), never a screenshot or a

@@ -36,6 +36,7 @@ pay_stretch_usd: 200000
 pay_floor_by_currency: {}      # e.g. {EUR: 70000, GBP: 60000}; empty means non-USD pay never skips
 regions: [us]                   # must be enabled in config/search.yaml (target_regions: us, europe; "countries" if you list countries there)
 auto_submit_ats: []            # e.g. [greenhouse, lever]
+auto_submit_min_success: 1     # morning apply: live successes an ATS needs before it submits alone
 blocklist: []                  # company names to never apply to
 company_tiers: {}              # per-company tier overrides, e.g. {"Example Corp": 1.0}
 # International students: set needs_sponsorship in profile.yaml work_authorization, then leave visa_filter on auto.

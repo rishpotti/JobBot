@@ -4,6 +4,8 @@ Glue for /learn-form: learn approved answers from an application form the user f
     python -m scripts.learn_tools facts                       (what JobBot already knows: form facts + answer bank)
     python -m scripts.learn_tools propose work/learn/X.json    (validate, drop sensitive items, write the review list)
     python -m scripts.learn_tools apply work/learn/X.json --approve all|1,3,4|all-except:2 [--dry-run]
+    python -m scripts.learn_tools add-answer --question "<label>" --answer "<the user's words>" [--dry-run]
+                                              (one answer the user typed in an apply session; sensitive fields refused)
 
 Proposal file (written by the skill from the page it read):
     {"source": "<site or company>", "url": "...", "items": [
@@ -179,6 +181,10 @@ def main(argv: list[str] | None = None) -> int:
     sp = sub.add_parser("propose")
     sp.add_argument("file", type=Path)
     sp.add_argument("--dry-run", action="store_true")
+    sp = sub.add_parser("add-answer", help="save one answer the user typed (apply session) to the answer bank")
+    sp.add_argument("--question", required=True)
+    sp.add_argument("--answer", required=True)
+    sp.add_argument("--dry-run", action="store_true")
     sp = sub.add_parser("apply")
     sp.add_argument("file", type=Path)
     sp.add_argument("--approve", required=True)
@@ -187,6 +193,20 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "facts":
             print(cmd_facts())
+            return 0
+        if args.cmd == "add-answer":
+            item = {"question": args.question.strip(), "answer": args.answer.strip(), "kind": "new"}
+            if not item["question"] or not item["answer"]:
+                raise LearnError("question and answer must not be empty")
+            why = _sensitive(item)
+            if why:
+                raise LearnError(f"not saved: {why} (answer it in the form yourself)")
+            bank = bank_path()
+            old = bank.read_text(encoding="utf-8") if bank.is_file() else "# Approved screening answers\n"
+            new, added, replaced = merge_into_bank(old, [item])
+            if not args.dry_run:
+                bank.write_text(new, encoding="utf-8")
+            print(f"{'[dry-run] ' if args.dry_run else ''}answer bank: {added} added, {replaced} replaced")
             return 0
         proposal = load_proposal(args.file)
         keep, dropped, text = review(proposal)
