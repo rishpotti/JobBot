@@ -165,3 +165,18 @@ def test_workflow_wiring():
     assert "secrets.SUPABASE_ACCESS_TOKEN" in text and "secrets.JOBBOT_SCRAPER_PG_DSN" in text
     assert "actions: write" in text and f"name: {wd.MARKER_ARTIFACT}" in text
     assert "work/db-watchdog-restart.txt" in text
+
+
+def test_dry_run_on_a_healthy_database_checks_the_token_read_only(capsys):
+    http = Http()
+    assert wd.run(ENV, dry_run=True, check=Probe(True), http=http) == 0
+    assert [m for m, _, _ in http.calls] == ["GET"] and "/health" in http.calls[0][1]
+    assert "token check" in capsys.readouterr().out
+
+
+def test_dry_run_flags_a_token_that_does_not_work():
+    class Rejected(Http):
+        def __call__(self, method, url, token, body=None, timeout=30):
+            return (401, {}) if "/health" in url else super().__call__(method, url, token, body, timeout)
+
+    assert wd.run(ENV, dry_run=True, check=Probe(True), http=Rejected()) == 1

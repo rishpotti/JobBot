@@ -159,6 +159,25 @@ def rerun_failed(repo: str, gh_token: str, ref_name: str = "main", http=_http) -
     return done
 
 
+def token_check(env: dict, http=_http) -> int:
+    """Dry run on a healthy database: proves the Management API token works (read-only health call, no restart)."""
+    token = env.get("SUPABASE_ACCESS_TOKEN", "")
+    if not token:
+        say("SUPABASE_ACCESS_TOKEN is not set: a stall would be reported, not restarted")
+        return 0
+    try:
+        ref = project_ref(env.get("SUPABASE_URL", ""))
+    except ValueError as e:
+        say(f"::error::{e}")
+        return 1
+    health = api_health(ref, token, http)
+    say(f"Supabase health (token check): {health}")
+    if health.startswith("health endpoint answered"):
+        say("::error::the Management API token did not work; a stall could not be restarted")
+        return 1
+    return 0
+
+
 # ── main flow ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def run(env: dict, dry_run: bool = False, no_restart: bool = False, check=probe, http=_http) -> int:
@@ -169,6 +188,8 @@ def run(env: dict, dry_run: bool = False, no_restart: bool = False, check=probe,
     is_stalled, _ = stalled(dsn, check=check)
     if not is_stalled:
         say("database healthy")
+        if dry_run:
+            return token_check(env, http)
         return 0
 
     token, gh_token = env.get("SUPABASE_ACCESS_TOKEN", ""), env.get("GITHUB_TOKEN", "")
